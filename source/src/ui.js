@@ -85,7 +85,7 @@
   function lapList(list, names) {
     const laps = [];
     for (const s of list) for (const lap of s.laps) {
-      laps.push({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key, short: 'Lap ' + lap.key, time: lap.official, incidents: lap.incidents });
+      laps.push({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key, short: 'Lap ' + lap.key, time: lap.official, incidents: lap.incidents, gps: s.hasLatLon });
     }
     const flags = A.flagLaps(laps.map((l) => l.lap), prefs.incidents);
     laps.forEach((l, i) => {
@@ -95,6 +95,26 @@
     });
     return laps;
   }
+
+  /* incomplete laps: only for lap A or B, never ticked; sessions stored by older versions have none */
+  function partialList(list, names) {
+    return list.flatMap((s) => (s.partials || []).map((lap) => ({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key,
+      short: 'Lap ' + lap.key, time: null, incidents: lap.incidents, partial: true })));
+  }
+  const pct = (m) => Math.floor(100 * m / model.L + 1e-9);
+  const coverage = (l) => pct(l.lap.from) + '–' + pct(l.lap.to) + '%';
+  const metres = (l) => 'Covers ' + Math.round(l.lap.from) + '–' + Math.round(l.lap.to) + ' m';
+  /* lap A or B by id, with its samples prepared */
+  function lapById(id) {
+    const l = model.pool.find((x) => x.id === id);
+    if (l && !l.prep) {
+      let p = preps.get(l.lap);
+      if (!p || p.L !== model.L) preps.set(l.lap, (p = A.prepare(l.lap, model.L)));
+      l.prep = p;
+    }
+    return l;
+  }
+  const metricsOf = (l) => (l.partial ? A.partialMetrics(model.result, l.prep, model.first.fs) : model.result.perLap[l.id]);
 
   /* ---------- build the model for the current group ---------- */
   function compute() {
@@ -117,20 +137,23 @@
     const profile = A.isSebring(first.track) ? A.sebringProfile(L) : null;
     const fs = first.fs;
     const result = selected.length ? A.analyze({ laps: selected, refId: prefs.refs[prefs.group], L, fs, profile, names: { corner: cornerName }, cache: (cache[prefs.group] = cache[prefs.group] || {}) }) : null;
-    model = { groups: all, list, names, first, L, laps, selected, result, profile: !!profile, trackKey: tk, cornerName };
+    const partials = partialList(list, names);
+    model = { groups: all, list, names, first, L, laps, selected, partials, pool: selected.concat(partials), result, profile: !!profile, trackKey: tk, cornerName };
     if (!result) return;
     result.turns.forEach((t) => { t.label = cornerName(t); });
     result.segments.forEach((s) => { const m = saved.segments.find((x) => Math.abs(x.at - s.start) < 60); s.shown = m ? m.name : s.label; });
     model.ref = selected.find((l) => l.id === result.refId);
     const byTime = selected.slice().sort((a, b) => a.time - b.time);
     model.byTime = byTime;
-    const has = (id) => selected.some((l) => l.id === id);
+    const has = (id) => model.pool.some((l) => l.id === id);
     /* until the user picks a lap, the defaults follow what has been imported */
     if (!view.pickedA || !has(view.a)) { view.a = model.ref.id; view.pickedA = false; }
     if (!view.pickedB || !has(view.b)) {
       view.pickedB = false;
-      const a = selected.find((l) => l.id === view.a);
-      const other = byTime.find((l) => l.session !== a.session && l.id !== a.id) || byTime.find((l) => l.id !== a.id) || a;
+      const a = model.pool.find((l) => l.id === view.a);
+      /* with no second complete lap, the incomplete one that covers most, from A's session if it has one */
+      const rest = partials.filter((l) => l.id !== a.id).sort((p, q) => (q.session === a.session) - (p.session === a.session) || (q.lap.to - q.lap.from) - (p.lap.to - p.lap.from));
+      const other = byTime.find((l) => l.session !== a.session && l.id !== a.id) || byTime.find((l) => l.id !== a.id) || rest[0] || a;
       view.b = other.id;
     }
     if (!view.pickedTurn || !result.turns.some((t) => t.name === view.turn)) {
@@ -169,8 +192,9 @@
   /* ---------- rendering ---------- */
   function fillSelect(sel, items, value) {
     const out = [], byGroup = new Map();
-    for (const [v, text, group] of items) {
+    for (const [v, text, group, title] of items) {
       const o = new Option(text, v);
+      if (title) o.title = title;
       if (!group) { out.push(o); continue; }
       if (!byGroup.has(group)) { const g = document.createElement('optgroup'); g.label = group; byGroup.set(group, g); out.push(g); }
       byGroup.get(group).append(o);
@@ -251,11 +275,18 @@
           return h('label', { class: 'lap' + (l.selected ? ' on' : '') }, box,
             h('span', { text: l.short.toLowerCase() }), h('span', { class: 'lap-time', text: lapTime(l.time) + (l.lap.timeSource === 'crossing' ? ' ~' : '') }),
             ...l.flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })));
-        })));
+        })),
+        incompleteNote(s));
     });
     const focused = document.activeElement && document.activeElement.getAttribute('data-lap');
     box.replaceChildren(...nodes);
     if (focused) { const again = [...box.querySelectorAll('[data-lap]')].find((e) => e.getAttribute('data-lap') === focused); if (again) again.focus(); }
+  }
+
+  function incompleteNote(s) {
+    const list = model.partials.filter((l) => l.session === s);
+    if (!list.length) return null;
+    return h('div', { class: 'muted small partials', text: 'Incomplete laps: ' + list.map((l) => 'lap ' + l.lap.key + ' (' + coverage(l) + ')').join(', ') + '. Choose them as lap A or B under Lap traces.' });
   }
 
   /* ---------- navigator: every imported session, by track then car or the other way round ---------- */
@@ -327,8 +358,12 @@
   }
 
   function renderTraceControls() {
-    fillSelect($('lapA'), model.selected.map(lapOption), view.a);
-    fillSelect($('lapB'), model.selected.map(lapOption), view.b);
+    const options = model.selected.map(lapOption).concat(model.partials.map((l) => [l.id, l.name + ' · ' + coverage(l), model.names.get(l.session.id) + ' · Incomplete laps', metres(l)]));
+    for (const [id, value] of [['lapA', view.a], ['lapB', view.b]]) {
+      fillSelect($(id), options, value);
+      const l = model.pool.find((x) => x.id === value);
+      $(id).title = l && l.partial ? metres(l) : '';
+    }
     const r = model.result;
     const items = [['all', 'Whole lap']];
     if (view.zoom === 'range') items.push(['range', 'Dragged range']);
@@ -370,15 +405,15 @@
     if (mode === 'time') {
       if (a.id === b.id) { legend.append(h('span', { text: 'A and B are the same lap, so there is no time difference to colour.' })); return null; }
       const rate = A.gainRate(a.prep, b.prep);
-      const sorted = Array.from(rate, Math.abs).sort((x, y) => x - y);
+      const sorted = Array.from(rate, Math.abs).filter(Number.isFinite).sort((x, y) => x - y);
       /* the floor keeps two near-identical laps from lighting up */
-      const max = Math.max(0.1, sorted[Math.floor(0.95 * (sorted.length - 1))]);
+      const max = Math.max(0.1, sorted[Math.floor(0.95 * (sorted.length - 1))] || 0);
       /* levels -4..4; positive: A gaining */
       const level = Array.from(rate, (v) => Math.max(-4, Math.min(4, Math.round(v / max * 4))));
       const color = (n) => (n ? mix(n > 0 ? '--s0' : '--s1', Math.abs(n) * 25, '--axis') : 'var(--axis)');
       const ramp = h('span', { class: 'ramp', 'aria-hidden': 'true' }, ...[-4, -3, -2, -1, 0, 1, 2, 3, 4].map((n) => swatch(color(n))));
       legend.append(h('span', { class: 'scale' }, 'B gaining', ramp, 'A gaining'), h('span', { text: 'Full colour at ' + max.toFixed(2) + ' s per 100 m or more.' }));
-      return { key: (i) => level[i], order: [0, -1, 1, -2, 2, -3, 3, -4, 4], color };
+      return { key: (i) => (Number.isNaN(rate[i]) ? 'none' : level[i]), order: [0, -1, 1, -2, 2, -3, 3, -4, 4], color };
     }
     const lap = mode.endsWith('A') ? a : b, g = lap.prep.grid, which = mode.endsWith('A') ? 'A' : 'B';
     if (mode.startsWith('speed')) {
@@ -386,20 +421,27 @@
       const color = (n) => mix('--seq1', n * 12.5, '--seq0');
       legend.append(h('span', { text: 'Lap ' + which + ' speed:' }), h('span', { class: 'scale' }, String(Math.round(lo * kv)),
         h('span', { class: 'ramp', 'aria-hidden': 'true' }, ...d3.range(9).map((n) => swatch(color(n)))), Math.round(hi * kv) + ' ' + speedUnit()));
-      return { key: (i) => Math.round((g.speed[i] - lo) / span * 8), order: d3.range(9), color };
+      return { key: (i) => (Number.isNaN(g.speed[i]) ? 'none' : Math.round((g.speed[i] - lo) / span * 8)), order: d3.range(9), color };
     }
     if (mode.startsWith('pedals')) {
       const color = (k) => ({ brake: 'var(--bad)', thr: 'var(--ok)', mid: 'var(--axis)' }[k]);
       legend.append(h('span', { text: 'Lap ' + which + ':' }), item(color('brake'), 'brake over 5% (thicker)', 'brake'), item(color('thr'), 'throttle 95% or more'), item(color('mid'), 'neither'));
-      return { key: (i) => (g.brk[i] > 5 ? 'brake' : g.thr[i] >= 95 ? 'thr' : 'mid'), order: ['mid', 'thr', 'brake'], color };
+      return { key: (i) => (Number.isNaN(g.brk[i]) ? 'none' : g.brk[i] > 5 ? 'brake' : g.thr[i] >= 95 ? 'thr' : 'mid'), order: ['mid', 'thr', 'brake'], color };
     }
     return null;
   }
 
   /* ---------- the two racing lines over the zoomed range, equal scale both ways, north up ---------- */
   function drawLineMap(box, a, b, shift, i0, i1, W, maxH) {
-    const laps = [[a, { x: 0, y: 0 }], [b, shift]].map(([l, s]) => ({ l, x: (i) => l.prep.grid.x[i] + s.x, y: (i) => l.prep.grid.y[i] + s.y }));
     const ids = d3.range(i0, i1 + 1);
+    const laps = [[a, { x: 0, y: 0 }], [b, shift]].map(([l, s]) => {
+      const q = { l, x: (i) => l.prep.grid.x[i] + s.x, y: (i) => l.prep.grid.y[i] + s.y };
+      /* the part of the range this lap covers */
+      const has = ids.filter((i) => !Number.isNaN(q.x(i)));
+      q.lo = has[0]; q.hi = has[has.length - 1];
+      return q;
+    });
+    if (laps.every((q) => q.lo === undefined)) return null;
     const ex = d3.extent(laps.flatMap((q) => d3.extent(ids, q.x))), ey = d3.extent(laps.flatMap((q) => d3.extent(ids, q.y)));
     const k = Math.min((W - 30) / (ex[1] - ex[0] || 1), (maxH - 56) / (ey[1] - ey[0] || 1));
     /* only as tall as the shape needs */
@@ -407,21 +449,21 @@
     const mx = (v) => W / 2 + (v - (ex[0] + ex[1]) / 2) * k, my = (v) => (H - 24) / 2 - (v - (ey[0] + ey[1]) / 2) * k;
     const svg = box.append('svg').attr('class', 'sf-svg sf-line').attr('width', W).attr('height', H).attr('role', 'img')
       .attr('aria-label', 'Racing lines of lap A, ' + a.name + ', and lap B, ' + b.name + ', over the zoomed part, north up');
-    /* screen position and unit direction of travel at a distance */
+    /* screen position and unit direction of travel at a distance the lap covers */
     const at = (q, d) => {
-      const i = Math.max(0, Math.min(q.l.prep.D.length - 2, Math.floor(d))), f = Math.max(0, Math.min(1, d - i));
-      const u = Math.max(0, i - 3), v = Math.min(q.l.prep.D.length - 1, i + 4), tx = q.x(v) - q.x(u), ty = q.y(u) - q.y(v), n = Math.hypot(tx, ty) || 1;
-      return { x: mx(q.x(i) + (q.x(i + 1) - q.x(i)) * f), y: my(q.y(i) + (q.y(i + 1) - q.y(i)) * f), tx: tx / n, ty: ty / n };
+      const i = Math.max(q.lo, Math.min(q.hi - 1, Math.floor(d))), j = Math.min(q.hi, i + 1), f = Math.max(0, Math.min(1, d - i));
+      const u = Math.max(q.lo, i - 3), v = Math.min(q.hi, i + 4), tx = q.x(v) - q.x(u), ty = q.y(u) - q.y(v), n = Math.hypot(tx, ty) || 1;
+      return { x: mx(q.x(i) + (q.x(j) - q.x(i)) * f), y: my(q.y(i) + (q.y(j) - q.y(i)) * f), tx: tx / n, ty: ty / n };
     };
     laps.forEach((q, j) => {
-      svg.append('path').attr('class', 'lap-line').attr('d', d3.line().x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(ids)).style('stroke', COLORS[j]);
+      svg.append('path').attr('class', 'lap-line').attr('d', d3.line().defined((i) => !Number.isNaN(q.x(i))).x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(ids)).style('stroke', COLORS[j]);
       /* a tick to one side where the brakes went on: A left of travel, B right */
-      for (const d of A.brakeOnsets(q.l.prep, q.l.session.fs, i0, i1)) {
+      for (const d of q.lo === undefined ? [] : A.brakeOnsets(q.l.prep, q.l.session.fs, q.lo, q.hi)) {
         const p = at(q, d), side = j ? -1 : 1;
         svg.append('line').attr('class', 'tick').attr('x1', p.x).attr('y1', p.y).attr('x2', p.x + side * 9 * p.ty).attr('y2', p.y - side * 9 * p.tx).style('stroke', COLORS[j]);
       }
     });
-    const s = at(laps[0], i0);
+    const start = laps.find((q) => q.lo !== undefined), s = at(start, start.lo);
     svg.append('path').attr('class', 'start').style('fill', 'var(--fg)')
       .attr('d', 'M' + (s.x + 7 * s.tx) + ' ' + (s.y + 7 * s.ty) + 'L' + (s.x - 4 * s.tx - 5 * s.ty) + ' ' + (s.y - 4 * s.ty + 5 * s.tx) + 'L' + (s.x - 4 * s.tx + 5 * s.ty) + ' ' + (s.y - 4 * s.ty - 5 * s.tx) + 'Z');
     let len = 1;
@@ -430,7 +472,7 @@
     svg.append('text').attr('x', 14 + len * k).attr('y', H - 5).text(len + ' m');
     const marks = laps.map((q, j) => svg.append('circle').attr('class', 'marker').attr('r', 4.5).style('fill', COLORS[j]).style('display', 'none'));
     return {
-      show: (i) => laps.forEach((q, j) => marks[j].attr('cx', mx(q.x(i))).attr('cy', my(q.y(i))).style('display', null)),
+      show: (i) => laps.forEach((q, j) => (Number.isNaN(q.x(i)) ? marks[j].style('display', 'none') : marks[j].attr('cx', mx(q.x(i))).attr('cy', my(q.y(i))).style('display', null))),
       hide: () => marks.forEach((m) => m.style('display', 'none'))
     };
   }
@@ -439,7 +481,7 @@
   function drawTraces() {
     const el = $('traces');
     if (!model || !model.result) return;
-    const A0 = model.selected.find((l) => l.id === view.a), B0 = model.selected.find((l) => l.id === view.b);
+    const A0 = lapById(view.a), B0 = lapById(view.b);
     const P = A0.prep, Q = B0.prep, d = P.D, L = model.L, r = model.result;
     const [x0, x1] = zoomRange();
     let i0 = Math.max(0, Math.floor(x0)); const i1 = Math.min(d.length - 1, x1 >= L ? d.length - 1 : Math.floor(x1));
@@ -454,7 +496,12 @@
     const idx = [];
     for (let i = i0; i < i1; i += step) idx.push(i);
     idx.push(i1);
-    const base = zoomed ? Q.grid.t[i0] - P.grid.t[i0] : 0;
+    /* the gap starts from zero at the left edge, or at the first metre in view that both laps cover */
+    let k0 = i0;
+    while (k0 < i1 && Number.isNaN(Q.grid.t[k0] - P.grid.t[k0])) k0++;
+    const lineStart = [A0, B0].every((l) => !l.partial || l.lap.from === 0);
+    const base = zoomed || !lineStart ? Q.grid.t[k0] - P.grid.t[k0] || 0 : 0;
+    const since = k0 > i0 || (!lineStart && !zoomed) ? ', from ' + Math.round(d[k0]) + ' m' : zoomed ? ', from left edge' : '';
     const delta = (i) => Q.grid.t[i] - P.grid.t[i] - base;
     const kv = speedFactor();
     el.replaceChildren();
@@ -490,6 +537,11 @@
         parts.set(key, (parts.get(key) || '') + (key === last ? '' : 'M' + at(i)) + 'L' + at(j));
         last = key;
       }
+      /* ground a lap didn't cover: a thin neutral line */
+      if (parts.has('none')) {
+        map.append('path').attr('class', 'map-paint none').attr('d', parts.get('none')).style('stroke', 'var(--axis)');
+        legend.append(h('span', null, swatch('var(--axis)', 'none'), 'thin: not covered'));
+      }
       for (const key of paint.order) if (parts.has(key)) map.append('path').attr('class', 'map-paint' + (key === 'brake' ? ' brake' : '')).attr('d', parts.get(key)).style('stroke', paint.color(key));
     }
     map.append('circle').attr('cx', mx(X[0])).attr('cy', my(Y[0])).attr('r', 3).style('fill', 'var(--fg)');
@@ -504,8 +556,13 @@
     else if (!(shift = A.originShift(B0.session, A0.session))) why = 'Import these sessions again to compare lines across sessions: they were imported before the app kept their position.';
     const offset = shift && A.lineOffset(P, Q, shift);
     const lines = shift && zoomed ? drawLineMap(column, A0, B0, shift, i0, i1, mapW, wide ? mapW : 240) : null;
-    $('line-note').textContent = why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). Track edges aren’t in the files, so none are drawn.'
-      : 'Zoom to a corner or segment to compare the two racing lines.');
+    /* say so when the zoomed or whole lap holds ground one of the incomplete laps never covered */
+    const none = [P, Q].map((p) => idx.every((i) => Number.isNaN(p.grid.t[i])));
+    const gap = none[0] && none[1] ? 'Neither lap has any data in this range. ' : none[0] ? 'Lap A has no data in this range. ' : none[1] ? 'Lap B has no data in this range. '
+      : idx.every((i) => Number.isNaN(Q.grid.t[i] - P.grid.t[i])) ? 'The two laps don’t cover any of the same ground here. '
+        : [A0, B0].some((l) => l.partial) ? 'Gaps are ground an incomplete lap didn’t cover. ' : '';
+    $('line-note').textContent = gap + (why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). Track edges aren’t in the files, so none are drawn.'
+      : 'Zoom to a corner or segment to compare the two racing lines.'));
 
     /* stacked panels */
     const m = { l: 38, r: 8 };
@@ -530,21 +587,21 @@
     if (short) svg.append('text').attr('x', 0).attr('y', 11).text(model.profile ? 'Turn' : 'C');
     for (const p of placed) svg.append('text').attr('x', p.c).attr('y', 11 + p.row * 13).attr('text-anchor', 'middle').text(p.label);
 
-    const pad = (e, f) => { const p = (e[1] - e[0]) * f || 1; return [e[0] - p, e[1] + p]; };
+    const pad = (e, f) => { if (e[0] === undefined) return [0, 1]; const p = (e[1] - e[0]) * f || 1; return [e[0] - p, e[1] + p]; };
     const vals = (p, key, scale) => idx.map((i) => p.grid[key][i] * scale);
     const dvals = idx.map(delta);
     const dext = d3.extent([0, ...dvals]);
     if (dext[1] - dext[0] < 0.1) { dext[0] -= 0.05; dext[1] += 0.05; }
     const hasSteer = !!(P.grid.steer && Q.grid.steer);
     const panels = [
-      { title: 'Delta B − A (s), up = B losing' + (zoomed ? ', from left edge' : ''), h: 100, dom: pad(dext, 0.08), zero: true, ticks: 4, series: [[dvals, 'var(--fg)']] },
+      { title: 'Delta B − A (s), up = B losing' + since, h: 100, dom: pad(dext, 0.08), zero: true, ticks: 4, series: [[dvals, 'var(--fg)']] },
       { title: 'Speed (' + speedUnit() + ')', h: 130, key: 'speed', scale: kv, ticks: 4 },
       { title: 'Throttle (%)', h: 66, dom: [0, 104], ticks: 2, key: 'thr', scale: 1 },
       { title: 'Brake (%)', h: 66, dom: [0, 104], ticks: 2, key: 'brk', scale: 1 }
     ];
     if (hasSteer) panels.push({ title: 'Steering (°), + = left', h: 90, zero: true, ticks: 3, key: 'steer', scale: 1 });
     if (offset) {
-      const v = idx.map((i) => offset[i]), max = Math.max(1, d3.max(v, Math.abs)) * 1.08;
+      const v = idx.map((i) => offset[i]), max = Math.max(1, d3.max(v, Math.abs) || 0) * 1.08;
       panels.push({ title: 'Line B − A (m), + = B further left', h: 80, dom: [-max, max], zero: true, ticks: 3, series: [[v, 'var(--fg)']] });
     }
     let top = head;
@@ -553,7 +610,7 @@
       if (!p.dom) {
         const all = series[0][0].concat(series[1][0]);
         if (p.key === 'speed') p.dom = pad(d3.extent(all), 0.06);
-        else { const max = Math.max(10, d3.max(all, Math.abs)) * 1.08; p.dom = [-max, max]; }
+        else { const max = Math.max(10, d3.max(all, Math.abs) || 0) * 1.08; p.dom = [-max, max]; }
       }
       svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
       const y = d3.scaleLinear(p.dom, [top + 20 + p.h, top + 20]);
@@ -564,7 +621,7 @@
       for (const u of turns) svg.append('line').attr('x1', x(u.apexLap)).attr('x2', x(u.apexLap)).attr('y1', top + 20).attr('y2', top + 20 + p.h).attr('class', 'apex');
       if (p.zero) svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0)).attr('class', 'zero');
       for (const [v, color] of series) {
-        svg.append('path').attr('class', 'series').attr('clip-path', 'url(#clip)').attr('d', d3.line().x((q, j) => x(d[idx[j]])).y((q) => y(q))(v)).style('stroke', color);
+        svg.append('path').attr('class', 'series').attr('clip-path', 'url(#clip)').attr('d', d3.line().defined((q) => !Number.isNaN(q)).x((q, j) => x(d[idx[j]])).y((q) => y(q))(v)).style('stroke', color);
       }
       top += 20 + p.h + 10;
     }
@@ -590,16 +647,16 @@
       dot.attr('cx', mx(X[i])).attr('cy', my(Y[i])).style('display', null);
       if (lines) lines.show(i);
       tip.style('display', null).text('');
-      tip.append('div').text(Math.round(d[i]) + ' m · delta ' + signed(delta(i), 2) + ' s');
+      tip.append('div').text(Math.round(d[i]) + ' m · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s'));
       const table = tip.append('table');
       const line = (cells, tag) => { const tr = table.append('tr'); cells.forEach((c, j) => tr.append(j === 0 ? 'th' : tag).text(c)); return tr; };
       const hr = line(['', A0.name, B0.name], 'th');
       hr.selectAll('th').filter((c, j) => j > 0).style('border-bottom', (c, j) => '2px solid ' + COLORS[j]);
       for (const [name, key, dp, scale] of [[speedUnit(), 'speed', 1, kv], ['Throttle %', 'thr', 0, 1], ['Brake %', 'brk', 0, 1], ['Steer °', 'steer', 0, 1], ['Gear', 'gear', 0, 1]]) {
         if (!P.grid[key] || !Q.grid[key]) continue;
-        line([name, ...[P, Q].map((q) => (key === 'gear' && q.grid[key][i] <= 0 ? (q.grid[key][i] < 0 ? 'R' : 'N') : (q.grid[key][i] * scale).toFixed(dp)))], 'td');
+        line([name, ...[P, Q].map((q) => (Number.isNaN(q.grid[key][i]) ? '—' : key === 'gear' && q.grid[key][i] <= 0 ? (q.grid[key][i] < 0 ? 'R' : 'N') : (q.grid[key][i] * scale).toFixed(dp)))], 'td');
       }
-      if (offset) tip.append('div').text('Line B − A ' + signed(offset[i], 1) + ' m');
+      if (offset) tip.append('div').text('Line B − A ' + (Number.isNaN(offset[i]) ? '—' : signed(offset[i], 1) + ' m'));
       const w = tip.node().offsetWidth, th = tip.node().offsetHeight;
       let left = px + 14;
       if (left + w > W) left = px - 14 - w;
@@ -714,31 +771,36 @@
     ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'], ['exit_speed_kmh', 'Exit speed', true]];
   const cornerHead = ([, name, sp]) => (sp ? name + ' (' + speedUnit() + ')' : name);
   function cornerCell(l, t, [key, , sp, dp]) {
-    const m = model.result.perLap[l.id].turns[t.name];
+    const m = metricsOf(l).turns[t.name];
+    if (!m) return '—';
     const v = key === 'board' ? A.brakeBoard(t, m, model.L) : m[key];
     return num(v === null ? null : v * (sp ? speedFactor() : 1), dp === undefined ? 1 : dp);
   }
 
   /* the two laps of the traces side by side: every segment and corner, with the zoomed part highlighted */
   function renderPair() {
-    const r = model.result, a = model.selected.find((l) => l.id === view.a), b = model.selected.find((l) => l.id === view.b);
+    const r = model.result, a = lapById(view.a), b = lapById(view.b);
     const [x0, x1] = zoomRange(), [kind, key] = view.zoom.split(':'), zoomed = view.zoom !== 'all';
     const zoomTurn = kind === 'turn' ? r.turns.find((t) => t.name === key) : null;
     const segOn = (s, i) => zoomed && (kind === 'seg' ? i === +key : zoomTurn ? zoomTurn.apexLap >= s.start && zoomTurn.apexLap < s.end : s.start < x1 && s.end > x0);
     const turnOn = (t) => zoomed && (zoomTurn ? t === zoomTurn : t.apexLap >= x0 && t.apexLap < x1);
-    const lapHead = (l, i, text) => h('th', { scope: 'col', title: l.name }, h('span', { class: 'key key' + i }), text);
+    const lapHead = (l, i, text) => h('th', { scope: 'col', title: l.name + (l.partial ? ', incomplete. ' + metres(l) : '') }, h('span', { class: 'key key' + i }), text);
     const gap = (v) => {
+      if (v === null) return h('td', { text: '—' });
       const td = h('td', { text: signed(v, 3) });
       if (Math.abs(v) >= 0.0005) td.style.backgroundColor = tint(v);
       return td;
     };
-    const time = (l, i) => r.perLap[l.id].segments[i].time;
-    const total = (l) => r.segments.reduce((sum, s, i) => sum + time(l, i), 0);
+    /* null where an incomplete lap didn't cover the ground; it has no whole-lap time either */
+    const both = new Map([a, b].map((l) => [l, metricsOf(l).segments]));
+    const time = (l, i) => (both.get(l)[i] ? both.get(l)[i].time : null);
+    const total = (l) => (l.partial ? null : r.segments.reduce((sum, s, i) => sum + time(l, i), 0));
+    const minus = (q, p) => (q === null || p === null ? null : q - p);
     $('pair-segments').replaceChildren(
       h('thead', null, h('tr', null, h('th', { text: 'Segment', scope: 'col' }), lapHead(a, 0, 'A: ' + a.name + ' (s)'), lapHead(b, 1, 'B: ' + b.name + ' (s)'), h('th', { text: 'B − A (s)', scope: 'col' }))),
       h('tbody', null, ...r.segments.map((s, i) => h('tr', { class: segOn(s, i) ? 'sf-ref' : null }, h('th', { scope: 'row', text: s.shown }),
-        h('td', { text: num(time(a, i), 3) }), h('td', { text: num(time(b, i), 3) }), gap(time(b, i) - time(a, i)))),
-      h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Whole lap' }), h('td', { text: num(total(a), 3) }), h('td', { text: num(total(b), 3) }), gap(total(b) - total(a)))));
+        h('td', { text: num(time(a, i), 3) }), h('td', { text: num(time(b, i), 3) }), gap(minus(time(b, i), time(a, i))))),
+      h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Whole lap' }), h('td', { text: num(total(a), 3) }), h('td', { text: num(total(b), 3) }), gap(minus(total(b), total(a))))));
 
     $('pair-corners-wrap').hidden = !r.turns.length;
     $('pair-corners').replaceChildren(
@@ -819,7 +881,7 @@
     $('fuel-card').hidden = !list.length;
     if (!list.length) return;
     if (view.fuel !== null && !list.some((s) => s.id === view.fuel)) view.fuel = null;
-    const lapA = model.result && model.selected.find((l) => l.id === view.a);
+    const lapA = model.result && model.pool.find((l) => l.id === view.a);
     const s = list.find((x) => x.id === view.fuel) || (lapA && lapA.session) || list[list.length - 1];
     fillSelect($('fuel-session'), list.map((x) => [x.id, (x.type || 'Session') + ', ' + model.names.get(x.id)]), s.id);
     const laps = model.laps.filter((l) => l.session === s);

@@ -19,13 +19,21 @@ FILES = {
     'long': dict(startDate=START, laps=9, pace=[1, 0.99, 0.985, 0.97, 0.992, 0.988, 0.984, 0.981, 0.94], refuel=3, incident=8, wiggle=1),
     'other': dict(startDate=START + 3600, laps=4, pace=[0.975, 0.99, 0.98, 0.985], side=3),
     'nogps': dict(startDate=START + 7200, laps=3, omit=['Lat', 'Lon']),
+    # one complete lap, the lap out of the pits before it (30% to the line) and one towed home at 55%
+    'bits': dict(startDate=START + 14400, laps=3, pace=[0.98, 0.97, 0.99], outlap=True, tow=[1, .55], carPath='bits', car='Bits Car'),
+    # two complete laps and one cut short at 40%
+    'short': dict(startDate=START + 18000, laps=3, pace=[0.985, 0.975, 0.98], tow=[2, .4], carPath='bits', car='Bits Car'),
     'nofuel': dict(startDate=START + 10800, laps=3, omit=['FuelLevel'], carPath='dry', car='Dry Car'),
 }
 MAKE = """const fs = require('fs'), { makeIbt, TRACKS } = require(process.argv[1]);
 for (const [n, o] of Object.entries(JSON.parse(process.argv[3]))) {
+  const L0 = TRACKS.chicane.reduce((a, [len]) => a + Math.round(len), 0);
+  if (o.outlap) o.from = -0.75 * L0;
   o.offset = o.wiggle ? (at, lap) => 2 * Math.sin(at / 90 + lap) : o.side || 0;
   o.mutate = (row, { lap, s, L }) => {
     if (o.refuel !== undefined && lap >= o.refuel) row.FuelLevel += 15;
+    if (o.outlap && s < -0.7 * L0) row.OnPitRoad = 1;
+    if (o.tow && s >= (o.tow[0] + o.tow[1]) * L) Object.assign(row, { LapDistPct: 0.03, OnPitRoad: 1, PlayerTrackSurface: 1 });
     if (o.incident !== undefined && lap >= o.incident && s - lap * L > 100) row.PlayerCarMyIncidentCount = 1;
   };
   fs.writeFileSync(`${process.argv[2]}/${n}.ibt`, makeIbt(TRACKS.chicane, o).buffer);
@@ -34,6 +42,7 @@ DB = """([store, code, arg]) => new Promise((ok) => { const r = indexedDB.open('
   const t = r.result.transaction(store, 'readwrite'), s = t.objectStore(store); let out;
   if (code === 'prefs') s.get('prefs').onsuccess = (e) => { out = e.target.result; };
   if (code === 'old-prefs') s.put({ unit: 'kmh', group: null, overrides: {}, refs: {}, names: {} }, 'prefs');
+  if (code === 'no-partials') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { delete x.partials; s.put(x); } };
   if (code === 'no-origin') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { delete x.origin; s.put(x); } };
   t.oncomplete = () => { r.result.close(); ok(out); }; }; })"""
 
@@ -233,6 +242,74 @@ with sync_playwright() as p:
         box = pg.locator('.sf-fuel-tip').bounding_box()
         check(box['x'] >= 0 and box['x'] + box['width'] <= w, f'{w}: fuel tooltip on screen')
         pg.screenshot(path=SHOTS / f'page-{w}-{scheme}.png', full_page=True)
+
+    # incomplete laps: a session with one complete lap gets one as lap B
+    pg.set_viewport_size({'width': 1200, 'height': 900}); pg.emulate_media(color_scheme='light')
+    pg.evaluate(DB, ['prefs', 'old-prefs', None]); load()
+    add('bits')
+    value = lambda sel: pg.eval_on_selector(sel, 'e => e.value')
+    part = lambda sel, start: pg.select_option(sel, label=next(o for o in options(sel) if o.startswith(start) and '%' in o))
+    listed = [o for o in options('#lapB') if '%' in o]
+    check([o.rsplit('–')[0] for o in listed] == ['14:00 lap 0 · 30', '14:00 lap 2 · 0'] and listed[0].endswith('100%'), f'incomplete laps listed: {listed}')
+    check(pg.eval_on_selector('#lapB optgroup:last-child', 'e => e.label') == '14:00 · Incomplete laps', 'in their own group')
+    check(pg.eval_on_selector('#lapB', 'e => e.options[e.selectedIndex].title').startswith('Covers '), 'metres in the title')
+    check(chosen('#lapA').startswith('14:00 lap 1') and chosen('#lapB') == listed[0], f'default B is the incomplete lap covering most: {chosen("#lapB")}')
+    check(not any('%' in o for o in options('#ref')) and pg.locator('.lap input').count() == 1, 'not a reference and not ticked')
+    check('Incomplete laps: lap ' in text('#sessions .partials') and 'lap A or B' in text('#sessions .partials'), text('#sessions .partials'))
+    check(text('#consist-few').startswith('At least three') and len(rows('#stint-table')) == 1 and rows('#stint-table')[0][1] == '1', 'consistency and fuel ignore them')
+    title = lambda: pg.locator('.sf-ptitle').first.text_content()
+    check(title().endswith(', from 669 m'), title())
+    pairs = lambda: rows('#pair-segments')
+    check(pairs()[0][2] == '—' and pairs()[-1][2:] == ['—', '—'] and any(r[2] != '—' for r in pairs()[:-1]) and pairs()[-1][1] != '—', f'dashes {pairs()}')
+    corners = rows('#pair-corners')
+    check(corners[0][2] == '—' and any(r[2] != '—' for r in corners), 'corner dashes')
+    check(pg.locator('.map-paint.none').count() == 1 and 'not covered' in text('.legend') and 'incomplete lap didn’t cover' in line_note(), 'map and note show the gap')
+    path = pg.locator('.sf-plot path.series').nth(2).get_attribute('d')
+    check('NaN' not in path and 'NaN' not in pg.inner_html('#traces'), 'no NaN drawn')
+    hover('.sf-plot', .05)
+    check('delta —' in text('.sf-tip') and '—' in text('.sf-tip table') and 'NaN' not in text('.sf-tip') and 'Line B − A —' in text('.sf-tip'), text('.sf-tip'))
+    hover('.sf-plot', .8)
+    check('delta —' not in text('.sf-tip'), 'and figures where covered')
+    for label in ('Speed, lap B', 'Pedals, lap B', 'Time, B against A'):
+        pg.select_option('#mapColor', label=label)
+        check(pg.locator('.map-paint.none').count() == 1 and 'NaN' not in pg.inner_html('.sf-mapcol'), f'{label} with a gap')
+    pg.locator('#traces-card').screenshot(path=SHOTS / 'partial-light.png')
+
+    # a range the incomplete lap never reached
+    pg.select_option('#zoom', 'turn:C1')
+    check('Lap B has no data in this range' in line_note() and pg.locator('.sf-line .lap-line').count() == 2 and 'NaN' not in pg.inner_html('#traces'), line_note())
+    hover('.sf-plot', .5)
+    check(pg.locator('.sf-line .marker:visible').count() == 1, 'one marker')
+    part('#lapA', '14:00 lap 0'); part('#lapB', '14:00 lap 0')
+    check('Neither lap has any data' in line_note() and pg.locator('.sf-line').count() == 0 and 'NaN' not in pg.inner_html('#traces'), line_note())
+    part('#lapB', '14:00 lap 2')
+    check('Lap A has no data' in line_note() and pg.locator('.sf-line').count() == 1, 'only B there')
+    pg.click('#reset-zoom')
+    check(', from 669 m' in title() and rows('#pair-segments')[-1][1:] == ['—', '—', '—'], 'two incomplete laps, from the first metre both cover')
+    pick('#zoom', 'C4')
+    check('NaN' not in pg.inner_html('#traces'), 'zoom with two')
+    pg.click('#reset-zoom')
+    check(chosen('#fuel-session').endswith('14:00'), 'fuel follows an incomplete lap A')
+
+    # two sessions: B stays a complete lap when there is one; an incomplete A picks its session
+    add('short')
+    load()
+    check('%' not in chosen('#lapB'), f'another complete lap is preferred: {chosen("#lapB")}')
+    part('#lapB', '15:00 lap'); part('#lapA', '14:00 lap 0')
+    check(chosen('#fuel-session').endswith('14:00') and 'NaN' not in pg.inner_html('#traces'), 'across sessions')
+    pg.select_option('#lapA', index=0)
+    check(chosen('#fuel-session').endswith(chosen('#lapA')[:5]), 'fuel follows A')
+    for w, h, scheme in ((390, 844, 'light'), (390, 844, 'dark'), (1200, 900, 'dark')):
+        pg.set_viewport_size({'width': w, 'height': h}); pg.emulate_media(color_scheme=scheme); load()
+        check(sum('%' in o for o in options('#lapB')) == 3, f'{w} {scheme}: still listed after a reload')
+        part('#lapB', '14:00 lap 0'); pg.wait_for_timeout(300)
+        check(overflow() <= 0 and 'NaN' not in pg.inner_html('#traces'), f'{w} {scheme}: no overflow with an incomplete lap ({overflow()})')
+        pg.locator('#traces-card').screenshot(path=SHOTS / f'partial-{w}-{scheme}.png')
+        pg.locator('#sessions-card').screenshot(path=SHOTS / f'partial-sessions-{w}-{scheme}.png')
+
+    # sessions stored before incomplete laps were kept
+    db('sessions', 'no-partials'); load()
+    check(not any('%' in o for o in options('#lapB')) and pg.locator('.partials').count() == 0 and pg.locator('.sf-plot').count() == 1, 'old sessions: none, and nothing breaks')
 
     ctx.close(); shutil.rmtree(work)
     outside = [u for u in requests if not u.startswith(('file:', 'blob:', 'data:'))]

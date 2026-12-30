@@ -33,7 +33,8 @@ From the `source` folder (output goes to `source/dist`):
     python3 test/views.py  # racing lines, map colour, consistency and fuel; same needs
 
 ## Limits
-- Only complete laps, from one start/finish crossing to the next.
+- Lap times, ticks, the reference lap, segments, consistency and fuel use complete laps only, from one start/finish crossing to the next.
+- Incomplete laps (out of the pits, ended by a tow or the end of the recording) covering at least a tenth of the track can be chosen as lap A or B under Lap traces, and are compared over what they cover. Sessions imported before this was added need importing again. A file with no complete lap is still refused.
 - Corners and segments are detected (numbered C1…) except at Sebring International, which has a built-in turn table. Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
 - The brake board counts down to the reference lap's turn-in. The files don't hold the circuit's real board positions, so those can differ by a fixed amount at each corner.
 - Laps are compared only within the same track, configuration and car.

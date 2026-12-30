@@ -29,6 +29,7 @@ function centreline(k) {
 
 /* opts: laps, hz, vmax, aLat, pace (per-lap speed factor), omit [names], recordCount, startDate, track, car, carPath,
  * mutate(row, {lap, s, L, i}) to inject pit road, stops, tows, incidents, refuelling,
+ * from: distance the recording starts at, before (negative) the first line crossing (-150),
  * offset: metres the car runs to the left of the layout, a number or (distance in lap, lap) => number. With it, positions
  * come from the layout itself (closing error spread round the lap), so every lap and file follows the same road */
 function makeIbt(layout, opts = {}) {
@@ -37,7 +38,7 @@ function makeIbt(layout, opts = {}) {
   const omit = new Set(opts.omit || []), vars = VARS.filter(([n]) => !omit.has(n));
   const rows = [];
   const road = opts.offset === undefined ? null : centreline(k);
-  let s = -150, t = 100, x = 0, y = 0, heading = 0, last = -1, lineT = null, pendingAt = null, pending = null, i = 0;
+  let s = opts.from === undefined ? -150 : opts.from, t = 100, x = 0, y = 0, heading = 0, last = -1, lineT = null, pendingAt = null, pending = null, i = 0;
   const dt = 1 / hz;
   while (s < laps * L + 120) {
     const lapNo = Math.floor(s / L), at = ((s % L) + L) % L, m = Math.floor(at), f = at - m;

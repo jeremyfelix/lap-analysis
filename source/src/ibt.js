@@ -149,15 +149,9 @@
     return { laps, link };
   }
 
-  function buildLap(ch, n, fs, L, link, lap, origin) {
-    const P = ch.LapDistPct, T = ch.SessionTime, V = ch.Speed, { i0, i1 } = lap;
-    const crossing = (i) => { const a = 1 - P[i], b = P[i + 1]; return T[i] + (a + b > 0 ? a / (a + b) : 0) * (T[i + 1] - T[i]); };
-    const t0 = crossing(i0 - 1), t1 = crossing(i1);
-    /* keep some running before and after the lap, for corners next to the line */
-    let a = i0 - 1, b = i1 + 1;
-    while (a > 0 && link[a - 1] !== 2 && (1 - P[a - 1]) * L < PAD_M && P[a - 1] > 0.5) a--;
-    while (b < n - 1 && link[b] !== 2 && P[b + 1] * L < PAD_M && P[b + 1] < 0.5) b++;
-    const m = b - a + 1;
+  /* the samples a..b; dist(i) is the distance from the lap's start line, t0 the time that reads as 0 */
+  function readSamples(ch, a, b, t0, dist, origin) {
+    const T = ch.SessionTime, V = ch.Speed, m = b - a + 1;
     const s = { t: new Float64Array(m), d: new Float64Array(m), speed: new Float32Array(m), thr: new Float32Array(m), brk: new Float32Array(m),
       steer: ch.SteeringWheelAngle ? new Float32Array(m) : null, gear: ch.Gear ? new Int8Array(m) : null, yaw: new Float32Array(m),
       x: new Float64Array(m), y: new Float64Array(m) };
@@ -166,8 +160,7 @@
     for (let k = 0; k < m; k++) {
       const i = a + k;
       s.t[k] = T[i] - t0;
-      const d = i < i0 ? (P[i] - 1) * L : i <= i1 ? P[i] * L : (1 + P[i]) * L;
-      run = Math.max(run, d); s.d[k] = run;
+      run = Math.max(run, dist(i)); s.d[k] = run;
       s.speed[k] = V[i]; s.thr[k] = thr[i]; s.brk[k] = ch.Brake[i];
       if (s.steer) s.steer[k] = ch.SteeringWheelAngle[i];
       if (s.gear) s.gear[k] = ch.Gear[i];
@@ -190,25 +183,34 @@
         s.y[k] = s.y[k - 1] + Math.sin(h) * s.speed[k] * dt;
       }
     }
-    const n0 = i0 - a, n1 = i1 - a, computed = t1 - t0;
+    return s;
+  }
 
-    /* official time: LapLastLapTime once it has updated after the line, checked against the crossing time */
-    let official = computed, timeSource = 'crossing';
-    const last = ch.LapLastLapTime;
-    if (last) {
-      const tol = Math.max(0.05, 2 / fs);
-      const at = Math.min(n - 1, i1 + Math.round(3 * fs));
-      const end = Math.min(n - 1, i1 + Math.round(8 * fs));
-      if (Math.abs(last[at] - computed) <= tol) { official = last[at]; timeSource = 'official'; }
-      else for (let i = i1 + 1; i <= end; i++) if (Math.abs(last[i] - computed) <= tol) { official = last[i]; timeSource = 'official'; break; }
-    }
-    official = Math.round(official * 1e4) / 1e4;
+  const onPit = (ch, i) => (ch.OnPitRoad ? !!ch.OnPitRoad[i] : !!ch.PlayerTrackSurface && (ch.PlayerTrackSurface[i] === 1 || ch.PlayerTrackSurface[i] === 2));
+  function crossingTime(ch, i) {
+    const a = 1 - ch.LapDistPct[i], b = ch.LapDistPct[i + 1], T = ch.SessionTime;
+    return T[i] + (a + b > 0 ? a / (a + b) : 0) * (T[i + 1] - T[i]);
+  }
+  /* running kept beside the line, for corners next to it */
+  function padBefore(ch, link, a, L) {
+    const P = ch.LapDistPct;
+    while (a > 0 && link[a - 1] !== 2 && (1 - P[a - 1]) * L < PAD_M && P[a - 1] > 0.5) a--;
+    return a;
+  }
+  function padAfter(ch, n, link, b, L) {
+    const P = ch.LapDistPct;
+    while (b < n - 1 && link[b] !== 2 && P[b + 1] * L < PAD_M && P[b + 1] < 0.5) b++;
+    return b;
+  }
 
-    const flags = { pit: false, stop: false, reset: lap.jump };
+  /* flags, incidents and conditions over i0..i1 */
+  function summarise(ch, L, i0, i1, jump) {
+    const P = ch.LapDistPct, V = ch.Speed;
+    const flags = { pit: false, stop: false, reset: jump };
     const incidents = [], inc = ch.PlayerCarMyIncidentCount, surf = ch.PlayerTrackSurface;
     const sum = { trackTemp: 0, airTemp: 0, windVel: 0, ws: 0, wc: 0 };
     for (let i = i0; i <= i1; i++) {
-      if (ch.OnPitRoad ? ch.OnPitRoad[i] : surf && (surf[i] === 1 || surf[i] === 2)) flags.pit = true;
+      if (onPit(ch, i)) flags.pit = true;
       if (surf && surf[i] === -1) flags.reset = true;
       if (V[i] < 20 / 3.6) flags.stop = true;
       if (inc && inc[i] > inc[i - 1]) incidents.push({ d: Math.round(P[i] * L * 10) / 10, from: inc[i - 1], to: inc[i] });
@@ -226,8 +228,66 @@
       fuelStart: fuel ? fuel[i0] : null,
       fuelUsed: fuel ? fuel[i0] - fuel[i1] : null
     };
+    return { flags, incidents, cond };
+  }
+
+  function buildLap(ch, n, fs, L, link, lap, origin) {
+    const P = ch.LapDistPct, { i0, i1 } = lap;
+    const t0 = crossingTime(ch, i0 - 1), t1 = crossingTime(ch, i1);
+    const a = padBefore(ch, link, i0 - 1, L), b = padAfter(ch, n, link, i1 + 1, L);
+    const s = readSamples(ch, a, b, t0, (i) => (i < i0 ? (P[i] - 1) * L : i <= i1 ? P[i] * L : (1 + P[i]) * L), origin);
+    const n0 = i0 - a, n1 = i1 - a, computed = t1 - t0;
+
+    /* official time: LapLastLapTime once it has updated after the line, checked against the crossing time */
+    let official = computed, timeSource = 'crossing';
+    const last = ch.LapLastLapTime;
+    if (last) {
+      const tol = Math.max(0.05, 2 / fs);
+      const at = Math.min(n - 1, i1 + Math.round(3 * fs));
+      const end = Math.min(n - 1, i1 + Math.round(8 * fs));
+      if (Math.abs(last[at] - computed) <= tol) { official = last[at]; timeSource = 'official'; }
+      else for (let i = i1 + 1; i <= end; i++) if (Math.abs(last[i] - computed) <= tol) { official = last[i]; timeSource = 'official'; break; }
+    }
+    official = Math.round(official * 1e4) / 1e4;
+
     const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : lap.seq;
-    return { num, official, computed, timeSource, flags, incidents, cond, n0, n1, s };
+    return Object.assign({ num, official, computed, timeSource }, summarise(ch, L, i0, i1, lap.jump), { n0, n1, s });
+  }
+
+  /* Incomplete laps: unbroken running that belongs to no complete lap, covering a tenth of the track or more. */
+  function extractPieces(ch, n, L, link, laps, origin) {
+    const P = ch.LapDistPct, V = ch.Speed, surf = ch.PlayerTrackSurface;
+    const used = new Uint8Array(n);
+    for (const l of laps) used.fill(1, l.i0, l.i1 + 1);
+    /* pit road, out of the world or standing still: not part of the lap when at either end */
+    const idle = (i) => onPit(ch, i) || (!!surf && surf[i] === -1) || P[i] < 0 || V[i] < 1;
+    const out = [];
+    for (let i = 0, start = 0; i < n; i++) {
+      if (i < n - 1 && link[i] === 0) continue;
+      let i0 = start, i1 = i;
+      start = i + 1;
+      if (used[i0]) continue;
+      const first = i0, final = i1;
+      while (i0 <= i1 && idle(i0)) i0++;
+      while (i1 >= i0 && idle(i1)) i1--;
+      if (i1 <= i0) continue;
+      const fromLine = i0 === first && i0 > 0 && link[i0 - 1] === 1, toLine = i1 === final && i1 < n - 1 && link[i1] === 1;
+      const d = new Float64Array(i1 - i0 + 1);
+      d[0] = P[i0] * L;
+      let max = d[0];
+      for (let j = i0 + 1; j <= i1; j++) {
+        let step = P[j] - P[j - 1]; step -= Math.round(step);
+        d[j - i0] = d[j - i0 - 1] + step * L;
+        max = Math.max(max, d[j - i0]);
+      }
+      const from = fromLine ? 0 : d[0], to = toLine ? L : max;
+      if (to - from < 0.1 * L) continue;
+      const a = fromLine ? padBefore(ch, link, i0 - 1, L) : i0, b = toLine ? padAfter(ch, n, link, i1 + 1, L) : i1;
+      const s = readSamples(ch, a, b, fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0], (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), origin);
+      const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : laps.filter((l) => l.i1 < i0).length + 1;
+      out.push(Object.assign({ num, partial: true, from, to, official: null }, summarise(ch, L, i0, i1, false), { n0: i0 - a, n1: i1 - a, s }));
+    }
+    return out;
   }
 
   async function parse(blob, opts) {
@@ -258,8 +318,9 @@
     }
     const origin = ch.Lat && ch.Lon && (ch.Lat[laps[0].i0] || ch.Lon[laps[0].i0]) ? { lat: ch.Lat[laps[0].i0], lon: ch.Lon[laps[0].i0] } : null;
     const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, origin));
+    const partials = extractPieces(ch, n, L, link, laps, origin);
     const seen = {};
-    for (const l of out) { seen[l.num] = (seen[l.num] || 0) + 1; l.key = seen[l.num] > 1 ? l.num + '.' + seen[l.num] : String(l.num); }
+    for (const l of [...out, ...partials]) { seen[l.num] = (seen[l.num] || 0) + 1; l.key = seen[l.num] > 1 ? l.num + '.' + seen[l.num] : String(l.num); }
 
     let start = hd.startDate * 1000, startSource = 'header';
     if (!(start > Date.UTC(2005, 0, 1) && start < Date.UTC(2100, 0, 1))) { start = fileNameStart(name); startSource = start ? 'file name' : 'unknown'; }
@@ -270,7 +331,7 @@
       Math.round(ch.SessionTime[0] * 10)].join('|');
     return {
       id, fileName: name, start, startSource, fs, track: info.track, car: info.car, type: info.type, rubber: info.rubber,
-      setup: info.setup, hasLatLon: !!origin, origin, hasSteer: !!ch.SteeringWheelAngle, hasGear: !!ch.Gear, warnings, laps: out
+      setup: info.setup, hasLatLon: !!origin, origin, hasSteer: !!ch.SteeringWheelAngle, hasGear: !!ch.Gear, warnings, laps: out, partials
     };
   }
 
@@ -286,7 +347,7 @@
         let last = 0;
         const session = await parse(file, { name, onProgress: (f) => { if (f - last > 0.02 || f === 1) { last = f; root.postMessage({ job, progress: f }); } } });
         const buffers = [];
-        for (const l of session.laps) for (const a of Object.values(l.s)) if (a) buffers.push(a.buffer);
+        for (const l of [...session.laps, ...session.partials]) for (const a of Object.values(l.s)) if (a) buffers.push(a.buffer);
         root.postMessage({ job, session }, buffers);
       } catch (e) {
         root.postMessage({ job, error: e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + (e && e.message || e) + ').' });

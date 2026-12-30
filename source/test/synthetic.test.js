@@ -319,3 +319,116 @@ test('stints from a file: refuelling, and no fuel channel', async () => {
   assert.deepEqual([t.laps.length, t.fuelStart, t.perLap], [6, null, null]);
   assert.ok(t.trend !== null && t.typical > 0);
 });
+
+/* ---------- slides ---------- */
+/* the yaw rate reverses for a moment, as in a slide and its catch; the path driven is untouched */
+const slide = (from, to) => (row, { lap, s, L }) => { const at = s - lap * L; if (at >= from && at < to) row.YawRate = -row.Speed * 0.004; };
+const HAIRPINS = [[400, 0], arc(180, 70), [400, 0], arc(180, 70)];
+
+test('a slide in mid-corner does not split the corner', async () => {
+  const clean = await analyse(HAIRPINS), slid = await analyse(HAIRPINS, { mutate: slide(500, 522) });
+  assert.equal(dirs(clean.r), 'LL');
+  assert.equal(dirs(slid.r), 'LL', JSON.stringify(slid.r.turns.map((t) => t.apexLap)));
+  /* the other corner is found exactly where it was */
+  const at = (x) => A.detectCorners(x.laps[0].prep).corners[1];
+  assert.deepEqual([at(slid).s, at(slid).e, at(slid).apex], [at(clean).s, at(clean).e, at(clean).apex]);
+  /* without GPS the path is worked out from the same yaw rate, so there is nothing to check it against */
+  assert.equal(A.detectCorners(slid.laps[0].prep, false).corners.length, 3);
+});
+
+test('the same yaw where the path really straightens stays two corners', async () => {
+  const x = await analyse([[400, 0], arc(90, 70), [30, 0], arc(90, 70), [400, 0], arc(180, 70)], { mutate: slide(515, 535) });
+  assert.equal(dirs(x.r), 'LLL');
+});
+
+test('a slide in a corner across the start/finish line', async () => {
+  const x = await analyse(TRACKS.acrossLine, { offset: 0, mutate(row, { lap, s, L }) { const at = s - lap * L; if (at < 9 || at > L - 9) row.YawRate = -row.Speed * 0.008; } });
+  assert.equal(dirs(x.r), 'LL', JSON.stringify(x.r.turns.map((t) => t.apexLap)));
+  assert.equal(A.detectCorners(x.laps[0].prep, false).corners.length, 3);
+});
+
+/* ---------- incomplete laps ---------- */
+/* from distance d of lap `lap` (from 0) on, the car is towed to the pits and stays there */
+const tow = (lap, d) => (row, o) => { if (o.s >= lap * o.L + d) Object.assign(row, { LapDistPct: 0.03, OnPitRoad: 1, PlayerTrackSurface: 1 }); };
+const L0 = 800 + Math.round(Math.PI * 150) * 2;
+
+test('a recording with only a little before and after its laps has no incomplete lap', async () => {
+  assert.deepEqual((await parse(makeIbt(TRACKS.oval).buffer)).partials, []);
+});
+
+test('the lap out of the pits and a lap ended by a tow', async () => {
+  /* starts 70% of a lap before the line, on pit road until 100 m later; towed at 60% of the fourth time round */
+  const from = -0.7 * L0, mutate = (row, o) => { tow(2, 0.6 * L0)(row, o); if (o.s < from + 100) row.OnPitRoad = 1; };
+  const s = await parse(makeIbt(TRACKS.oval, { from, laps: 3, mutate }).buffer);
+  const L = s.track.lengthM;
+  assert.equal(s.laps.length, 2);
+  const [out, towed] = s.partials;
+  assert.equal(s.partials.length, 2);
+  assert.ok(out.partial && out.official === null && !out.flags.pit, 'pit road trimmed off');
+  assert.ok(Math.abs(out.from - (0.3 * L + 100)) < 3 && out.to === L, `out lap ${out.from}–${out.to}`);
+  assert.ok(towed.from === 0 && Math.abs(towed.to - 0.6 * L) < 3 && !towed.flags.pit, `towed lap ${towed.from}–${towed.to}`);
+  assert.equal(new Set([...s.laps, ...s.partials].map((l) => l.key)).size, 4);
+  assert.equal(out.s.t[out.n0], 0);
+  /* complete laps are what they were without the extra running */
+  const plain = await parse(makeIbt(TRACKS.oval, { from, laps: 3 }).buffer);
+  assert.deepEqual(s.laps.map((l) => l.official), plain.laps.slice(0, 2).map((l) => l.official));
+
+  /* a piece from the line times like the same lap driven whole; one to the line likewise, to within a sample or two */
+  const P = A.prepare(towed, L), whole = A.prepare(plain.laps[2], L), one = A.prepare(out, L), ref = A.prepare(s.laps[0], L);
+  for (const d of [1, 300, 900]) assert.ok(Math.abs(P.time(d) - whole.time(d)) < 1e-9, d + ': ' + P.time(d) + ' ' + whole.time(d));
+  const x = Math.ceil(out.from) + 5;
+  assert.ok(Math.abs((one.time(L) - one.time(x)) - (ref.time(L) - ref.time(x))) < 0.05);
+  /* nothing outside what was covered */
+  P.D.forEach((d, i) => assert.equal(Number.isNaN(P.grid.speed[i]), d > towed.to + 1e-6, 'at ' + d));
+  one.D.forEach((d, i) => assert.equal(Number.isNaN(one.grid.t[i]), d < out.from - 1e-6, 'at ' + d));
+  assert.ok(Number.isNaN(P.val('speed', 0.8 * L)) && Number.isNaN(P.time(0.8 * L)) && Number.isNaN(one.val('speed', 50)));
+
+  const off = A.lineOffset(ref, P, { x: 0, y: 0 }), back = A.lineOffset(P, ref, { x: 0, y: 0 }), rate = A.gainRate(ref, P);
+  for (const v of [off, back, rate]) v.forEach((u, i) => assert.equal(Number.isNaN(u), P.D[i] > towed.to + 1e-6, 'at ' + i));
+  A.gainRate(one, P).forEach((u, i) => assert.equal(Number.isFinite(u), i >= out.from && i <= towed.to, 'at ' + i));
+});
+
+test('an incomplete lap has segment times and corner figures only for what it covers', async () => {
+  const s = await parse(makeIbt(TRACKS.oval, { laps: 3, mutate: tow(2, 0.6 * L0) }).buffer);
+  const plain = await parse(makeIbt(TRACKS.oval, { laps: 3 }).buffer), L = s.track.lengthM;
+  const laps = plain.laps.map((lap, i) => ({ id: String(i), lap, prep: A.prepare(lap, L), time: lap.official, flags: [], incidents: [] }));
+  const r = A.analyze({ laps, L, fs: s.fs });
+  const m = A.partialMetrics(r, A.prepare(s.partials[0], L), s.fs), full = r.perLap['2'];
+  const covered = r.segments.map((g) => g.end <= s.partials[0].to);
+  assert.ok(covered.includes(true) && covered.includes(false));
+  m.segments.forEach((g, i) => (covered[i] ? assert.ok(Math.abs(g.time - full.segments[i].time) < 1e-9) : assert.equal(g, null)));
+  assert.deepEqual(m.turns[r.turns[0].name], full.turns[r.turns[0].name]);
+  assert.equal(m.turns[r.turns[1].name], null);
+});
+
+test('the end of the recording, a short piece and a piece between two tows', async () => {
+  const made = makeIbt(TRACKS.oval, { laps: 3 }), rows = (f) => made.buffer.subarray(0, made.bufOff + made.bufLen * Math.floor(made.records * f));
+  const s = await parse(rows(0.85));
+  assert.equal(s.partials.length, 1);
+  assert.ok(s.partials[0].from === 0 && s.partials[0].to > 0.3 * s.track.lengthM && s.partials[0].to < s.track.lengthM);
+  /* a tow after less than a tenth of a lap leaves nothing */
+  assert.deepEqual((await parse(makeIbt(TRACKS.oval, { laps: 3, mutate: tow(2, 0.08 * L0) }).buffer)).partials, []);
+  /* set down somewhere else, driven for half a lap, then towed again */
+  const mid = await parse(makeIbt(TRACKS.oval, { laps: 4, mutate(row, o) { if (o.s >= 2 * o.L + 100 && o.s < 2 * o.L + 300) Object.assign(row, { LapDistPct: 0.03, OnPitRoad: 1 }); tow(2, 0.75 * L0)(row, o); } }).buffer);
+  const L = mid.track.lengthM;
+  assert.ok(mid.partials.some((p) => Math.abs(p.from - 300) < 3 && Math.abs(p.to - 0.75 * L) < 3), JSON.stringify(mid.partials.map((p) => [p.from, p.to])));
+});
+
+test('stopping and rolling backwards in an incomplete lap gives no NaN and no extra distance', async () => {
+  const s = await parse(makeIbt(TRACKS.oval, {
+    laps: 3,
+    mutate(row, o) {
+      const at = o.s - 2 * o.L;
+      /* crawl from 500 m, reading a little further back than before */
+      if (at >= 500 && at < 502) Object.assign(row, { Speed: 0.5, LapDistPct: (500 - (at - 500) * 2) / o.L });
+      tow(2, 900)(row, o);
+    }
+  }).buffer);
+  const [p] = s.partials, P = A.prepare(p, s.track.lengthM);
+  assert.ok(p.flags.stop && Math.abs(p.to - 900) < 3, String(p.to));
+  for (let i = 0; i <= Math.floor(p.to); i++) assert.ok(Number.isFinite(P.grid.t[i]) && Number.isFinite(P.grid.speed[i]) && (!i || P.grid.t[i] >= P.grid.t[i - 1]), 'at ' + i);
+});
+
+test('a file with no complete lap is still refused', async () => {
+  await assert.rejects(parse(makeIbt(TRACKS.oval, { laps: 1, mutate: tow(0, 900) }).buffer), /No complete laps/);
+});

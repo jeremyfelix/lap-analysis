@@ -66,10 +66,10 @@ summary h2{display:inline;margin:0}
 .sf-svg .brush{fill:var(--s0);opacity:.18}
 .map-track{fill:none;stroke:var(--axis);stroke-width:2px}.map-zoom{fill:none;stroke:var(--fg);stroke-width:5px;stroke-linecap:round}
 .map-zoom.under{stroke-width:13px;opacity:.3}
-.map-paint{fill:none;stroke-width:4px;stroke-linecap:round;stroke-linejoin:round}.map-paint.brake{stroke-width:7px}
+.map-paint{fill:none;stroke-width:4px;stroke-linecap:round;stroke-linejoin:round}.map-paint.brake{stroke-width:7px}.map-paint.none{stroke-width:1.5px}
 .sf-mapcol{display:flex;flex-direction:column;gap:6px;min-width:0}
 .legend{display:flex;flex-wrap:wrap;gap:2px 10px;align-items:center;font-size:12px;color:var(--muted)}
-.legend i{display:inline-block;width:14px;height:4px;vertical-align:middle;margin-right:4px}.legend i.brake{height:7px}
+.legend i{display:inline-block;width:14px;height:4px;vertical-align:middle;margin-right:4px}.legend i.brake{height:7px}.legend i.none{height:1.5px}
 .legend .scale{white-space:nowrap}.legend .ramp{display:inline-flex;margin:0 4px}.legend .ramp i{margin:0}
 .sf-line .lap-line{fill:none;stroke-width:2px;stroke-linejoin:round}
 .sf-line .tick{stroke-width:2.5px}.sf-line .marker{stroke:var(--panel);stroke-width:1.5px}.sf-line .bar{stroke:var(--fg);stroke-width:1.5px;fill:none}
