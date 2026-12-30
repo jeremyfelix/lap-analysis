@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert');
 const IBT = require('../src/ibt.js');
 const A = require('../src/analysis.js');
-const { makeIbt, TRACKS } = require('./make-ibt.js');
+const { makeIbt, TRACKS, arc } = require('./make-ibt.js');
 
 const blob = (buf) => new Blob([buf]);
 const parse = (buf, name = 'x.ibt') => IBT.parse(blob(buf), { name });
@@ -148,4 +148,35 @@ test('a tow back to the pits is not counted as a lap', async () => {
     mutate(row, { lap, s: dist, L }) { if (lap === 1 && dist - L > 1400) row.LapDistPct = 0.05 + (dist - L - 1400) / L; }
   }).buffer);
   assert.ok(s.laps.length >= 2 && s.laps.every((l) => l.official > 20), JSON.stringify(s.laps.map((l) => l.official)));
+});
+
+test('brake board counts down to one fixed point per corner', async () => {
+  /* four 90 degree corners of 60 m radius, 500 m apart */
+  const side = [[500, 0], arc(90, 60)], bendLen = Math.round(Math.PI * 30);
+  const check = (x, from, starts) => {
+    assert.equal(x.r.turns.length, starts.length);
+    x.r.turns.forEach((t, k) => {
+      assert.equal(t.board.from, from);
+      assert.ok(Math.abs(t.board.m - starts[k]) < 20, 'zero ' + t.board.m + ', bend at ' + starts[k]);
+      for (let i = 0; i < x.laps.length; i++) {
+        const m = tm(x, t, i), board = A.brakeBoard(t, m, x.L);
+        assert.ok(board > 0 && Math.abs(board - (t.board.m - m.brake_onset_m)) < 0.11, String(board));
+      }
+    });
+  };
+  const layout = [...side, ...side, ...side, ...side], starts = [0, 1, 2, 3].map((k) => 500 + k * (500 + bendLen));
+  check(await analyse(layout), 'turn_in', starts);
+  /* no steering channel, or a turn-in too far from the apex: the start of the bend instead */
+  check(await analyse(layout, { omit: ['SteeringWheelAngle'] }), 'bend', starts);
+  check(await analyse(TRACKS.oval), 'bend', [400, 800 + Math.round(Math.PI * 150)]);
+});
+
+test('brake board across the start/finish line, after the zero point, and without braking', async () => {
+  const x = await analyse(TRACKS.acrossLine);
+  const t = x.r.turns.find((u) => u.wraps);
+  for (let i = 0; i < 2; i++) { const b = A.brakeBoard(t, tm(x, t, i), x.L); assert.ok(b > 0 && b < 250, String(b)); }
+  const over = { board: { m: 10 } };
+  assert.equal(A.brakeBoard(over, { brake_onset_m: 950 }, 1000), 60);
+  assert.equal(A.brakeBoard(over, { brake_onset_m: 25 }, 1000), -15);
+  assert.equal(A.brakeBoard(over, { brake_onset_m: null }, 1000), null);
 });

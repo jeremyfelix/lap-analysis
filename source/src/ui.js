@@ -186,6 +186,7 @@
     renderCorners();
     renderDefinitions();
     drawTraces();
+    renderPair();
   }
 
   function renderHeader() {
@@ -284,6 +285,7 @@
     view.zoom = z; view.range = range || null; view.at = null;
     renderTraceControls();
     drawTraces();
+    renderPair();
   }
 
   const COLORS = ['var(--s0)', 'var(--s1)'];
@@ -478,6 +480,8 @@
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
   }
 
+  /* green for time gained, red for time lost, strongest from half a second */
+  const tint = (v) => 'color-mix(in srgb, var(' + (v < 0 ? '--ok' : '--bad') + ') ' + Math.round(Math.min(Math.abs(v) / 0.5, 1) * 32) + '%, transparent)';
   function renderSegments() {
     const r = model.result, table = $('segments-table');
     const used = model.list.filter((s) => model.selected.some((l) => l.session === s));
@@ -495,8 +499,7 @@
         ...cols.map((l) => {
           const v = r.perLap[l.id].segments[i].delta;
           const td = h('td', { text: signed(v, 2) });
-          const pct = Math.round(Math.min(Math.abs(v) / 0.5, 1) * 32);
-          if (Math.abs(v) >= 0.005) td.style.backgroundColor = 'color-mix(in srgb, var(' + (v < 0 ? '--ok' : '--bad') + ') ' + pct + '%, transparent)';
+          if (Math.abs(v) >= 0.005) td.style.backgroundColor = tint(v);
           return td;
         }),
         h('td', { text: num(r.perLap[r.refId].segments[i].time, 3) }), h('td', { text: best.name + (dirty ? ' *' : '') }), h('td', { text: num(r.bests[i].gain, 2) }));
@@ -529,8 +532,46 @@
     if (focused) { const again = [...box.querySelectorAll('input')].find((e) => e.getAttribute('data-auto') === focused); if (again) again.focus(); }
   }
 
-  const CORNER_COLS = [['brake_onset_m', 'Brake point (m)'], ['peak_brake_pct', 'Peak brake (%)'], ['brake_release_m', 'Brake release (m)'], ['turn_in_m', 'Turn-in (m)'],
+  /* [metric, heading, is a speed, decimals] */
+  const CORNER_COLS = [['board', 'Brake board (m)', false, 0], ['brake_onset_m', 'Brake point (m)'], ['peak_brake_pct', 'Peak brake (%)'], ['brake_release_m', 'Brake release (m)'], ['turn_in_m', 'Turn-in (m)'],
     ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'], ['exit_speed_kmh', 'Exit speed', true]];
+  const cornerHead = ([, name, sp]) => (sp ? name + ' (' + speedUnit() + ')' : name);
+  function cornerCell(l, t, [key, , sp, dp]) {
+    const m = model.result.perLap[l.id].turns[t.name];
+    const v = key === 'board' ? A.brakeBoard(t, m, model.L) : m[key];
+    return num(v === null ? null : v * (sp ? speedFactor() : 1), dp === undefined ? 1 : dp);
+  }
+
+  /* the two laps of the traces side by side: every segment and corner, with the zoomed part highlighted */
+  function renderPair() {
+    const r = model.result, a = model.selected.find((l) => l.id === view.a), b = model.selected.find((l) => l.id === view.b);
+    const [x0, x1] = zoomRange(), [kind, key] = view.zoom.split(':'), zoomed = view.zoom !== 'all';
+    const zoomTurn = kind === 'turn' ? r.turns.find((t) => t.name === key) : null;
+    const segOn = (s, i) => zoomed && (kind === 'seg' ? i === +key : zoomTurn ? zoomTurn.apexLap >= s.start && zoomTurn.apexLap < s.end : s.start < x1 && s.end > x0);
+    const turnOn = (t) => zoomed && (zoomTurn ? t === zoomTurn : t.apexLap >= x0 && t.apexLap < x1);
+    const lapHead = (l, i, text) => h('th', { scope: 'col', title: l.name }, h('span', { class: 'key key' + i }), text);
+    const gap = (v) => {
+      const td = h('td', { text: signed(v, 3) });
+      if (Math.abs(v) >= 0.0005) td.style.backgroundColor = tint(v);
+      return td;
+    };
+    const time = (l, i) => r.perLap[l.id].segments[i].time;
+    const total = (l) => r.segments.reduce((sum, s, i) => sum + time(l, i), 0);
+    $('pair-segments').replaceChildren(
+      h('thead', null, h('tr', null, h('th', { text: 'Segment', scope: 'col' }), lapHead(a, 0, 'A: ' + a.name + ' (s)'), lapHead(b, 1, 'B: ' + b.name + ' (s)'), h('th', { text: 'B − A (s)', scope: 'col' }))),
+      h('tbody', null, ...r.segments.map((s, i) => h('tr', { class: segOn(s, i) ? 'sf-ref' : null }, h('th', { scope: 'row', text: s.shown }),
+        h('td', { text: num(time(a, i), 3) }), h('td', { text: num(time(b, i), 3) }), gap(time(b, i) - time(a, i)))),
+      h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Whole lap' }), h('td', { text: num(total(a), 3) }), h('td', { text: num(total(b), 3) }), gap(total(b) - total(a)))));
+
+    $('pair-corners-wrap').hidden = !r.turns.length;
+    $('pair-corners').replaceChildren(
+      h('thead', null,
+        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), ...CORNER_COLS.map((c) => h('th', { colspan: 2, scope: 'colgroup', class: 'pair-a', text: cornerHead(c) }))),
+        h('tr', null, ...CORNER_COLS.flatMap(() => [lapHead(a, 0, 'A'), lapHead(b, 1, 'B')]))),
+      h('tbody', null, ...r.turns.map((t) => h('tr', { class: turnOn(t) ? 'sf-ref' : null }, h('th', { scope: 'row', text: t.label }),
+        ...CORNER_COLS.flatMap((c) => [h('td', { class: 'pair-a', text: cornerCell(a, t, c) }), h('td', { text: cornerCell(b, t, c) })])))));
+  }
+
   function renderCorners() {
     const r = model.result;
     const word = model.profile ? 'Turn' : 'Detected corner';
@@ -541,14 +582,14 @@
     $('nocorners').hidden = !!t;
     const table = $('corners-table');
     if (!t) { table.replaceChildren(); return; }
-    const head = h('tr', null, h('th', { text: 'Lap' }), h('th', { text: 'Lap time (s)' }), ...CORNER_COLS.map(([, name, sp]) => h('th', { text: sp ? name + ' (' + speedUnit() + ')' : name })));
+    const head = h('tr', null, h('th', { text: 'Lap' }), h('th', { text: 'Lap time (s)' }), ...CORNER_COLS.map((c) => h('th', { text: cornerHead(c) })));
     const rows = model.byTime.map((l) => {
-      const m = r.perLap[l.id].turns[t.name];
       return h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }), h('td', { text: l.time.toFixed(3) }),
-        ...CORNER_COLS.map(([key, , sp]) => h('td', { text: num(m[key] === null ? null : m[key] * (sp ? speedFactor() : 1), 1) })));
+        ...CORNER_COLS.map((c) => h('td', { text: cornerCell(l, t, c) })));
     });
     table.replaceChildren(h('thead', null, head), h('tbody', null, ...rows));
-    $('corners-note').textContent = 'Rows are sorted by lap time; the reference lap, ' + model.ref.name + ', is highlighted. A larger brake point distance means later braking. — means the event didn’t occur or couldn’t be detected.';
+    $('corners-note').textContent = 'Rows are sorted by lap time; the reference lap, ' + model.ref.name + ', is highlighted. Brake board is the brake point as a distance board: metres left to '
+      + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m, so a smaller number means later braking. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
   }
 
@@ -643,8 +684,8 @@
     $('group').onchange = (e) => { prefs.group = e.target.value; resetView(); savePrefs(); render(); };
     $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; view.at = null; savePrefs(); render(); };
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
-    $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); };
-    $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); };
+    $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); };
+    $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); renderPair(); };
     $('zoom').onchange = (e) => setZoom(e.target.value, view.range);
     $('reset-zoom').onclick = () => setZoom('all');
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };

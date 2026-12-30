@@ -25,6 +25,7 @@ From the `source` folder (output goes to `source/dist`):
 ## Limits
 - Only complete laps, from one start/finish crossing to the next.
 - Corners and segments are detected (numbered C1…) except at Sebring International, which has a built-in turn table. Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
+- The brake board counts down to the reference lap's turn-in. The files don't hold the circuit's real board positions, so those can differ by a fixed amount at each corner.
 - Laps are compared only within the same track, configuration and car.
 - Sector splits are at the start/finish line, so a corner that straddles it is split between the first and last segment.
 - Drag-to-zoom needs a mouse or pen; on touch use the corner and segment list.

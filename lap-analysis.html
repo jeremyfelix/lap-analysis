@@ -70,6 +70,9 @@ table.data{border-collapse:separate;border-spacing:0;width:100%;font-variant-num
 .data thead tr:first-child th:first-child,.data tbody th{position:sticky;left:0;background:var(--panel);text-align:left;z-index:1;border-right:1px solid var(--line)}
 .data thead th.group-head{text-align:left}.group-head span{position:sticky;left:96px}
 .data .sf-ref td,.data .sf-ref th{font-weight:600;background-color:color-mix(in srgb,var(--fg) 10%,var(--panel))}
+.data .total td,.data .total th{font-weight:600}
+.pair{margin-top:4px}#pair-segments{width:auto;min-width:min(100%,560px)}
+#pair-corners .pair-a{border-left:1px solid var(--line)}#pair-corners td,#pair-corners th{padding:4px 6px}#pair-corners thead tr:first-child th{white-space:normal}
 .turn{max-width:220px;margin-bottom:8px}
 .rename{margin-top:10px}.rename summary{font-weight:400;font-size:12px}
 .rename-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px}
@@ -131,6 +134,14 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
       </div>
       <div class="traces" id="traces"></div>
       <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
+      <h3>Segment times, lap A against lap B</h3>
+      <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
+      <p class="note">Negative (tinted as good) means lap B was faster. Rows in the zoomed part of the traces are highlighted.</p>
+      <div id="pair-corners-wrap">
+        <h3>Corner by corner, lap A against lap B</h3>
+        <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics of laps A and B"><table class="data pair" id="pair-corners"></table></div>
+        <p class="note">Brake board is metres left to the corner when the brakes went on; see Definitions.</p>
+      </div>
     </section>
 
     <section class="card" id="segments-card">
@@ -155,6 +166,7 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
       <summary>Definitions and caveats</summary>
       <dl>
         <dt>Brake point</dt><dd>Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
+        <dt>Brake board</dt><dd>The brake point counted down to the corner, as on 200, 100 and 50 m boards. Zero is the reference lap’s turn-in, or the start of the bend if no turn-in was found, and is the same for every lap. Negative means braking began after that point. The recording doesn’t hold the positions of the circuit’s real boards, so those can differ by a fixed amount at each corner.</dd>
         <dt>Brake release</dt><dd>Brake back under 5%.</dd>
         <dt>Turn-in</dt><dd>Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
         <dt>Throttle pickup</dt><dd>Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
@@ -647,8 +659,12 @@ THIS SOFTWARE.
       if (t.method === 'centroid' && sk > 0) apex = roundEven(sdk / sk);
       let apexLap = Math.floor(apex);
       if (apexLap < 0) apexLap = Math.floor(apexLap + L); else if (apexLap >= L) apexLap = Math.floor(apexLap - L);
+      /* where the bend begins: back from the tightest point until the curvature is under a quarter of it */
+      const bendAt = (m) => c[((m % M) + M) % M] * sg;
+      let entry = Math.floor(apex);
+      for (const stop = Math.floor(t.win[0]); entry > stop && bendAt(entry - 1) >= 0.25 * peakK;) entry--;
       return Object.assign({}, t, {
-        apex: Math.floor(apex), apexLap, minRadius: peakK > 0 ? Math.round(1 / peakK) : null, refMin: rd(minV),
+        apex: Math.floor(apex), apexLap, entry, minRadius: peakK > 0 ? Math.round(1 / peakK) : null, refMin: rd(minV),
         turnInThreshold: rd(Math.max(8, 0.25 * peak))
       });
     });
@@ -865,6 +881,20 @@ THIS SOFTWARE.
     return out;
   }
 
+  /* ---------- brake point as a distance board ---------- */
+  /* the boards of a corner count down to one fixed point for every lap: the reference lap's turn-in, else the start of the bend */
+  function boardZero(turn, refMetrics, L) {
+    const fromTurnIn = refMetrics.turn_in_m !== null;
+    const m = fromTurnIn ? refMetrics.turn_in_m : turn.entry;
+    return { m: ((m % L) + L) % L, from: fromTurnIn ? 'turn_in' : 'bend' };
+  }
+  /* metres left to the zero point when the brakes went on; negative if that was after it */
+  function brakeBoard(turn, metrics, L) {
+    if (metrics.brake_onset_m === null) return null;
+    const gap = (((turn.board.m - metrics.brake_onset_m) % L) + L) % L;
+    return rd(gap > L / 2 ? gap - L : gap);
+  }
+
   /* ---------- automatic segments ---------- */
   function buildSegments(preps, corners, L) {
     const n = preps.length, N = Math.ceil(L) + 1;
@@ -983,6 +1013,7 @@ THIS SOFTWARE.
         coasting_s: coast(-Infinity, Infinity)
       };
     }
+    for (const t of turns) t.board = boardZero(t, perLap[ref.id].turns[t.name], L);
     const refSeg = perLap[ref.id].segments;
     const bests = segments.map((s, i) => {
       let b = null, clean = null;
@@ -1001,7 +1032,7 @@ THIS SOFTWARE.
     };
   }
 
-  const Analysis = { interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
@@ -1245,6 +1276,7 @@ THIS SOFTWARE.
     renderCorners();
     renderDefinitions();
     drawTraces();
+    renderPair();
   }
 
   function renderHeader() {
@@ -1343,6 +1375,7 @@ THIS SOFTWARE.
     view.zoom = z; view.range = range || null; view.at = null;
     renderTraceControls();
     drawTraces();
+    renderPair();
   }
 
   const COLORS = ['var(--s0)', 'var(--s1)'];
@@ -1537,6 +1570,8 @@ THIS SOFTWARE.
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
   }
 
+  /* green for time gained, red for time lost, strongest from half a second */
+  const tint = (v) => 'color-mix(in srgb, var(' + (v < 0 ? '--ok' : '--bad') + ') ' + Math.round(Math.min(Math.abs(v) / 0.5, 1) * 32) + '%, transparent)';
   function renderSegments() {
     const r = model.result, table = $('segments-table');
     const used = model.list.filter((s) => model.selected.some((l) => l.session === s));
@@ -1554,8 +1589,7 @@ THIS SOFTWARE.
         ...cols.map((l) => {
           const v = r.perLap[l.id].segments[i].delta;
           const td = h('td', { text: signed(v, 2) });
-          const pct = Math.round(Math.min(Math.abs(v) / 0.5, 1) * 32);
-          if (Math.abs(v) >= 0.005) td.style.backgroundColor = 'color-mix(in srgb, var(' + (v < 0 ? '--ok' : '--bad') + ') ' + pct + '%, transparent)';
+          if (Math.abs(v) >= 0.005) td.style.backgroundColor = tint(v);
           return td;
         }),
         h('td', { text: num(r.perLap[r.refId].segments[i].time, 3) }), h('td', { text: best.name + (dirty ? ' *' : '') }), h('td', { text: num(r.bests[i].gain, 2) }));
@@ -1588,8 +1622,46 @@ THIS SOFTWARE.
     if (focused) { const again = [...box.querySelectorAll('input')].find((e) => e.getAttribute('data-auto') === focused); if (again) again.focus(); }
   }
 
-  const CORNER_COLS = [['brake_onset_m', 'Brake point (m)'], ['peak_brake_pct', 'Peak brake (%)'], ['brake_release_m', 'Brake release (m)'], ['turn_in_m', 'Turn-in (m)'],
+  /* [metric, heading, is a speed, decimals] */
+  const CORNER_COLS = [['board', 'Brake board (m)', false, 0], ['brake_onset_m', 'Brake point (m)'], ['peak_brake_pct', 'Peak brake (%)'], ['brake_release_m', 'Brake release (m)'], ['turn_in_m', 'Turn-in (m)'],
     ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'], ['exit_speed_kmh', 'Exit speed', true]];
+  const cornerHead = ([, name, sp]) => (sp ? name + ' (' + speedUnit() + ')' : name);
+  function cornerCell(l, t, [key, , sp, dp]) {
+    const m = model.result.perLap[l.id].turns[t.name];
+    const v = key === 'board' ? A.brakeBoard(t, m, model.L) : m[key];
+    return num(v === null ? null : v * (sp ? speedFactor() : 1), dp === undefined ? 1 : dp);
+  }
+
+  /* the two laps of the traces side by side: every segment and corner, with the zoomed part highlighted */
+  function renderPair() {
+    const r = model.result, a = model.selected.find((l) => l.id === view.a), b = model.selected.find((l) => l.id === view.b);
+    const [x0, x1] = zoomRange(), [kind, key] = view.zoom.split(':'), zoomed = view.zoom !== 'all';
+    const zoomTurn = kind === 'turn' ? r.turns.find((t) => t.name === key) : null;
+    const segOn = (s, i) => zoomed && (kind === 'seg' ? i === +key : zoomTurn ? zoomTurn.apexLap >= s.start && zoomTurn.apexLap < s.end : s.start < x1 && s.end > x0);
+    const turnOn = (t) => zoomed && (zoomTurn ? t === zoomTurn : t.apexLap >= x0 && t.apexLap < x1);
+    const lapHead = (l, i, text) => h('th', { scope: 'col', title: l.name }, h('span', { class: 'key key' + i }), text);
+    const gap = (v) => {
+      const td = h('td', { text: signed(v, 3) });
+      if (Math.abs(v) >= 0.0005) td.style.backgroundColor = tint(v);
+      return td;
+    };
+    const time = (l, i) => r.perLap[l.id].segments[i].time;
+    const total = (l) => r.segments.reduce((sum, s, i) => sum + time(l, i), 0);
+    $('pair-segments').replaceChildren(
+      h('thead', null, h('tr', null, h('th', { text: 'Segment', scope: 'col' }), lapHead(a, 0, 'A: ' + a.name + ' (s)'), lapHead(b, 1, 'B: ' + b.name + ' (s)'), h('th', { text: 'B − A (s)', scope: 'col' }))),
+      h('tbody', null, ...r.segments.map((s, i) => h('tr', { class: segOn(s, i) ? 'sf-ref' : null }, h('th', { scope: 'row', text: s.shown }),
+        h('td', { text: num(time(a, i), 3) }), h('td', { text: num(time(b, i), 3) }), gap(time(b, i) - time(a, i)))),
+      h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Whole lap' }), h('td', { text: num(total(a), 3) }), h('td', { text: num(total(b), 3) }), gap(total(b) - total(a)))));
+
+    $('pair-corners-wrap').hidden = !r.turns.length;
+    $('pair-corners').replaceChildren(
+      h('thead', null,
+        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), ...CORNER_COLS.map((c) => h('th', { colspan: 2, scope: 'colgroup', class: 'pair-a', text: cornerHead(c) }))),
+        h('tr', null, ...CORNER_COLS.flatMap(() => [lapHead(a, 0, 'A'), lapHead(b, 1, 'B')]))),
+      h('tbody', null, ...r.turns.map((t) => h('tr', { class: turnOn(t) ? 'sf-ref' : null }, h('th', { scope: 'row', text: t.label }),
+        ...CORNER_COLS.flatMap((c) => [h('td', { class: 'pair-a', text: cornerCell(a, t, c) }), h('td', { text: cornerCell(b, t, c) })])))));
+  }
+
   function renderCorners() {
     const r = model.result;
     const word = model.profile ? 'Turn' : 'Detected corner';
@@ -1600,14 +1672,14 @@ THIS SOFTWARE.
     $('nocorners').hidden = !!t;
     const table = $('corners-table');
     if (!t) { table.replaceChildren(); return; }
-    const head = h('tr', null, h('th', { text: 'Lap' }), h('th', { text: 'Lap time (s)' }), ...CORNER_COLS.map(([, name, sp]) => h('th', { text: sp ? name + ' (' + speedUnit() + ')' : name })));
+    const head = h('tr', null, h('th', { text: 'Lap' }), h('th', { text: 'Lap time (s)' }), ...CORNER_COLS.map((c) => h('th', { text: cornerHead(c) })));
     const rows = model.byTime.map((l) => {
-      const m = r.perLap[l.id].turns[t.name];
       return h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }), h('td', { text: l.time.toFixed(3) }),
-        ...CORNER_COLS.map(([key, , sp]) => h('td', { text: num(m[key] === null ? null : m[key] * (sp ? speedFactor() : 1), 1) })));
+        ...CORNER_COLS.map((c) => h('td', { text: cornerCell(l, t, c) })));
     });
     table.replaceChildren(h('thead', null, head), h('tbody', null, ...rows));
-    $('corners-note').textContent = 'Rows are sorted by lap time; the reference lap, ' + model.ref.name + ', is highlighted. A larger brake point distance means later braking. — means the event didn’t occur or couldn’t be detected.';
+    $('corners-note').textContent = 'Rows are sorted by lap time; the reference lap, ' + model.ref.name + ', is highlighted. Brake board is the brake point as a distance board: metres left to '
+      + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m, so a smaller number means later braking. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
   }
 
@@ -1702,8 +1774,8 @@ THIS SOFTWARE.
     $('group').onchange = (e) => { prefs.group = e.target.value; resetView(); savePrefs(); render(); };
     $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; view.at = null; savePrefs(); render(); };
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
-    $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); };
-    $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); };
+    $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); };
+    $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); renderPair(); };
     $('zoom').onchange = (e) => setZoom(e.target.value, view.range);
     $('reset-zoom').onclick = () => setZoom('all');
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };

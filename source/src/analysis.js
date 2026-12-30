@@ -157,8 +157,12 @@
       if (t.method === 'centroid' && sk > 0) apex = roundEven(sdk / sk);
       let apexLap = Math.floor(apex);
       if (apexLap < 0) apexLap = Math.floor(apexLap + L); else if (apexLap >= L) apexLap = Math.floor(apexLap - L);
+      /* where the bend begins: back from the tightest point until the curvature is under a quarter of it */
+      const bendAt = (m) => c[((m % M) + M) % M] * sg;
+      let entry = Math.floor(apex);
+      for (const stop = Math.floor(t.win[0]); entry > stop && bendAt(entry - 1) >= 0.25 * peakK;) entry--;
       return Object.assign({}, t, {
-        apex: Math.floor(apex), apexLap, minRadius: peakK > 0 ? Math.round(1 / peakK) : null, refMin: rd(minV),
+        apex: Math.floor(apex), apexLap, entry, minRadius: peakK > 0 ? Math.round(1 / peakK) : null, refMin: rd(minV),
         turnInThreshold: rd(Math.max(8, 0.25 * peak))
       });
     });
@@ -375,6 +379,20 @@
     return out;
   }
 
+  /* ---------- brake point as a distance board ---------- */
+  /* the boards of a corner count down to one fixed point for every lap: the reference lap's turn-in, else the start of the bend */
+  function boardZero(turn, refMetrics, L) {
+    const fromTurnIn = refMetrics.turn_in_m !== null;
+    const m = fromTurnIn ? refMetrics.turn_in_m : turn.entry;
+    return { m: ((m % L) + L) % L, from: fromTurnIn ? 'turn_in' : 'bend' };
+  }
+  /* metres left to the zero point when the brakes went on; negative if that was after it */
+  function brakeBoard(turn, metrics, L) {
+    if (metrics.brake_onset_m === null) return null;
+    const gap = (((turn.board.m - metrics.brake_onset_m) % L) + L) % L;
+    return rd(gap > L / 2 ? gap - L : gap);
+  }
+
   /* ---------- automatic segments ---------- */
   function buildSegments(preps, corners, L) {
     const n = preps.length, N = Math.ceil(L) + 1;
@@ -493,6 +511,7 @@
         coasting_s: coast(-Infinity, Infinity)
       };
     }
+    for (const t of turns) t.board = boardZero(t, perLap[ref.id].turns[t.name], L);
     const refSeg = perLap[ref.id].segments;
     const bests = segments.map((s, i) => {
       let b = null, clean = null;
@@ -511,7 +530,7 @@
     };
   }
 
-  const Analysis = { interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
