@@ -43,6 +43,7 @@ summary h2{display:inline;margin:0}
 .session{padding:8px 0;border-top:1px solid var(--line)}
 .session-head{display:flex;gap:12px;justify-content:space-between;align-items:flex-start}
 .session-title{display:flex;flex-wrap:wrap;gap:2px 10px;min-width:0;overflow-wrap:anywhere}
+.option{display:flex;gap:6px;align-items:center;width:fit-content;margin-top:8px}
 .laps{display:flex;flex-wrap:wrap;gap:6px;margin-top:8px}
 .lap{display:flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:6px;padding:3px 8px;font-variant-numeric:tabular-nums;color:var(--muted)}
 .lap.on{color:var(--fg);border-color:var(--axis)}
@@ -142,11 +143,12 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
 
       <details class="card" id="sessions-card" open>
         <summary><h2>Sessions and laps</h2></summary>
-        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset or slow (over 107% of the best) start unticked, as do incident laps that are off the pace.</p>
+        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset, incident or slow (over 107% of the best) start unticked. With the box below ticked, incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way.</p>
+        <label class="option"><input type="checkbox" id="incidents"> Include laps with incidents</label>
         <div id="sessions"></div>
       </details>
 
-      <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps.</p>
+      <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps. Laps with incidents start unticked.</p>
 
       <section class="card" id="traces-card">
         <h2>Lap traces</h2>
@@ -985,7 +987,7 @@ THIS SOFTWARE.
 
   /* ---------- flags and default selection ---------- */
   const PACE_SLOW = 1.07, PACE_INCIDENT = 1.03;
-  function flagLaps(laps) {
+  function flagLaps(laps, withIncidents) {
     const hard = (l) => l.flags.pit || l.flags.stop || l.flags.reset;
     let best = Infinity;
     for (const l of laps) if (!hard(l)) best = Math.min(best, l.official);
@@ -997,7 +999,7 @@ THIS SOFTWARE.
       if (l.incidents.length) f.push('incident');
       const slow = l.official > best * PACE_SLOW;
       if (slow) f.push('slow');
-      const incidentOk = f.length === 1 && f[0] === 'incident' && l.official <= best * PACE_INCIDENT;
+      const incidentOk = !!withIncidents && f.length === 1 && f[0] === 'incident' && l.official <= best * PACE_INCIDENT;
       return { flags: f, defaultSelected: f.length === 0 || incidentOk };
     });
   }
@@ -1129,7 +1131,7 @@ THIS SOFTWARE.
   };
 
   const sessions = new Map();
-  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, navBy: 'track', navClosed: {} };
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {} };
   let store = null;
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null };
   const preps = new WeakMap(), cache = {};
@@ -1201,7 +1203,7 @@ THIS SOFTWARE.
     for (const s of list) for (const lap of s.laps) {
       laps.push({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key, short: 'Lap ' + lap.key, time: lap.official, incidents: lap.incidents });
     }
-    const flags = A.flagLaps(laps.map((l) => l.lap));
+    const flags = A.flagLaps(laps.map((l) => l.lap), prefs.incidents);
     laps.forEach((l, i) => {
       l.flags = flags[i].flags;
       const o = prefs.overrides[l.session.id] && prefs.overrides[l.session.id][l.lap.key];
@@ -1309,6 +1311,7 @@ THIS SOFTWARE.
     $('group-wrap').hidden = model.groups.size < 2;
     $('unit-kmh').checked = prefs.unit !== 'mph';
     $('unit-mph').checked = prefs.unit === 'mph';
+    $('incidents').checked = prefs.incidents;
     renderSessions();
     renderNav();
     for (const id of ['traces-card', 'segments-card', 'corners-card', 'definitions']) $(id).hidden = !ok;
@@ -1867,6 +1870,7 @@ THIS SOFTWARE.
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
     $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); };
     $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); renderPair(); };
+    $('incidents').onchange = (e) => { prefs.incidents = e.target.checked; savePrefs(); render(); };
     $('zoom').onchange = (e) => setZoom(e.target.value, view.range);
     $('reset-zoom').onclick = () => setZoom('all');
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };

@@ -14,7 +14,7 @@
   };
 
   const sessions = new Map();
-  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, navBy: 'track', navClosed: {} };
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {} };
   let store = null;
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null };
   const preps = new WeakMap(), cache = {};
@@ -86,7 +86,7 @@
     for (const s of list) for (const lap of s.laps) {
       laps.push({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key, short: 'Lap ' + lap.key, time: lap.official, incidents: lap.incidents });
     }
-    const flags = A.flagLaps(laps.map((l) => l.lap));
+    const flags = A.flagLaps(laps.map((l) => l.lap), prefs.incidents);
     laps.forEach((l, i) => {
       l.flags = flags[i].flags;
       const o = prefs.overrides[l.session.id] && prefs.overrides[l.session.id][l.lap.key];
@@ -194,6 +194,7 @@
     $('group-wrap').hidden = model.groups.size < 2;
     $('unit-kmh').checked = prefs.unit !== 'mph';
     $('unit-mph').checked = prefs.unit === 'mph';
+    $('incidents').checked = prefs.incidents;
     renderSessions();
     renderNav();
     for (const id of ['traces-card', 'segments-card', 'corners-card', 'definitions']) $(id).hidden = !ok;
@@ -752,6 +753,7 @@
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
     $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); };
     $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); renderPair(); };
+    $('incidents').onchange = (e) => { prefs.incidents = e.target.checked; savePrefs(); render(); };
     $('zoom').onchange = (e) => setZoom(e.target.value, view.range);
     $('reset-zoom').onclick = () => setZoom('all');
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };

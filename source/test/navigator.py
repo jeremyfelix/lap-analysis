@@ -14,6 +14,7 @@ def check(cond, what):
 
 A = dict(name='alpha', display='Alpha Ring', short='Alpha', config='GP')
 B = dict(name='beta', display='Beta Park', short='Beta', config='Full')
+C = dict(name='gamma', display='Gamma Loop', short='Gamma', config='Full')
 EVIL = dict(name='evil', display='<img src=x onerror=window.pwned=1>', short='<b>s</b>', config='<i>c</i>' + 'Unbroken' * 12)
 # startDate makes the files distinct recordings: the session id is made from it, the track and the car path
 OLD, NEW = 1766761200, 1772359200  # 26 Dec 2025 15:00 and 1 Mar 2026 10:00 UTC
@@ -25,9 +26,15 @@ FILES = {
     'b10': dict(track=B, car='Car 10', carPath='car10', startDate=NEW + 10800),
     'late': dict(track=A, car='Car 10', carPath='car10', startDate=NEW + 14400),
     'evil': dict(track=EVIL, car='<script>window.pwned=2</script>', carPath='<u>p</u>', startDate=NEW + 18000),
+    # the fastest lap, the second, has an incident
+    'inc': dict(track=C, car='Car 2', carPath='car2', startDate=NEW + 21600, pace=[0.99, 1, 0.985], incident=1),
 }
 MAKE = """const fs = require('fs'), { makeIbt, TRACKS } = require(process.argv[1]);
-for (const [n, o] of Object.entries(JSON.parse(process.argv[3]))) fs.writeFileSync(`${process.argv[2]}/${n}.ibt`, makeIbt(TRACKS.oval, Object.assign({ laps: 3, pace: [1, 0.99, 0.985] }, o)).buffer);"""
+for (const [n, o] of Object.entries(JSON.parse(process.argv[3]))) {
+  /* the incident count is cumulative: it stays raised on later laps */
+  const mutate = o.incident === undefined ? undefined : (row, { lap, s, L }) => { if (lap > o.incident || (lap === o.incident && s - lap * L > 100)) row.PlayerCarMyIncidentCount = 1; };
+  fs.writeFileSync(`${process.argv[2]}/${n}.ibt`, makeIbt(TRACKS.oval, Object.assign({ laps: 3, pace: [1, 0.99, 0.985], mutate }, o)).buffer);
+}"""
 PREFS = """() => new Promise((ok) => { const r = indexedDB.open('lap-analysis'); r.onsuccess = () => {
   const q = r.result.transaction('prefs').objectStore('prefs').get('prefs'); q.onsuccess = () => { r.result.close(); ok(q.result); }; }; })"""
 
@@ -218,7 +225,7 @@ with sync_playwright() as p:
       const t = r.result.transaction('prefs', 'readwrite'); t.objectStore('prefs').put({ unit: 'kmh', group: null, overrides: {}, refs: {}, names: {} }, 'prefs');
       t.oncomplete = () => { r.result.close(); ok(); }; }; })""")
     load()
-    check(pg.locator('#nav-by-track').is_checked() and pg.locator('.nav-session').count() == 6, 'old preferences work')
+    check(pg.locator('#nav-by-track').is_checked() and pg.locator('.nav-session').count() == 6 and not pg.is_checked('#incidents'), 'old preferences work, incidents excluded')
     current()
 
     # remove all
@@ -232,6 +239,27 @@ with sync_playwright() as p:
     load(); check(pg.locator('#empty').is_visible(), 'remove all persists')
     add('b1')
     check(is_open('Beta Park') and pg.locator('.nav-session').count() == 1, 'import after remove all')
+
+    # laps with incidents start unticked unless asked for
+    add('inc')
+    laps = pg.locator('.session .lap'); box = laps.nth(1).locator('input')
+    times = [x.inner_text() for x in laps.locator('.lap-time').all()]
+    row = lambda: text(group('Gamma Loop', 'Car 2').locator('.nav-session'))
+    best = lambda t: row().endswith(f'best {t}') and t in pg.inner_text('#lead')
+    check(times[1] == min(times) and laps.nth(1).locator('.flag-incident').count() == 1 and laps.locator('.flag').count() == 1, f'the fastest lap is listed and flagged {times}')
+    check(not pg.is_checked('#incidents') and not box.is_checked() and best(sorted(times)[1]), 'and left out by default')
+    pg.screenshot(path=SHOTS / 'incidents.png')
+    pg.check('#incidents')
+    check(box.is_checked() and best(times[1]), 'the option ticks it and the best follows')
+    load()
+    check(pg.is_checked('#incidents') and box.is_checked() and best(times[1]), 'the option persists')
+    pg.uncheck('#incidents'); box.check(); pg.check('#incidents'); pg.uncheck('#incidents')
+    check(box.is_checked() and best(times[1]), 'a lap ticked by hand stays ticked')
+    box.uncheck(); pg.check('#incidents'); load()
+    check(not box.is_checked() and best(sorted(times)[1]), 'a lap unticked by hand stays unticked')
+    pg.uncheck('#incidents')
+    for i in (0, 2): laps.nth(i).locator('input').uncheck()
+    check(pg.locator('#nolaps').is_visible() and 'incidents start unticked' in pg.inner_text('#nolaps'), 'no laps ticked message')
 
     ctx.close(); shutil.rmtree(work)
     outside = [u for u in requests if not u.startswith(('file:', 'blob:', 'data:'))]

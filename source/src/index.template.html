@@ -57,11 +57,12 @@
 
       <details class="card" id="sessions-card" open>
         <summary><h2>Sessions and laps</h2></summary>
-        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset or slow (over 107% of the best) start unticked, as do incident laps that are off the pace.</p>
+        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset, incident or slow (over 107% of the best) start unticked. With the box below ticked, incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way.</p>
+        <label class="option"><input type="checkbox" id="incidents"> Include laps with incidents</label>
         <div id="sessions"></div>
       </details>
 
-      <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps.</p>
+      <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps. Laps with incidents start unticked.</p>
 
       <section class="card" id="traces-card">
         <h2>Lap traces</h2>
