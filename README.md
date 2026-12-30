@@ -11,7 +11,7 @@ Offline lap telemetry for iRacing `.ibt` files. One HTML file; nothing is sent a
 Use the button or drop `.ibt` files on the window. iRacing writes them to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it.
 
 ## Sessions
-Imported sessions, at the top or left of the page, lists everything you have imported, grouped by track then car, or by car then track. Choose a track and car to analyse it, or a session to jump to its laps. Each session shows its number of complete laps and the fastest ticked one. Remove all, at the bottom of the list, deletes every session.
+Imported sessions, at the top or left of the page, lists everything you have imported, grouped by track then car, or by car then track. Choose a track and car to analyse it, or a session to jump to its laps. Each session shows its number of complete laps and the fastest ticked one. Laps with incidents start unticked; tick Include laps with incidents to start those within 3% of the best ticked. Laps you tick or untick by hand stay that way. Remove all, at the bottom of the list, deletes every session.
 
 ## Where data lives
 In the browser's IndexedDB (database `lap-analysis`) on this computer: the samples of complete laps and your choices, not the raw files. Clearing site data erases it.

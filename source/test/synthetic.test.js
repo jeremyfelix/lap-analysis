@@ -127,19 +127,24 @@ test('start time comes from the header, else the file name', async () => {
 
 test('pit road, stop, tow, incident and slow laps are flagged, not dropped', async () => {
   const s = await parse(makeIbt(TRACKS.oval, {
-    laps: 7, pace: [1, 1, 1, 0.85, 1, 1, 1],
+    laps: 8, pace: [1, 1, 1, 0.85, 1, 1, 1, 0.95],
     mutate(row, { lap, s: dist, L }) {
       const at = dist - lap * L;
       if (lap === 1 && at > 100 && at < 200) row.OnPitRoad = 1;
       if (lap === 2 && at > 100 && at < 102) row.Speed = 3;
       if (lap === 4 && at > 100) row.PlayerCarMyIncidentCount = 1;
       if (lap > 4) row.PlayerCarMyIncidentCount = 1;
+      if (lap === 7 && at > 100) row.PlayerCarMyIncidentCount = 2; /* off the pace */
       if (lap === 5 && at > 300 && at < 700) row.LapDistPct = (at + 400) / L; /* skipped forward */
     }
   }).buffer);
   const f = A.flagLaps(s.laps).map((x) => x.flags.join('+'));
   assert.deepEqual(f.slice(0, 6), ['', 'pit', 'stop', 'slow', 'incident', 'reset']);
-  assert.deepEqual(A.flagLaps(s.laps).slice(0, 6).map((x) => x.defaultSelected), [true, false, false, false, true, false]);
+  assert.equal(f[7], 'incident');
+  const ticked = (withIncidents) => A.flagLaps(s.laps, withIncidents).map((x) => x.defaultSelected);
+  assert.deepEqual(ticked().slice(0, 6), [true, false, false, false, false, false]);
+  assert.deepEqual(ticked(true).slice(0, 6), [true, false, false, false, true, false]);
+  assert.deepEqual([ticked()[7], ticked(true)[7]], [false, false]);
 });
 
 test('a tow back to the pits is not counted as a lap', async () => {

@@ -43,6 +43,7 @@ with sync_playwright() as p:
         t = time.time(); pg.set_input_files('#file', f); imported(pg, before + 1)
         print(f'  import via input, {os.path.getsize(f) / 1e6:.0f} MB: {time.time() - t:.2f} s')
     check(pg.locator('.job.failed').count() == 0, 'both files imported')
+    pg.check('#incidents')  # the figures below include incident laps that are on the pace; the choice is saved
     check(pg.locator('#title').inner_text() == 'Sebring FIA F4 lap analysis', 'title from the data')
     print('  lead:', pg.inner_text('#lead')); print('  sub:', pg.inner_text('#subnote'))
     ticked = pg.eval_on_selector_all('.lap', 'e => e.map(l => l.querySelector("input").checked + " " + l.innerText.replace(/\\s+/g, " "))')

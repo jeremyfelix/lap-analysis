@@ -458,7 +458,7 @@
 
   /* ---------- flags and default selection ---------- */
   const PACE_SLOW = 1.07, PACE_INCIDENT = 1.03;
-  function flagLaps(laps) {
+  function flagLaps(laps, withIncidents) {
     const hard = (l) => l.flags.pit || l.flags.stop || l.flags.reset;
     let best = Infinity;
     for (const l of laps) if (!hard(l)) best = Math.min(best, l.official);
@@ -470,7 +470,7 @@
       if (l.incidents.length) f.push('incident');
       const slow = l.official > best * PACE_SLOW;
       if (slow) f.push('slow');
-      const incidentOk = f.length === 1 && f[0] === 'incident' && l.official <= best * PACE_INCIDENT;
+      const incidentOk = !!withIncidents && f.length === 1 && f[0] === 'incident' && l.official <= best * PACE_INCIDENT;
       return { flags: f, defaultSelected: f.length === 0 || incidentOk };
     });
   }
