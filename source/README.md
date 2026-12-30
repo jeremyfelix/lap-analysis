@@ -1,0 +1,30 @@
+# Lap Analysis
+
+Offline lap telemetry for iRacing `.ibt` files. One HTML file; nothing is sent anywhere.
+
+## Launch
+- macOS: open `Lap Analysis.app` (you can move it to Applications). It opens in its own window with Chrome, else Edge, else Brave, else your default browser.
+  The app is not signed. If macOS blocks a copy that was downloaded or transferred, run `xattr -dr com.apple.quarantine "Lap Analysis.app"`. If the copy lost its execute bit, run `chmod +x "Lap Analysis.app/Contents/MacOS/lap-analysis"`.
+- Windows and Linux: open `lap-analysis.html` in Chrome, Edge or Firefox.
+
+## Import
+Use the button or drop `.ibt` files on the window. iRacing writes them to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it.
+
+## Where data lives
+In the browser's IndexedDB (database `lap-analysis`) on this computer: the samples of complete laps and your choices, not the raw files. Clearing site data erases it.
+- Chrome, Edge, Brave: all `file://` pages share one storage area, so moving the app keeps your data. Each browser and each profile has its own. The launcher uses the profile named `Default`. Other local HTML files opened in that profile could read it.
+- Safari and Firefox: storage for local files may be tied to the file's location, or not kept at all. Keep the file or app in one place, and expect to re-import after moving it. This has not been tested in Safari.
+
+## Rebuild and test
+From the `source` folder (output goes to `source/dist`):
+
+    node build.mjs
+    node --test test/*.test.js   # parser and analysis (the Sebring comparison needs the sample files; see IBT_DIR, IBT_TRUTH)
+    python3 test/browser.py  # needs Playwright for Python and the sample files
+
+## Limits
+- Only complete laps, from one start/finish crossing to the next.
+- Corners and segments are detected (numbered C1…) except at Sebring International, which has a built-in turn table. Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
+- Laps are compared only within the same track, configuration and car.
+- Sector splits are at the start/finish line, so a corner that straddles it is split between the first and last segment.
+- Drag-to-zoom needs a mouse or pen; on touch use the corner and segment list.

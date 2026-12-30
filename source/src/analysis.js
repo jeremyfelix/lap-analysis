@@ -1,0 +1,517 @@
+/* Lap analysis: resampling, corner and segment detection, corner metrics.
+ * No DOM. The definitions follow the original Python analysis (analyze2.py). */
+(function (root) {
+  'use strict';
+  const G_WIN_PAD = 60;
+
+  /* ---------- small numeric helpers ---------- */
+  function lowerBound(a, x) { let lo = 0, hi = a.length; while (lo < hi) { const m = (lo + hi) >> 1; if (a[m] < x) lo = m + 1; else hi = m; } return lo; }
+  function interp(x, xs, ys) {
+    const n = xs.length;
+    if (x <= xs[0]) return ys[0];
+    if (x >= xs[n - 1]) return ys[n - 1];
+    const i = lowerBound(xs, x);
+    if (xs[i] === x) return ys[i];
+    return ys[i - 1] + (ys[i] - ys[i - 1]) * (x - xs[i - 1]) / (xs[i] - xs[i - 1]);
+  }
+  function roundEven(v) { const f = Math.floor(v), d = v - f; return d > 0.5 ? f + 1 : d < 0.5 ? f : f + (f & 1); }
+  const rd = (v, n) => { const k = 10 ** (n === undefined ? 1 : n); return Math.round(v * k) / k; };
+  const finite = (v) => (Number.isFinite(v) ? rd(v) : null);
+  /* runs of true as [start, end) pairs */
+  function runs(test, from, to) {
+    const out = []; let a = -1;
+    for (let i = from; i < to; i++) {
+      if (test(i)) { if (a < 0) a = i; } else if (a >= 0) { out.push([a, i]); a = -1; }
+    }
+    if (a >= 0) out.push([a, to]);
+    return out;
+  }
+  function firstSustained(test, start, stop, n) {
+    for (const [a, b] of runs(test, start, stop)) if (b - a >= n) return a;
+    return null;
+  }
+  const samples = (seconds, fs) => Math.max(1, Math.round(seconds * fs));
+  function gaussianWrap(src, sigma) {
+    const n = src.length, h = Math.floor(4 * sigma + 0.5), w = [];
+    let sum = 0;
+    for (let j = -h; j <= h; j++) { const v = Math.exp(-0.5 * (j / sigma) ** 2); w.push(v); sum += v; }
+    const out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      let v = 0;
+      for (let j = -h; j <= h; j++) v += w[j + h] * src[(((i + j) % n) + n) % n];
+      out[i] = v / sum;
+    }
+    return out;
+  }
+
+  /* ---------- per-lap preparation ---------- */
+  function prepare(lap, L) {
+    const s = lap.s, m = s.d.length, n0 = lap.n0, n1 = lap.n1;
+    const raw = { d: s.d, t: s.t, speed: new Float64Array(m), thr: new Float64Array(m), brk: new Float64Array(m), steer: s.steer ? new Float64Array(m) : null };
+    for (let i = 0; i < m; i++) {
+      raw.speed[i] = s.speed[i] * 3.6; raw.thr[i] = s.thr[i] * 100; raw.brk[i] = s.brk[i] * 100;
+      if (raw.steer) raw.steer[i] = s.steer[i] * (180 / Math.PI);
+    }
+    const src = { speed: raw.speed, thr: raw.thr, brk: raw.brk, steer: raw.steer, gear: s.gear, yaw: s.yaw, x: s.x, y: s.y, t: s.t };
+    const D = [];
+    for (let d = 0; d < L; d++) D.push(d);
+    D.push(L);
+    /* interpolation nodes: the lap plus one sample either side, keeping distance strictly increasing */
+    const nodes = (from, to) => {
+      const idx = [], xd = [];
+      for (let i = from; i <= to; i++) if (!idx.length || s.d[i] - xd[xd.length - 1] > 1e-6) { idx.push(i); xd.push(s.d[i]); }
+      return { idx, xd };
+    };
+    const core = nodes(Math.max(0, n0 - 1), Math.min(m - 1, n1 + 1)), all = nodes(0, m - 1);
+    const grid = {};
+    for (const k of Object.keys(src)) {
+      if (!src[k]) { grid[k] = null; continue; }
+      const ys = core.idx.map((i) => src[k][i]), out = new Float64Array(D.length);
+      let j = 0;
+      for (let q = 0; q < D.length; q++) {
+        const x = D[q];
+        while (j < core.xd.length - 2 && core.xd[j + 1] < x) j++;
+        const a = core.xd[j], b = core.xd[j + 1];
+        const f = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a);
+        out[q] = ys[j] + (ys[j + 1] - ys[j]) * f;
+      }
+      grid[k] = out;
+    }
+    if (grid.gear) for (let q = 0; q < D.length; q++) grid.gear[q] = roundEven(grid.gear[q]);
+    grid.t[0] = 0; grid.t[D.length - 1] = lap.computed;
+
+    const whole = {};
+    const val = (k, d) => {
+      if (d >= 0 && d <= L) {
+        if (d === Math.floor(d)) return grid[k][d];
+        return interp(d, D, grid[k]);
+      }
+      if (!whole[k]) whole[k] = all.idx.map((i) => src[k][i]);
+      /* no data that far either side of the line (the recording starts or ends there) */
+      if (d < all.xd[0] - 1 || d > all.xd[all.xd.length - 1] + 1) return NaN;
+      const v = interp(d, all.xd, whole[k]);
+      return k === 'gear' ? roundEven(v) : v;
+    };
+    let brakeRuns = null;
+    return {
+      lap, L, D, grid, raw, n0, n1, val,
+      /* sample views: the lap alone, or with the running either side of the line */
+      view(wraps) { return wraps ? [0, m] : [n0, n1 + 1]; },
+      brakeRuns() { return brakeRuns || (brakeRuns = runs((i) => raw.brk[i] > 5, 0, m)); },
+      time(d) { return interp(d, D, grid.t); }
+    };
+  }
+
+  /* ---------- the Sebring International turn table and segments ---------- */
+  /* name, direction, speed window, brake window, exit point, apex method */
+  const SEBRING_TURNS = [
+    ['T1', 'L', [400, 650], [250, 600], 700, 'max', 'high'],
+    ['T2', 'R', [690, 790], null, 780, 'max', 'medium-high'],
+    ['T3', 'L', [880, 975], [780, 960], 1000, 'max', 'high'],
+    ['T4', 'R', [976, 1045], null, 1045, 'max', 'medium-high'],
+    ['T5', 'L', [1058, 1195], [1030, 1180], 1220, 'max', 'high'],
+    ['T6', 'R', [1215, 1470], null, 1470, 'centroid', 'medium'],
+    ['T7', 'R', [1900, 2035], [1750, 2000], 2150, 'max', 'high'],
+    ['T8', 'R', [2085, 2290], null, 2290, 'centroid', 'medium'],
+    ['T9', 'L', [2350, 2470], null, 2470, 'max', 'medium-high'],
+    ['T10', 'R', [2700, 2815], [2560, 2790], 2830, 'max', 'high'],
+    ['T11', 'L', [2825, 3010], null, 3010, 'max', 'high'],
+    ['T12', 'R', [3020, 3110], null, 3110, 'max', 'medium-high'],
+    ['T13', 'R', [3185, 3325], [3100, 3300], 3400, 'max', 'high'],
+    ['T14', 'L', [3610, 3845], null, 3840, 'centroid', 'medium-high'],
+    ['T15', 'R', [3935, 4150], [3840, 4050], 4140, 'max', 'medium-high'],
+    ['T16', 'R', [4170, 4320], [4100, 4280], 4450, 'max', 'high'],
+    ['T17', 'R', [5205, 5540], [5000, 5400], 5700, 'max', 'high']];
+  const SEBRING_SEGMENTS = [['T1-2', 0, 780], ['T3-5', 780, 1220], ['T6', 1220, 1750], ['T7-9', 1750, 2560], ['T10-12', 2560, 3100],
+    ['T13', 3100, 3550], ['T14', 3550, 3840], ['T15-16', 3840, 4800], ['T17', 4800, null]];
+
+  function isSebring(track) { return track.display === 'Sebring International Raceway' && track.config === 'International'; }
+  function sebringProfile(L) {
+    return {
+      turns: SEBRING_TURNS.map(([name, dir, win, bw, exit, method, confidence]) => ({ name, dir, win, bw, exit, method, confidence, wraps: false })),
+      segments: SEBRING_SEGMENTS.map(([label, a, b]) => ({ label, start: a, end: b === null ? L : b }))
+    };
+  }
+
+  /* apex, radius and turn-in threshold of each corner, from the reference lap */
+  function refCurvature(ref) {
+    const N = ref.D.length, c = new Float64Array(N);
+    for (let i = 0; i < N; i++) c[i] = ref.grid.yaw[i] / (Math.max(ref.grid.speed[i], 3.6) / 3.6);
+    return gaussianWrap(c, 6);
+  }
+  function turnInfo(turns, ref, curv) {
+    const c = curv || refCurvature(ref), N = ref.D.length, L = ref.L, M = N - 1;
+    return turns.map((t) => {
+      const sg = t.dir === 'L' ? 1 : -1;
+      let peakK = 0, apex = Math.round(t.win[0]), sk = 0, sdk = 0, minV = Infinity, peak = 0;
+      for (let m = Math.floor(t.win[0]); m < Math.floor(t.win[1]); m++) {
+        const q = m >= 0 && m < N ? m : ((m % M) + M) % M;
+        const k = Math.max(c[q] * sg, 0);
+        const d = m >= 0 && m < N ? ref.D[m] : m;
+        if (k > peakK) { peakK = k; apex = d; }
+        sk += k; sdk += d * k;
+        const speed = ref.val('speed', m), steer = ref.grid.steer ? ref.val('steer', m) * sg : NaN;
+        if (speed < minV) minV = speed;
+        if (steer > peak) peak = steer;
+      }
+      if (t.method === 'centroid' && sk > 0) apex = roundEven(sdk / sk);
+      let apexLap = Math.floor(apex);
+      if (apexLap < 0) apexLap = Math.floor(apexLap + L); else if (apexLap >= L) apexLap = Math.floor(apexLap - L);
+      return Object.assign({}, t, {
+        apex: Math.floor(apex), apexLap, minRadius: peakK > 0 ? Math.round(1 / peakK) : null, refMin: rd(minV),
+        turnInThreshold: rd(Math.max(8, 0.25 * peak))
+      });
+    });
+  }
+
+  /* ---------- automatic corner detection ---------- */
+  function detectCorners(ref) {
+    const L = ref.L, c = refCurvature(ref), N = Math.max(8, ref.D.length - 1);
+    const TH = 1 / 700;
+    let start = 0;
+    for (let i = 0; i < N; i++) if (Math.abs(c[i]) < Math.abs(c[start])) start = i;
+    const at = (j) => c[(start + j) % N];
+    const side = (j) => (at(j) > TH ? 1 : at(j) < -TH ? -1 : 0);
+    let regions = [];
+    for (let j = 0; j < N;) {
+      const sg = side(j); let e = j + 1;
+      while (e < N && side(e) === sg) e++;
+      if (sg) regions.push({ s: j, e, sg });
+      j = e;
+    }
+    /* a circle all the way round (no point below the threshold) */
+    if (regions.length === 1 && regions[0].e - regions[0].s >= N) regions = [0, 1, 2, 3].map((q) => ({ s: Math.floor(q * N / 4), e: Math.floor((q + 1) * N / 4), sg: regions[0].sg }));
+    else {
+      const merged = [];
+      for (const r of regions) {
+        const p = merged[merged.length - 1];
+        if (p && p.sg === r.sg && r.s - p.e < 15) p.e = r.e; else merged.push(Object.assign({}, r));
+      }
+      regions = merged;
+    }
+    /* split a long same-direction region where the curvature all but disappears between two peaks */
+    const split = [];
+    const work = regions.slice();
+    while (work.length) {
+      const r = work.shift();
+      let cut = -1, best = 0.3;
+      const k = []; for (let j = r.s; j < r.e; j++) k.push(at(j) * r.sg);
+      const left = k.slice(), right = k.slice();
+      for (let i = 1; i < k.length; i++) left[i] = Math.max(left[i - 1], k[i]);
+      for (let i = k.length - 2; i >= 0; i--) right[i] = Math.max(right[i + 1], k[i]);
+      for (let i = 50; i < k.length - 50; i++) { const ratio = k[i] / Math.min(left[i], right[i]); if (ratio < best) { best = ratio; cut = r.s + i; } }
+      if (cut < 0) split.push(r); else work.unshift({ s: r.s, e: cut, sg: r.sg }, { s: cut, e: r.e, sg: r.sg });
+    }
+    for (const r of split) {
+      let h = 0, peak = 0, pj = r.s;
+      for (let j = r.s; j < r.e; j++) { h += at(j); const k = Math.abs(at(j)); if (k > peak) { peak = k; pj = j; } }
+      r.heading = Math.abs(h) * 180 / Math.PI; r.peak = peak; r.pj = pj;
+      r.flat = Math.abs(h) / (r.e - r.s) / peak;
+    }
+    let found = split.filter((r) => r.heading >= 9.5);
+    /* a small wiggle right next to a much bigger corner is a steering correction, not a corner */
+    found = found.filter((r, i) => !(r.heading < 15 && [found[i - 1], found[i + 1]].some((o) => o && o.heading > 4 * r.heading && Math.max(o.s - r.e, r.s - o.e) < 15)));
+
+    const corners = found.map((r) => {
+      const shift = Math.floor((start + r.pj) % N) - (start + r.pj);
+      const s = start + r.s + shift, e = start + r.e + shift, apex = start + r.pj + shift;
+      return { s, e, apex, dir: r.sg > 0 ? 'L' : 'R', heading: Math.round(r.heading), method: r.flat > 0.62 && r.e - r.s > 150 && r.peak < 1 / 150 ? 'centroid' : 'max', confidence: 'detected' };
+    }).sort((a, b) => a.apex - b.apex);
+
+    const n = corners.length;
+    const prevOf = (i) => (i > 0 ? corners[i - 1] : n ? shiftCorner(corners[n - 1], -L) : null);
+    const nextOf = (i) => (i < n - 1 ? corners[i + 1] : n ? shiftCorner(corners[0], L) : null);
+    function shiftCorner(q, by) { return Object.assign({}, q, { s: q.s + by, e: q.e + by, apex: q.apex + by, ref: q }); }
+
+    /* which corner does each braking zone of the reference lap belong to */
+    const { raw } = ref, on = new Array(n).fill(null);
+    for (const [a, b] of ref.brakeRuns()) {
+      if (b - a < 6) continue;
+      let peak = 0; for (let i = a; i < b; i++) peak = Math.max(peak, raw.brk[i]);
+      if (peak < 10) continue;
+      const o = raw.d[a], end = raw.d[b - 1];
+      let pick = -1, slow = Infinity;
+      for (let i = 0; i < n; i++) {
+        for (const shift of [-L, 0, L]) {
+          const ap = corners[i].apex + shift;
+          if (ap >= o && ap <= end + 180) { const v = ref.val('speed', Math.round(corners[i].apex)); if (v < slow) { slow = v; pick = i; } }
+        }
+      }
+      if (pick < 0) {
+        let near = 450;
+        for (let i = 0; i < n; i++) for (const shift of [-L, 0, L]) { const gap = corners[i].apex + shift - o; if (gap >= 0 && gap < near) { near = gap; pick = i; } }
+      }
+      if (pick < 0) continue;
+      let rel = o;
+      while (rel > corners[pick].apex) rel -= L;
+      while (rel < corners[pick].apex - L) rel += L;
+      if (on[pick] === null || rel < on[pick]) on[pick] = rel;
+    }
+
+    corners.forEach((q, i) => {
+      const p = prevOf(i), x = nextOf(i);
+      let lo = Math.max(q.s - G_WIN_PAD, n > 1 ? (p.e + q.s) / 2 : q.s - G_WIN_PAD);
+      let hi = Math.min(q.e + G_WIN_PAD, n > 1 ? (x.s + q.e) / 2 : q.e + G_WIN_PAD);
+      lo = Math.floor(Math.min(lo, q.apex - 5)); hi = Math.ceil(Math.max(hi, q.apex + 5));
+      q.win = [lo, hi];
+      const floor = n > 1 ? p.apex + 10 : q.apex - 400;
+      let bwLo = on[i] !== null ? Math.max(floor, on[i] - 150) : Math.max(floor, q.s - 100);
+      bwLo = Math.floor(Math.min(bwLo, on[i] !== null ? on[i] - 5 : q.apex - 5));
+      q.bw = [bwLo, Math.ceil(q.apex)];
+      const nextIdx = (i + 1) % n;
+      const nextOn = on[nextIdx] === null ? null : on[nextIdx] + (i === n - 1 ? L : 0);
+      let ex = Math.min(q.e + 150, n > 1 ? x.s : q.e + 150);
+      if (nextOn !== null && nextOn > q.apex) ex = Math.min(ex, nextOn - 10);
+      q.exit = Math.round(Math.max(ex, q.apex + 10));
+      q.braked = on[i] !== null;
+    });
+    /* a flat corner must not claim braking that belongs to a braked neighbour */
+    corners.forEach((q, i) => {
+      if (q.braked) return;
+      for (let j = 0; j < n; j++) {
+        if (j === i || !corners[j].braked) continue;
+        const [a, b] = corners[j].bw;
+        if (a < q.bw[1] && b > q.bw[0]) { if (a > q.bw[0]) q.bw = [q.bw[0], a]; else q.bw = [Math.min(b, q.bw[1]), q.bw[1]]; }
+      }
+      if (q.bw[1] - q.bw[0] < 10) q.bw = null;
+    });
+    corners.forEach((q, i) => {
+      q.name = 'C' + (i + 1);
+      q.wraps = q.win[0] < 0 || q.win[1] > L || q.exit > L || !!(q.bw && q.bw[0] < 0);
+      delete q.ref;
+    });
+    return { corners, curv: c };
+  }
+
+  /* ---------- corner metrics for one lap ---------- */
+  function turnMetrics(P, turn, fs) {
+    const { raw, L, val } = P, { win, bw } = turn, ex = turn.exit, ap = turn.apex, sg = turn.dir === 'L' ? 1 : -1;
+    const [v0, v1] = P.view(turn.wraps), d = raw.d, br = raw.brk, th = raw.thr, t = raw.t;
+    const norm = (m) => (m === null ? null : rd(turn.wraps ? (((m % L) + L) % L) : m));
+    const dist = (i) => d[Math.min(i, v1 - 1)];
+    let im = Math.floor(win[0]), vmin = Infinity, thrMin = Infinity;
+    const last = Math.floor(win[1]) - 1;
+    for (let m = Math.floor(win[0]); m <= last; m++) {
+      const v = val('speed', m);
+      if (v < vmin) { vmin = v; im = m; }
+      const pedal = val('thr', m);
+      if (pedal < thrMin) thrMin = pedal;
+    }
+    const out = {
+      speed_at_apex_kmh: finite(val('speed', ap)), min_speed_kmh: rd(vmin), min_speed_m: Math.round(norm(im)),
+      min_speed_at_window_edge: im === Math.floor(win[0]) || im === last,
+      exit_speed_kmh: finite(val('speed', ex)), brake_onset_m: null, brake_release_m: null, peak_brake_pct: null,
+      brake_applications: null, brake_short_taps: null, turn_in_m: null, throttle_pickup_m: null, pickup_after: null,
+      full_throttle_m: null, throttle_lifts: null, throttle_brake_overlap_s: null, min_throttle_pct: rd(thrMin),
+      gear_at_min_speed: P.grid.gear ? Math.round(val('gear', im)) : null
+    };
+    let onset = null, release = null;
+    if (bw) {
+      const q = []; let taps = 0;
+      for (const [a, b] of P.brakeRuns()) {
+        const lo = Math.max(a, v0), hi = Math.min(b, v1);
+        if (hi <= lo || !(bw[0] <= d[lo] && d[lo] < bw[1])) continue;
+        if (hi - lo >= samples(0.1, fs)) q.push([lo, hi]); else taps++;
+      }
+      out.brake_short_taps = taps; out.brake_applications = 0;
+      if (q.length) {
+        const groups = [[q[0]]];
+        for (const e of q.slice(1)) {
+          const g = groups[groups.length - 1];
+          if (d[e[0]] - d[g[g.length - 1][1] - 1] < 30) g.push(e); else groups.push([e]);
+        }
+        const load = (g) => g.reduce((s, [a, b]) => { for (let i = a; i < b; i++) s += br[i]; return s; }, 0);
+        let main = groups[0];
+        for (const g of groups) if (load(g) > load(main)) main = g;
+        onset = main[0][0]; release = main[main.length - 1][1];
+        let pk = 0;
+        for (const [a, b] of main) for (let i = a; i < b; i++) pk = Math.max(pk, br[i]);
+        let both = 0;
+        for (let i = onset; i < release; i++) if (br[i] > 5 && th[i] > 5) both++;
+        Object.assign(out, { brake_onset_m: norm(d[onset]), brake_release_m: norm(dist(release)), peak_brake_pct: rd(pk), brake_applications: q.length, throttle_brake_overlap_s: rd(both / fs, 3) });
+      }
+    }
+    if (raw.steer) {
+      const merged = [];
+      for (const [a, b] of runs((i) => raw.steer[i] * sg >= turn.turnInThreshold, v0, v1)) {
+        const p = merged[merged.length - 1];
+        if (p && a - p[1] < samples(0.3, fs)) p[1] = b; else merged.push([a, b]);
+      }
+      const c = merged.find(([a, b]) => b - a >= samples(0.2, fs) && d[a] < ap + 30 && d[b - 1] > ap - 30);
+      if (c && d[c[0]] >= ap - 150) out.turn_in_m = norm(d[c[0]]);
+    }
+    /* throttle pickup and full throttle, searched up to the next corner's braking */
+    const search = (x) => { let lo = v0, hi = v1; while (lo < hi) { const m = (lo + hi) >> 1; if (d[m] < x) lo = m + 1; else hi = m; } return lo; };
+    let end = search(Math.max(ex, win[1]));
+    for (const [a0, b] of P.brakeRuns()) {
+      const a = Math.max(a0, v0), bb = Math.min(b, v1);
+      if (bb - a < samples(0.1, fs) || !(d[a] > ap) || (release !== null && a < release)) continue;
+      let pk = 0; for (let i = a; i < bb; i++) pk = Math.max(pk, br[i]);
+      if (pk > 15) { end = Math.min(end, a); break; }
+    }
+    const w0 = Math.min(search(win[0]), v1 - 1);
+    let start, after;
+    if (release !== null) { start = release; after = 'brake_release'; }
+    else {
+      start = w0; after = 'min_speed';
+      for (let i = w0, stop = search(win[1]); i < stop; i++) if (raw.speed[i] < raw.speed[start]) start = i;
+    }
+    let low = Infinity;
+    for (let i = onset !== null ? onset : w0, stop = Math.min(v1, Math.max(end, start + 1)); i < stop; i++) low = Math.min(low, th[i]);
+    if (low < 20) {
+      const ip = firstSustained((i) => th[i] > 20, start, end, samples(0.05, fs));
+      if (ip !== null) {
+        out.throttle_pickup_m = norm(d[ip]); out.pickup_after = after;
+        const iff = firstSustained((i) => th[i] > 95, ip, end, samples(0.25, fs));
+        if (iff !== null) out.full_throttle_m = norm(d[iff]);
+        let max = -Infinity; const drop = new Float64Array(Math.max(0, end - ip));
+        for (let i = ip; i < end; i++) { max = Math.max(max, th[i]); drop[i - ip] = max - th[i]; }
+        out.throttle_lifts = runs((i) => drop[i] > 10, 0, drop.length).filter(([a, b]) => b - a >= samples(0.1, fs)).map(([a, b]) => {
+          let mn = Infinity; for (let i = a; i < b; i++) mn = Math.min(mn, th[ip + i]);
+          return { m: norm(d[ip + a]), min_pct: rd(mn), dur_s: rd((b - a) / fs, 2) };
+        });
+      }
+    }
+    return out;
+  }
+
+  /* ---------- automatic segments ---------- */
+  function buildSegments(preps, corners, L) {
+    const n = preps.length, N = Math.ceil(L) + 1;
+    const clean = new Uint16Array(N);
+    for (const p of preps) for (let q = 0; q < p.D.length; q++) if (p.grid.thr[q] >= 95 && p.grid.brk[q] <= 5) clean[q]++;
+    let zones = [];
+    for (const p of preps) {
+      for (const [a, b] of p.brakeRuns()) {
+        if (b - a < 6) continue;
+        let pk = 0; for (let i = a; i < b; i++) pk = Math.max(pk, p.raw.brk[i]);
+        const o = p.raw.d[a];
+        if (pk > 15 && o >= 0 && o < L) zones.push([o, Math.min(L, p.raw.d[b - 1])]);
+      }
+    }
+    zones.sort((a, b) => a[0] - b[0]);
+    const merged = [];
+    for (const z of zones) {
+      const p = merged[merged.length - 1];
+      if (p && z[0] - p[1] < 60) p[1] = Math.max(p[1], z[1]); else merged.push(z.slice());
+    }
+    const need = Math.max(1, Math.ceil(0.8 * n));
+    /* best point in [lo, hi]: most laps flat out and off the brake, then nearest to `want` */
+    const pickPoint = (lo, hi, want) => {
+      let best = null;
+      for (let x = Math.max(1, Math.ceil(lo)); x <= Math.min(Math.floor(L) - 1, Math.floor(hi)); x++) {
+        const c = Math.min(clean[x], clean[Math.max(0, x - 8)], clean[Math.min(N - 1, x + 8)]);
+        if (c < need) continue;
+        if (!best || c > best.c || (c === best.c && Math.abs(x - want) < Math.abs(best.x - want))) best = { x, c };
+      }
+      return best;
+    };
+    const cuts = [], minLen = Math.min(100, L / 12), edge = Math.min(60, L / 20);
+    const add = (p) => { if (p && p.x > edge && p.x < L - edge && cuts.every((c) => Math.abs(c - p.x) >= minLen)) cuts.push(p.x); };
+    for (const [o] of merged) add(pickPoint(Math.max(edge, o - 350, (cuts.length ? cuts[cuts.length - 1] + minLen : 0)), o - 12, o - 60));
+    /* few or no braking zones (ovals, flat-out laps): split on the straights between corners */
+    if (cuts.length < 2) {
+      for (let i = 0; i < corners.length - 1; i++) {
+        const a = corners[i].e, b = corners[i + 1].s;
+        if (b - a >= 20) add(pickPoint(a, b, (a + b) / 2));
+      }
+    }
+    if (!cuts.length) for (let q = 1; q < 4; q++) cuts.push(Math.round(q * L / 4));
+    cuts.sort((a, b) => a - b);
+    const edges = [0, ...cuts, L];
+    return edges.slice(0, -1).map((a, i) => ({ start: a, end: edges[i + 1] }));
+  }
+
+  function labelSegments(segments, corners, names) {
+    const seen = {};
+    return segments.map((s) => {
+      if (s.label) return s;
+      const inside = corners.filter((c) => c.apexLap >= s.start && c.apexLap < s.end).sort((a, b) => a.apexLap - b.apexLap);
+      let label = 'Straight';
+      if (inside.length) {
+        const a = inside[0].name, b = inside[inside.length - 1].name;
+        const na = names ? names(inside[0]) : a, nb = names ? names(inside[inside.length - 1]) : b;
+        label = inside.length === 1 ? na : na === a && nb === b ? a + '–' + b.replace(/^C/, '') : na + ' – ' + nb;
+      }
+      seen[label] = (seen[label] || 0) + 1;
+      return Object.assign({ label: seen[label] > 1 ? label + ' (' + seen[label] + ')' : label }, s);
+    });
+  }
+
+  /* ---------- flags and default selection ---------- */
+  const PACE_SLOW = 1.07, PACE_INCIDENT = 1.03;
+  function flagLaps(laps) {
+    const hard = (l) => l.flags.pit || l.flags.stop || l.flags.reset;
+    let best = Infinity;
+    for (const l of laps) if (!hard(l)) best = Math.min(best, l.official);
+    return laps.map((l) => {
+      const f = [];
+      if (l.flags.pit) f.push('pit');
+      if (l.flags.stop) f.push('stop');
+      if (l.flags.reset) f.push('reset');
+      if (l.incidents.length) f.push('incident');
+      const slow = l.official > best * PACE_SLOW;
+      if (slow) f.push('slow');
+      const incidentOk = f.length === 1 && f[0] === 'incident' && l.official <= best * PACE_INCIDENT;
+      return { flags: f, defaultSelected: f.length === 0 || incidentOk };
+    });
+  }
+
+  /* ---------- the whole analysis ---------- */
+  /* laps: [{id, prep, time, flags: [..], incidents: [{d}]}]; all of one track, config and car */
+  function analyze({ laps, refId, L, fs, profile, names, cache }) {
+    if (!laps.length) return null;
+    const byTime = laps.slice().sort((a, b) => a.time - b.time);
+    const ref = laps.find((l) => l.id === refId) || byTime.find((l) => !l.flags.length) || byTime[0];
+    let turns, segments, detected = !profile;
+    if (profile) {
+      turns = turnInfo(profile.turns, ref.prep);
+      segments = profile.segments.map((s) => Object.assign({}, s));
+    } else {
+      const det = detectCorners(ref.prep);
+      turns = turnInfo(det.corners, ref.prep, det.curv).map((t, i) => Object.assign(t, { name: det.corners[i].name }));
+      segments = buildSegments(laps.map((l) => l.prep), det.corners, L);
+    }
+    const nameOf = names && names.corner ? names.corner : null;
+    segments = labelSegments(segments, turns, nameOf);
+    /* metrics depend only on the lap and the corner definition, so they are cached across recalculations */
+    const sig = turns.map((t) => [t.dir, t.win, t.bw, t.exit, t.apex, t.turnInThreshold].join()).join(';');
+    if (cache && cache.sig !== sig) { cache.sig = sig; cache.map = new Map(); }
+    const perLap = {};
+    for (const l of laps) {
+      let tm = cache && cache.map.get(l.prep);
+      if (!tm) {
+        tm = {};
+        for (const t of turns) tm[t.name] = turnMetrics(l.prep, t, fs);
+        if (cache) cache.map.set(l.prep, tm);
+      }
+      const p = l.prep, { d, thr, brk } = p.raw;
+      const coast = (a, b) => { let c = 0; for (let i = p.n0; i <= p.n1; i++) if (thr[i] < 5 && brk[i] < 5 && d[i] >= a && d[i] < b) c++; return c / fs; };
+      perLap[l.id] = {
+        turns: tm,
+        segments: segments.map((s) => ({ time: p.time(s.end) - p.time(s.start), exit_speed_kmh: p.val('speed', s.end), coasting_s: coast(s.start, s.end) })),
+        coasting_s: coast(-Infinity, Infinity)
+      };
+    }
+    const refSeg = perLap[ref.id].segments;
+    const bests = segments.map((s, i) => {
+      let b = null, clean = null;
+      for (const l of laps) {
+        const t = perLap[l.id].segments[i].time;
+        perLap[l.id].segments[i].delta = t - refSeg[i].time;
+        if (!b || t < b.time) b = { id: l.id, time: t };
+        if (!l.incidents.some((x) => x.d >= s.start && x.d < s.end) && (!clean || t < clean.time)) clean = { id: l.id, time: t };
+      }
+      return { id: b.id, time: b.time, gain: refSeg[i].time - b.time, cleanId: clean && clean.id, cleanTime: clean && clean.time };
+    });
+    const total = bests.reduce((a, b) => a + b.time, 0);
+    return {
+      refId: ref.id, detected, turns, segments, perLap, bests,
+      theoretical: { time: total, fastestId: byTime[0].id, gain: byTime[0].time - total, gainVsRef: ref.time - total }
+    };
+  }
+
+  const Analysis = { interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, buildSegments, labelSegments, flagLaps, analyze };
+  root.Analysis = Analysis;
+  if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
+})(typeof self !== 'undefined' ? self : globalThis);

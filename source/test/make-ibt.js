@@ -1,0 +1,98 @@
+'use strict';
+/* Writes small synthetic .ibt files: a point car driven round a track made of straights and arcs.
+ * layout: [[length_m, radius_m]] with radius > 0 for a left turn, < 0 for a right turn, 0 for straight. */
+const VARS = [
+  ['SessionTime', 5], ['SessionTick', 2], ['SessionNum', 2], ['Lap', 2], ['LapDistPct', 4], ['Speed', 4], ['ThrottleRaw', 4], ['Throttle', 4], ['Brake', 4],
+  ['SteeringWheelAngle', 4], ['Gear', 2], ['YawRate', 4], ['Yaw', 4], ['Lat', 5], ['Lon', 5], ['FuelLevel', 4], ['TrackTemp', 4], ['TrackTempCrew', 4],
+  ['AirTemp', 4], ['WindVel', 4], ['WindDir', 4], ['PlayerCarMyIncidentCount', 2], ['LapLastLapTime', 4], ['OnPitRoad', 1], ['PlayerTrackSurface', 2]];
+const SIZE = { 1: 1, 2: 4, 4: 4, 5: 8 };
+const arc = (deg, r) => [Math.abs(deg) * Math.PI / 180 * Math.abs(r), Math.sign(deg) * r];
+
+function profile(layout, vmax, aLat, accel, decel) {
+  const k = [];
+  for (const [len, r] of layout) for (let i = 0; i < Math.round(len); i++) k.push(r ? 1 / r : 0);
+  const L = k.length, v = k.map((c) => (c ? Math.min(vmax, Math.sqrt(aLat / Math.abs(c))) : vmax));
+  for (let pass = 0; pass < 2; pass++) {
+    for (let i = 1; i < 2 * L; i++) v[i % L] = Math.min(v[i % L], Math.sqrt(v[(i - 1) % L] ** 2 + 2 * accel));
+    for (let i = 2 * L; i > 0; i--) v[i % L] = Math.min(v[i % L], Math.sqrt(v[(i + 1) % L] ** 2 + 2 * decel));
+  }
+  return { k, v, L };
+}
+
+/* opts: laps, hz, vmax, aLat, pace (per-lap speed factor), omit [names], recordCount, startDate, track,
+ * mutate(row, {lap, s, L, i}) to inject pit road, stops, tows, incidents */
+function makeIbt(layout, opts = {}) {
+  const hz = opts.hz || 60, laps = opts.laps || 3, decel = 18, accel = 7;
+  const { k, v, L } = profile(layout, opts.vmax || 65, opts.aLat || 18, accel, decel);
+  const omit = new Set(opts.omit || []), vars = VARS.filter(([n]) => !omit.has(n));
+  const rows = [];
+  let s = -150, t = 100, x = 0, y = 0, heading = 0, last = -1, lineT = null, pendingAt = null, pending = null, i = 0;
+  const dt = 1 / hz;
+  while (s < laps * L + 120) {
+    const lapNo = Math.floor(s / L), at = ((s % L) + L) % L, m = Math.floor(at), f = at - m;
+    const pace = opts.pace ? opts.pace[Math.max(0, lapNo) % opts.pace.length] : 1;
+    const speed = (v[m] + (v[(m + 1) % L] - v[m]) * f) * pace;
+    const a = (v[(m + 4) % L] ** 2 - v[m] ** 2) / 8;
+    const c = k[m];
+    const brake = a < -2 ? Math.min(1, -a / decel) : 0;
+    const throttle = brake ? 0 : a > 1 || !c || speed > (opts.vmax || 65) - 1 ? 1 : 0.4;
+    const row = {
+      SessionTime: t, SessionTick: i, SessionNum: 0, Lap: Math.max(0, lapNo + 1), LapDistPct: at / L, Speed: speed, ThrottleRaw: throttle, Throttle: throttle,
+      Brake: brake, SteeringWheelAngle: c * 3 * 8, Gear: 1 + Math.min(5, Math.floor(speed / 14)), YawRate: speed * c, Yaw: Math.atan2(Math.sin(heading), Math.cos(heading)),
+      Lat: 45 + y / 111195, Lon: 7 + x / (111195 * Math.cos(45 * Math.PI / 180)), FuelLevel: 40 - s / 2000, TrackTemp: opts.trackTemp || 30, TrackTempCrew: opts.trackTemp || 30,
+      AirTemp: 20, WindVel: 2, WindDir: 1, PlayerCarMyIncidentCount: 0, LapLastLapTime: last, OnPitRoad: 0, PlayerTrackSurface: 3
+    };
+    if (opts.mutate) opts.mutate(row, { lap: lapNo, s, L, i });
+    rows.push(row);
+    const next = s + row.Speed * dt;
+    /* the sim publishes the lap time a moment after the line */
+    if (Math.floor(next / L) > lapNo && next > 0) {
+      const cross = t + ((lapNo + 1) * L - s) / row.Speed;
+      if (lineT !== null) { pending = cross - lineT; pendingAt = i + hz; }
+      lineT = cross;
+    }
+    if (i === pendingAt) last = pending;
+    x += Math.cos(heading) * speed * dt; y += Math.sin(heading) * speed * dt; heading += speed * c * dt;
+    s = next; t += dt; i++;
+  }
+  const bufLen = vars.reduce((n, [, type]) => n + SIZE[type], 0);
+  const tr = opts.track || {};
+  const yaml = Buffer.from(['---', 'WeekendInfo:', ` TrackName: ${tr.name || 'synthetic'}`, ' TrackID: 1', ` TrackLength: ${(L / 1000).toFixed(4)} km`,
+    ` TrackDisplayName: "${tr.display || 'Synthetic Ring'}"`, ` TrackDisplayShortName: "${tr.short || 'Synth'}"`, ` TrackConfigName: "${tr.config || 'Full'}"`,
+    'SessionInfo:', ' Sessions:', ' - SessionNum: 0', '   SessionType: Practice', 'DriverInfo:', ' DriverCarIdx: 0', ' Drivers:', ' - CarIdx: 0',
+    `   CarScreenName: "${opts.car || 'Test Car'}"`, '   CarPath: testcar', '...', ''].join('\n'));
+  const varOff = 144, infoOff = varOff + vars.length * 144, bufOff = infoOff + yaml.length;
+  const out = Buffer.alloc(bufOff + rows.length * bufLen);
+  [2, 1, hz, 0, yaml.length, infoOff, vars.length, varOff, 1, bufLen].forEach((n, j) => out.writeInt32LE(n, j * 4));
+  out.writeInt32LE(bufOff, 52);
+  out.writeBigInt64LE(BigInt(opts.startDate === undefined ? 1780000000 : opts.startDate), 112);
+  out.writeInt32LE(opts.recordCount === undefined ? rows.length : opts.recordCount, 140);
+  yaml.copy(out, infoOff);
+  let off = 0;
+  vars.forEach(([name, type], n) => {
+    const o = varOff + n * 144;
+    out.writeInt32LE(type, o); out.writeInt32LE(off, o + 4); out.writeInt32LE(1, o + 8); out.write(name, o + 16, 'latin1');
+    for (let r = 0; r < rows.length; r++) {
+      const p = bufOff + r * bufLen + off, val = rows[r][name];
+      if (type === 5) out.writeDoubleLE(val, p); else if (type === 4) out.writeFloatLE(val, p); else if (type === 2) out.writeInt32LE(val, p); else out.writeUInt8(val, p);
+    }
+    off += SIZE[type];
+  });
+  return { buffer: out, L, bufOff, bufLen, records: rows.length };
+}
+
+const TRACKS = {
+  oval: [[400, 0], arc(180, 150), [400, 0], arc(180, 150)],
+  flatOval: [[300, 0], arc(180, 320), [300, 0], arc(180, 320)],
+  /* the line is in the middle of a hairpin */
+  acrossLine: [arc(90, 40), [600, 0], arc(180, 60), [600, 0], arc(90, 40)],
+  chicane: [[500, 0], arc(45, 30), arc(-45, 30), [350, 0], arc(180, 70), [500, 0], arc(20, 30), [350, 0], arc(160, 90)],
+  short: [[120, 0], arc(180, 30), [120, 0], arc(180, 30)]
+};
+
+module.exports = { makeIbt, TRACKS, arc };
+
+if (require.main === module && process.argv[2]) {
+  const fs = require('node:fs'), dir = process.argv[2];
+  for (const [name, layout] of Object.entries(TRACKS)) fs.writeFileSync(`${dir}/${name}_2026-01-02_10-00-00.ibt`, makeIbt(layout, { pace: [1, 0.99, 0.985], track: { name, display: name, short: name } }).buffer);
+}

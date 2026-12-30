@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="referrer" content="no-referrer">
+<title>Lap analysis</title>
+<style>
+/*{{CSS}}*/
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <h1 id="title">Lap analysis</h1>
+    <p class="lead" id="lead"></p>
+    <p class="note" id="subnote"></p>
+  </header>
+  <noscript><p>This page needs JavaScript.</p></noscript>
+  <p class="warn" id="storage-warn" role="alert" hidden>This browser would not let the app store data. Everything works, but imported sessions will be gone when you close the window.</p>
+  <input type="file" id="file" accept=".ibt" multiple hidden>
+
+  <section class="card empty" id="empty" hidden>
+    <h2>Import your telemetry</h2>
+    <p>Choose iRacing <code>.ibt</code> files, or drop them anywhere on this window. They are read on this computer and never uploaded.</p>
+    <p><button type="button" class="import primary">Import .ibt files</button></p>
+    <p class="muted small">iRacing writes them to Documents/iRacing/telemetry when telemetry logging is on (Alt+L in the car).</p>
+  </section>
+
+  <section class="card" id="jobs-card" aria-live="polite" hidden>
+    <div id="jobs"></div>
+    <div class="sessions-foot"><button type="button" id="clear-jobs">Dismiss finished</button></div>
+  </section>
+
+  <div id="loaded" hidden style="display:contents">
+    <div class="toolbar">
+      <button type="button" class="import primary">Import .ibt files</button>
+      <label class="control" id="group-wrap"><span>Track and car</span><select id="group"></select></label>
+      <label class="control" id="ref-wrap"><span>Reference lap</span><select id="ref"></select></label>
+      <fieldset class="units"><legend>Speed unit</legend>
+        <label><input type="radio" name="unit" id="unit-kmh"> km/h</label>
+        <label><input type="radio" name="unit" id="unit-mph"> mph</label>
+      </fieldset>
+    </div>
+
+    <details class="card" id="sessions-card" open>
+      <summary><h2>Sessions and laps</h2></summary>
+      <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset or slow (over 107% of the best) start unticked, as do incident laps that are off the pace.</p>
+      <div id="sessions"></div>
+      <div class="sessions-foot"><button type="button" id="remove-all">Remove all</button></div>
+    </details>
+
+    <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps.</p>
+
+    <section class="card" id="traces-card">
+      <h2>Lap traces</h2>
+      <div class="controls">
+        <label class="control"><span><span class="key key0"></span>Lap A</span><select id="lapA"></select></label>
+        <label class="control"><span><span class="key key1"></span>Lap B</span><select id="lapB"></select></label>
+        <label class="control"><span>Corner or segment</span><select id="zoom"></select></label>
+        <button type="button" id="reset-zoom">Reset zoom</button>
+      </div>
+      <div class="traces" id="traces"></div>
+      <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
+    </section>
+
+    <section class="card" id="segments-card">
+      <h2>Where the time is</h2>
+      <p class="note" id="segments-detected">Segments and corner numbers are detected from your laps.</p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Segment times"><table class="data" id="segments-table"></table></div>
+      <p class="note" id="segments-note"></p>
+      <details class="rename" id="rename-segments"><summary>Rename segments</summary><div class="rename-grid" id="rename-segments-body"></div></details>
+    </section>
+
+    <section class="card" id="corners-card">
+      <h2>Corner by corner</h2>
+      <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
+      <p class="note" id="corners-detected">Corner numbers are detected by this app, not the circuit’s official ones.</p>
+      <p class="note" id="nocorners" hidden>No corners were detected on the reference lap.</p>
+      <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics"><table class="data" id="corners-table"></table></div>
+      <p class="note" id="corners-note"></p>
+      <details class="rename" id="rename-corners"><summary>Rename corners</summary><div class="rename-grid" id="rename-corners-body"></div></details>
+    </section>
+
+    <details class="card" id="definitions">
+      <summary>Definitions and caveats</summary>
+      <dl>
+        <dt>Brake point</dt><dd>Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
+        <dt>Brake release</dt><dd>Brake back under 5%.</dd>
+        <dt>Turn-in</dt><dd>Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
+        <dt>Throttle pickup</dt><dd>Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
+        <dt>Full throttle</dt><dd>Throttle first over 95%, held 0.25 s.</dd>
+        <dt>Flags</dt><dd>Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap.</dd>
+      </dl>
+      <p id="def-conditions"></p>
+      <p id="def-laps"></p>
+      <p>Throttle is the pedal itself where the file has it, so automatic downshift blips are left out. Matching speeds at the segment joins isn’t guaranteed, which is why the summed best is a ceiling. Steering is positive to the left.</p>
+      <p id="def-corners"></p>
+      <p class="muted small">Charts use D3 (ISC licence, © Mike Bostock); the licence text is in this file’s source.</p>
+    </details>
+  </div>
+</main>
+<div class="drop" id="drop" hidden>Drop .ibt files to import them</div>
+<script>
+/*{{D3_LICENSE}}*/
+/*{{D3}}*/
+</script>
+<script id="ibt-src">
+/*{{IBT}}*/
+</script>
+<script>
+/*{{ANALYSIS}}*/
+</script>
+<script>
+/*{{STORE}}*/
+</script>
+<script>
+/*{{UI}}*/
+</script>
+</body>
+</html>

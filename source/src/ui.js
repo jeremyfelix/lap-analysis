@@ -1,0 +1,683 @@
+/* Page behaviour. Everything that comes from a file is put on the page with textContent only. */
+(function () {
+  'use strict';
+  const A = window.Analysis, IBT = window.IBT;
+  const $ = (id) => document.getElementById(id);
+  const h = (tag, attrs, ...kids) => {
+    const el = document.createElement(tag);
+    for (const [k, v] of Object.entries(attrs || {})) {
+      if (v === null || v === undefined || v === false) continue;
+      if (k.startsWith('on')) el[k] = v; else if (k === 'text') el.textContent = v; else el.setAttribute(k, v === true ? '' : v);
+    }
+    el.append(...kids.filter((c) => c !== null && c !== undefined && c !== false));
+    return el;
+  };
+
+  const sessions = new Map();
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {} };
+  let store = null;
+  const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null };
+  const preps = new WeakMap(), cache = {};
+  let model = null;
+
+  /* ---------- formatting ---------- */
+  const lapTime = (s) => { const ms = Math.round(s * 1000); return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0'); };
+  const signed = (v, n) => { const s = v.toFixed(n); return Number(s) === 0 ? (0).toFixed(n) : (Number(s) > 0 ? '+' : '') + s; };
+  const num = (v, n) => (v === null || v === undefined || Number.isNaN(v) ? '—' : v.toFixed(n));
+  const speedFactor = () => (prefs.unit === 'mph' ? 1 / 1.609344 : 1);
+  const speedUnit = () => (prefs.unit === 'mph' ? 'mph' : 'km/h');
+  const clock = (ms, sec) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + (sec ? ':' + String(d.getSeconds()).padStart(2, '0') : ''); };
+  const day = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const ranges = (nums) => {
+    const out = []; let a = null, b = null;
+    for (const n of nums) {
+      if (a !== null && n === b + 1) { b = n; continue; }
+      if (a !== null) out.push(a === b ? String(a) : a + '–' + b);
+      a = b = n;
+    }
+    if (a !== null) out.push(a === b ? String(a) : a + '–' + b);
+    return out.join(', ');
+  };
+
+  /* ---------- grouping ---------- */
+  const groupKey = (s) => [s.track.name, s.track.config, s.car.path].join('|');
+  const trackKey = (s) => [s.track.name, s.track.config].join('|');
+  const groupName = (s) => (s.track.display + (s.track.config ? ', ' + s.track.config : '') + ' · ' + s.car.name);
+  function groups() {
+    const m = new Map();
+    for (const s of [...sessions.values()].sort((a, b) => a.start - b.start || a.fileName.localeCompare(b.fileName))) {
+      const k = groupKey(s);
+      if (!m.has(k)) m.set(k, []);
+      m.get(k).push(s);
+    }
+    return m;
+  }
+  function sessionNames(list) {
+    const dates = new Set(list.map((s) => new Date(s.start).toDateString()));
+    const times = list.map((s) => (dates.size > 1 ? day(s.start) + ' ' : '') + clock(s.start));
+    return new Map(list.map((s, i) => {
+      let n = times[i];
+      if (!s.start) n = s.fileName;
+      else if (times.filter((t) => t === n).length > 1) n = (dates.size > 1 ? day(s.start) + ' ' : '') + clock(s.start, true);
+      return [s.id, n];
+    }));
+  }
+
+  const savePrefs = () => store.putPrefs(prefs);
+
+  /* ---------- build the model for the current group ---------- */
+  function compute() {
+    const all = groups();
+    if (!all.size) { model = null; return; }
+    if (!all.has(prefs.group)) prefs.group = [...all.keys()][all.size - 1];
+    const list = all.get(prefs.group), names = sessionNames(list), first = list[0];
+    const L = list[list.length - 1].track.lengthM;
+    const laps = [];
+    for (const s of list) for (const lap of s.laps) {
+      laps.push({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key, short: 'Lap ' + lap.key, time: lap.official, incidents: lap.incidents });
+    }
+    const flags = A.flagLaps(laps.map((l) => l.lap));
+    const over = prefs.overrides;
+    laps.forEach((l, i) => {
+      l.flags = flags[i].flags;
+      const o = over[l.session.id] && over[l.session.id][l.lap.key];
+      l.selected = o === undefined ? flags[i].defaultSelected : o;
+    });
+    const selected = laps.filter((l) => l.selected);
+    for (const l of selected) {
+      let p = preps.get(l.lap);
+      if (!p || p.L !== L) preps.set(l.lap, (p = A.prepare(l.lap, L)));
+      l.prep = p;
+    }
+    const tk = trackKey(first);
+    const saved = prefs.names[tk] || { corners: [], segments: [] };
+    const near = (a, b) => Math.min(Math.abs(a - b), L - Math.abs(a - b));
+    const cornerName = (c) => { const m = saved.corners.find((x) => near(x.at, c.apexLap) < 40); return m ? m.name : c.name; };
+    const profile = A.isSebring(first.track) ? A.sebringProfile(L) : null;
+    const fs = first.fs;
+    const result = selected.length ? A.analyze({ laps: selected, refId: prefs.refs[prefs.group], L, fs, profile, names: { corner: cornerName }, cache: (cache[prefs.group] = cache[prefs.group] || {}) }) : null;
+    model = { groups: all, list, names, first, L, laps, selected, result, profile: !!profile, trackKey: tk, cornerName };
+    if (!result) return;
+    result.turns.forEach((t) => { t.label = cornerName(t); });
+    result.segments.forEach((s) => { const m = saved.segments.find((x) => Math.abs(x.at - s.start) < 60); s.shown = m ? m.name : s.label; });
+    model.ref = selected.find((l) => l.id === result.refId);
+    const byTime = selected.slice().sort((a, b) => a.time - b.time);
+    model.byTime = byTime;
+    const has = (id) => selected.some((l) => l.id === id);
+    /* until the user picks a lap, the defaults follow what has been imported */
+    if (!view.pickedA || !has(view.a)) { view.a = model.ref.id; view.pickedA = false; }
+    if (!view.pickedB || !has(view.b)) {
+      view.pickedB = false;
+      const a = selected.find((l) => l.id === view.a);
+      const other = byTime.find((l) => l.session !== a.session && l.id !== a.id) || byTime.find((l) => l.id !== a.id) || a;
+      view.b = other.id;
+    }
+    if (!view.pickedTurn || !result.turns.some((t) => t.name === view.turn)) {
+      view.pickedTurn = false;
+      const braked = result.turns.filter((t) => t.bw).sort((a, b) => a.refMin - b.refMin);
+      view.turn = result.turns.length ? (braked[0] || result.turns[0]).name : null;
+    }
+  }
+
+  /* ---------- conditions ---------- */
+  function sessionCond(s, laps) {
+    const use = laps.filter((l) => l.session === s);
+    const src = use.length ? use.map((l) => l.lap) : s.laps;
+    const mean = (k) => { const v = src.map((l) => l.cond[k]).filter((x) => x !== null && x !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
+    const dirs = src.map((l) => l.cond.windDir).filter((x) => x !== null).map((d) => d * Math.PI / 180);
+    const dir = dirs.length ? (Math.atan2(dirs.reduce((a, d) => a + Math.sin(d), 0), dirs.reduce((a, d) => a + Math.cos(d), 0)) * 180 / Math.PI + 360) % 360 : null;
+    return { track: mean('trackTemp'), air: mean('airTemp'), wind: mean('windVel'), dir, fuel: src[0] ? src[0].cond.fuelStart : null };
+  }
+  function condText(c, withFuel, rubber) {
+    const out = [];
+    if (c.track !== null) out.push('track ' + c.track.toFixed(1) + ' °C');
+    if (c.air !== null) out.push('air ' + c.air.toFixed(1) + ' °C');
+    if (c.wind !== null) out.push('wind ' + c.wind.toFixed(1) + ' m/s' + (c.dir !== null ? ' from ' + Math.round(c.dir) + '°' : ''));
+    if (withFuel && c.fuel !== null) out.push('starting fuel ' + c.fuel.toFixed(1) + ' L');
+    if (rubber) out.push(rubber);
+    return out.join(', ');
+  }
+  function conditionsDiffer() {
+    const used = model.list.filter((s) => model.selected.some((l) => l.session === s));
+    const c = used.map((s) => sessionCond(s, model.selected));
+    const spread = (k) => { const v = c.map((x) => x[k]).filter((x) => x !== null); return v.length > 1 ? Math.max(...v) - Math.min(...v) : 0; };
+    const turned = c.some((x) => c.some((y) => x.dir !== null && y.dir !== null && Math.max(x.wind, y.wind) > 1.5 && Math.abs(((x.dir - y.dir + 540) % 360) - 180) > 45));
+    return spread('track') > 3 || spread('wind') > 2 || turned;
+  }
+
+  /* ---------- rendering ---------- */
+  function fillSelect(sel, items, value) {
+    const out = [], byGroup = new Map();
+    for (const [v, text, group] of items) {
+      const o = new Option(text, v);
+      if (!group) { out.push(o); continue; }
+      if (!byGroup.has(group)) { const g = document.createElement('optgroup'); g.label = group; byGroup.set(group, g); out.push(g); }
+      byGroup.get(group).append(o);
+    }
+    sel.replaceChildren(...out);
+    sel.disabled = !items.length;
+    if (value !== null && value !== undefined) sel.value = value;
+  }
+  const lapOption = (l) => [l.id, l.name + ' · ' + lapTime(l.time), model.names.get(l.session.id) + ' · ' + l.session.type];
+
+  function render() {
+    compute();
+    const has = !!model, ok = has && !!model.result;
+    $('empty').hidden = has;
+    $('loaded').hidden = !has;
+    if (!has) { document.title = 'Lap analysis'; $('title').textContent = 'Lap analysis'; $('lead').textContent = ''; $('subnote').textContent = ''; return; }
+    const f = model.first;
+    const title = (f.track.short || f.track.display) + ' ' + f.car.name + ' lap analysis';
+    $('title').textContent = title;
+    document.title = title;
+    fillSelect($('group'), [...model.groups].map(([k, l]) => [k, groupName(l[0])]), prefs.group);
+    $('group-wrap').hidden = model.groups.size < 2;
+    $('unit-kmh').checked = prefs.unit !== 'mph';
+    $('unit-mph').checked = prefs.unit === 'mph';
+    renderSessions();
+    for (const id of ['traces-card', 'segments-card', 'corners-card', 'definitions']) $(id).hidden = !ok;
+    $('ref-wrap').hidden = !ok;
+    $('nolaps').hidden = ok;
+    renderHeader();
+    if (!ok) return;
+    fillSelect($('ref'), model.selected.map(lapOption), model.result.refId);
+    renderTraceControls();
+    renderSegments();
+    renderCorners();
+    renderDefinitions();
+    drawTraces();
+  }
+
+  function renderHeader() {
+    const lead = $('lead'), f = model.first;
+    lead.replaceChildren();
+    if (model.result) {
+      const best = model.byTime[0], t = model.result.theoretical;
+      lead.append('Best was ', h('b', { text: best.name }), ' at ', h('b', { text: lapTime(best.time) }),
+        '. The best segments add up to ', h('b', { text: t.time.toFixed(2) }), ' s, ', h('b', { text: Math.max(0, t.gain).toFixed(2) }), ' s quicker: a ceiling, not a target.');
+    }
+    const parts = model.list.map((s) => {
+      const laps = model.selected.filter((l) => l.session === s);
+      if (!laps.length) return null;
+      const n = laps.map((l) => Number(l.lap.key));
+      return (s.type || 'Session') + ' at ' + model.names.get(s.id) + ', ' + (n.length > 1 ? 'laps ' : 'lap ') + ranges(n);
+    }).filter(Boolean);
+    let text = 'iRacing ' + f.car.name + ' at ' + f.track.display + (f.track.config ? ' (' + f.track.config + ')' : '') + '. ';
+    if (parts.length) text += parts.join('; ') + '.';
+    if (model.result && conditionsDiffer()) text += ' Conditions differed between sessions.';
+    $('subnote').textContent = text;
+  }
+
+  function renderSessions() {
+    const box = $('sessions');
+    const nodes = [];
+    for (const [key, list] of model.groups) {
+      const current = key === prefs.group;
+      if (model.groups.size > 1) nodes.push(h('h3', { class: 'group-name', text: groupName(list[0]) }));
+      const names = sessionNames(list);
+      for (const s of list) {
+        const head = h('div', { class: 'session-head' },
+          h('div', { class: 'session-title' },
+            h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
+            h('span', { class: 'muted', text: s.fileName })),
+          h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
+        const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
+        const node = h('div', { class: 'session' }, head,
+          h('div', { class: 'muted small', text: condText(sessionCond(s, current ? model.selected : []), true, rubber) }));
+        if (current) {
+          node.append(h('div', { class: 'laps' }, ...model.laps.filter((l) => l.session === s).map((l) => {
+            const box = h('input', { type: 'checkbox', 'data-lap': l.id, onchange: (e) => tickLap(l, e.target.checked) });
+            box.checked = l.selected;
+            return h('label', { class: 'lap' + (l.selected ? ' on' : '') }, box,
+              h('span', { text: l.short.toLowerCase() }), h('span', { class: 'lap-time', text: lapTime(l.time) + (l.lap.timeSource === 'crossing' ? ' ~' : '') }),
+              ...l.flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })));
+          })));
+        } else node.append(h('button', { type: 'button', text: 'Show this track and car', onclick: () => { prefs.group = key; resetView(); savePrefs(); render(); } }));
+        nodes.push(node);
+      }
+    }
+    const focused = document.activeElement && document.activeElement.getAttribute('data-lap');
+    box.replaceChildren(...nodes);
+    if (focused) { const again = [...box.querySelectorAll('[data-lap]')].find((e) => e.getAttribute('data-lap') === focused); if (again) again.focus(); }
+  }
+
+  function resetView() { view.a = view.b = view.turn = view.at = view.range = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
+  function tickLap(l, on) {
+    const o = prefs.overrides[l.session.id] || (prefs.overrides[l.session.id] = {});
+    o[l.lap.key] = on;
+    savePrefs();
+    render();
+  }
+  async function removeSession(id) {
+    sessions.delete(id);
+    delete prefs.overrides[id];
+    await store.removeSession(id);
+    savePrefs();
+    render();
+  }
+
+  function renderTraceControls() {
+    fillSelect($('lapA'), model.selected.map(lapOption), view.a);
+    fillSelect($('lapB'), model.selected.map(lapOption), view.b);
+    const r = model.result;
+    const items = [['all', 'Whole lap']];
+    if (view.zoom === 'range') items.push(['range', 'Dragged range']);
+    r.segments.forEach((s, i) => items.push(['seg:' + i, s.shown, 'Segments']));
+    r.turns.forEach((t) => items.push(['turn:' + t.name, t.label, model.profile ? 'Corners' : 'Detected corners']));
+    if (!items.some((x) => x[0] === view.zoom)) view.zoom = 'all';
+    fillSelect($('zoom'), items, view.zoom);
+    $('reset-zoom').disabled = view.zoom === 'all';
+  }
+
+  function zoomRange() {
+    const L = model.L, r = model.result;
+    if (view.zoom === 'range' && view.range) return view.range;
+    const [kind, key] = view.zoom.split(':');
+    if (kind === 'seg') { const s = r.segments[+key]; if (s) return [s.start, s.end]; }
+    if (kind === 'turn') {
+      const t = r.turns.find((x) => x.name === key);
+      if (t) return [Math.max(0, Math.min(t.bw ? t.bw[0] : t.win[0], t.win[0])), Math.min(L, Math.max(t.exit, t.win[1]))];
+    }
+    return [0, L];
+  }
+  function setZoom(z, range) {
+    view.zoom = z; view.range = range || null; view.at = null;
+    renderTraceControls();
+    drawTraces();
+  }
+
+  const COLORS = ['var(--s0)', 'var(--s1)'];
+  let hideCross = null;
+  function drawTraces() {
+    const el = $('traces');
+    if (!model || !model.result) return;
+    const A0 = model.selected.find((l) => l.id === view.a), B0 = model.selected.find((l) => l.id === view.b);
+    const P = A0.prep, Q = B0.prep, d = P.D, L = model.L, r = model.result;
+    const [x0, x1] = zoomRange();
+    let i0 = Math.max(0, Math.floor(x0)); const i1 = Math.min(d.length - 1, x1 >= L ? d.length - 1 : Math.floor(x1));
+    if (i0 >= i1) i0 = Math.max(0, i1 - 1);
+    const zoomed = view.zoom !== 'all';
+
+    const full = el.clientWidth || 320;
+    const wide = full >= 760;
+    const mapW = wide ? 250 : full, mapH = wide ? 250 : 170;
+    const W = wide ? Math.floor(full - mapW - 12) : full;
+    const step = Math.max(1, Math.floor((i1 - i0) / (W * 1.5)));
+    const idx = [];
+    for (let i = i0; i < i1; i += step) idx.push(i);
+    idx.push(i1);
+    const base = zoomed ? Q.grid.t[i0] - P.grid.t[i0] : 0;
+    const delta = (i) => Q.grid.t[i] - P.grid.t[i] - base;
+    const kv = speedFactor();
+    el.replaceChildren();
+
+    /* track map, from the reference lap */
+    const ref = model.ref.prep;
+    let X = ref.grid.x, Y = ref.grid.y;
+    if (!model.ref.session.hasLatLon) {
+      /* dead-reckoned path: spread the closing error round the lap */
+      const n = X.length - 1, ex = X[n] - X[0], ey = Y[n] - Y[0];
+      X = X.map((v, i) => v - ex * i / n); Y = Y.map((v, i) => v - ey * i / n);
+    }
+    const ext = d3.extent(X), eyt = d3.extent(Y);
+    const k = Math.min((mapW - 28) / (ext[1] - ext[0] || 1), (mapH - 34) / (eyt[1] - eyt[0] || 1));
+    const mx = (v) => mapW / 2 + (v - (ext[0] + ext[1]) / 2) * k;
+    const my = (v) => mapH / 2 - (v - (eyt[0] + eyt[1]) / 2) * k;
+    const map = d3.select(el).append('svg').attr('class', 'sf-svg sf-map').attr('width', mapW).attr('height', mapH).attr('role', 'img')
+      .attr('aria-label', 'Track map' + (model.ref.session.hasLatLon ? ', north up' : '') + (zoomed ? ', with the zoomed part highlighted' : ''));
+    const path = (ids) => d3.line().x((i) => mx(X[i])).y((i) => my(Y[i]))(ids);
+    const every = d3.range(0, d.length, 4); every.push(d.length - 1);
+    map.append('path').attr('d', path(every)).attr('class', 'map-track');
+    if (zoomed) map.append('path').attr('d', path(idx)).attr('class', 'map-zoom');
+    map.append('circle').attr('cx', mx(X[0])).attr('cy', my(Y[0])).attr('r', 3).style('fill', 'var(--fg)');
+    const sfRight = mx(X[0]) < mapW - 34;
+    map.append('text').attr('x', mx(X[0]) + (sfRight ? 7 : -7)).attr('y', my(Y[0]) + 16).attr('text-anchor', sfRight ? 'start' : 'end').text('S/F');
+    const dot = map.append('circle').attr('r', 6).attr('class', 'map-dot').style('display', 'none');
+
+    /* stacked panels */
+    const m = { l: 38, r: 8 };
+    const x = d3.scaleLinear([x0, x1], [m.l, W - m.r]);
+    const holder = d3.select(el).append('div').style('position', 'relative').style('width', W + 'px');
+    const svg = holder.append('svg').attr('class', 'sf-svg sf-plot').attr('width', W).attr('role', 'group').attr('tabindex', 0)
+      .attr('aria-label', 'Time delta, speed, throttle, brake and steering over distance for ' + A0.name + ' and ' + B0.name + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
+    svg.append('defs').append('clipPath').attr('id', 'clip').append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', 2000);
+
+    /* corner labels, in as many rows as needed */
+    const turns = r.turns.filter((u) => u.apexLap >= x0 && u.apexLap <= x1).sort((a, b) => a.apexLap - b.apexLap);
+    const short = turns.length > 8;
+    const ends = [];
+    const placed = turns.map((u) => {
+      const label = short ? u.label.replace(/^[TC](?=\d+$)/, '') : u.label;
+      const w = label.length * 7 + 5, c = Math.max(w / 2, Math.min(W - w / 2, x(u.apexLap)));
+      let row = 0; while (ends[row] !== undefined && c - w / 2 < ends[row]) row++;
+      ends[row] = c + w / 2;
+      return { label, c, row };
+    });
+    const head = Math.max(1, ends.length) * 13 + 4;
+    if (short) svg.append('text').attr('x', 0).attr('y', 11).text(model.profile ? 'Turn' : 'C');
+    for (const p of placed) svg.append('text').attr('x', p.c).attr('y', 11 + p.row * 13).attr('text-anchor', 'middle').text(p.label);
+
+    const pad = (e, f) => { const p = (e[1] - e[0]) * f || 1; return [e[0] - p, e[1] + p]; };
+    const vals = (p, key, scale) => idx.map((i) => p.grid[key][i] * scale);
+    const dvals = idx.map(delta);
+    const dext = d3.extent([0, ...dvals]);
+    if (dext[1] - dext[0] < 0.1) { dext[0] -= 0.05; dext[1] += 0.05; }
+    const hasSteer = !!(P.grid.steer && Q.grid.steer);
+    const panels = [
+      { title: 'Delta B − A (s), up = B losing' + (zoomed ? ', from left edge' : ''), h: 100, dom: pad(dext, 0.08), zero: true, ticks: 4, series: [[dvals, 'var(--fg)']] },
+      { title: 'Speed (' + speedUnit() + ')', h: 130, key: 'speed', scale: kv, ticks: 4 },
+      { title: 'Throttle (%)', h: 66, dom: [0, 104], ticks: 2, key: 'thr', scale: 1 },
+      { title: 'Brake (%)', h: 66, dom: [0, 104], ticks: 2, key: 'brk', scale: 1 }
+    ];
+    if (hasSteer) panels.push({ title: 'Steering (°), + = left', h: 90, zero: true, ticks: 3, key: 'steer', scale: 1 });
+    let top = head;
+    for (const p of panels) {
+      const series = p.series || [[vals(P, p.key, p.scale), COLORS[0]], [vals(Q, p.key, p.scale), COLORS[1]]];
+      if (!p.dom) {
+        const all = series[0][0].concat(series[1][0]);
+        if (p.key === 'speed') p.dom = pad(d3.extent(all), 0.06);
+        else { const max = Math.max(10, d3.max(all, Math.abs)) * 1.08; p.dom = [-max, max]; }
+      }
+      svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      const y = d3.scaleLinear(p.dom, [top + 20 + p.h, top + 20]);
+      for (const v of y.ticks(p.ticks)) {
+        svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v)).attr('class', 'grid');
+        svg.append('text').attr('x', m.l - 5).attr('y', y(v) + 4).attr('text-anchor', 'end').text(+v.toFixed(2));
+      }
+      for (const u of turns) svg.append('line').attr('x1', x(u.apexLap)).attr('x2', x(u.apexLap)).attr('y1', top + 20).attr('y2', top + 20 + p.h).attr('class', 'apex');
+      if (p.zero) svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0)).attr('class', 'zero');
+      for (const [v, color] of series) {
+        svg.append('path').attr('class', 'series').attr('clip-path', 'url(#clip)').attr('d', d3.line().x((q, j) => x(d[idx[j]])).y((q) => y(q))(v)).style('stroke', color);
+      }
+      top += 20 + p.h + 10;
+    }
+    for (const v of x.ticks(Math.max(3, Math.floor((W - m.l) / 70)))) {
+      const px = x(v);
+      svg.append('text').attr('x', px).attr('y', top + 6).attr('text-anchor', px > W - 24 ? 'end' : 'middle').text(v);
+    }
+    svg.append('text').attr('x', W - m.r).attr('y', top + 22).attr('text-anchor', 'end').text('Distance (m)');
+    const H = top + 28;
+    svg.attr('height', H);
+
+    /* shared crosshair, tooltip and drag-to-zoom */
+    const brush = svg.append('rect').attr('class', 'brush').attr('y', head).attr('height', top - 8 - head).style('display', 'none');
+    const cross = svg.append('line').attr('y1', head).attr('y2', top - 8).attr('class', 'cross').style('display', 'none');
+    const tip = holder.append('div').attr('class', 'sf-tip').style('display', 'none');
+    let current = null;
+    const hide = () => { current = null; view.at = null; cross.style('display', 'none'); tip.style('display', 'none'); dot.style('display', 'none'); };
+    const show = (i, py) => {
+      i = Math.max(i0, Math.min(i1, i));
+      current = i; view.at = i;
+      const px = x(d[i]);
+      cross.attr('x1', px).attr('x2', px).style('display', null);
+      dot.attr('cx', mx(X[i])).attr('cy', my(Y[i])).style('display', null);
+      tip.style('display', null).text('');
+      tip.append('div').text(Math.round(d[i]) + ' m · delta ' + signed(delta(i), 2) + ' s');
+      const table = tip.append('table');
+      const line = (cells, tag) => { const tr = table.append('tr'); cells.forEach((c, j) => tr.append(j === 0 ? 'th' : tag).text(c)); return tr; };
+      const hr = line(['', A0.name, B0.name], 'th');
+      hr.selectAll('th').filter((c, j) => j > 0).style('border-bottom', (c, j) => '2px solid ' + COLORS[j]);
+      for (const [name, key, dp, scale] of [[speedUnit(), 'speed', 1, kv], ['Throttle %', 'thr', 0, 1], ['Brake %', 'brk', 0, 1], ['Steer °', 'steer', 0, 1], ['Gear', 'gear', 0, 1]]) {
+        if (!P.grid[key] || !Q.grid[key]) continue;
+        line([name, ...[P, Q].map((q) => (key === 'gear' && q.grid[key][i] <= 0 ? (q.grid[key][i] < 0 ? 'R' : 'N') : (q.grid[key][i] * scale).toFixed(dp)))], 'td');
+      }
+      const w = tip.node().offsetWidth, th = tip.node().offsetHeight;
+      let left = px + 14;
+      if (left + w > W) left = px - 14 - w;
+      left = Math.max(0, Math.min(W - w, left));
+      let y = py - th - 24;
+      if (y < 0) y = py + 28;
+      tip.style('left', left + 'px').style('top', Math.max(0, Math.min(H - th, y)) + 'px');
+    };
+    const nearest = (px) => Math.max(0, Math.min(d.length - 1, Math.round(x.invert(Math.max(m.l, Math.min(W - m.r, px))))));
+    let drag = null;
+    const move = (ev) => {
+      const [px, py] = d3.pointer(ev, svg.node());
+      if (drag !== null && Math.abs(px - drag) > 6) {
+        const a = Math.max(m.l, Math.min(drag, px)), b = Math.min(W - m.r, Math.max(drag, px));
+        brush.attr('x', a).attr('width', Math.max(0, b - a)).style('display', null);
+      }
+      show(nearest(px), py);
+    };
+    const zoomTo = (a, b) => {
+      a = Math.max(0, Math.round(a)); b = Math.min(L, Math.round(b));
+      if (b - a >= 30) { setZoom('range', [a, b]); return true; }
+      return false;
+    };
+    svg.on('pointerdown', (ev) => {
+      move(ev);
+      if (ev.pointerType !== 'touch' && ev.button === 0) { drag = d3.pointer(ev, svg.node())[0]; svg.node().setPointerCapture(ev.pointerId); }
+    }).on('pointermove', move)
+      .on('pointerup', (ev) => {
+        if (drag === null) return;
+        const px = d3.pointer(ev, svg.node())[0], a = drag;
+        drag = null; brush.style('display', 'none');
+        if (Math.abs(px - a) > 6) zoomTo(x.invert(Math.max(m.l, Math.min(a, px))), x.invert(Math.min(W - m.r, Math.max(a, px))));
+      })
+      .on('dblclick', () => { if (view.zoom !== 'all') setZoom('all'); })
+      .on('pointerleave', (ev) => { if (ev.pointerType === 'mouse' && drag === null) hide(); })
+      .on('pointercancel', () => { drag = null; brush.style('display', 'none'); hide(); })
+      .on('blur', hide)
+      .on('keydown', (ev) => {
+        if (ev.key === 'Escape') { drag = null; brush.style('display', 'none'); return hide(); }
+        if (ev.key === '0') return setZoom('all');
+        if (ev.key === '+' || ev.key === '=' || ev.key === '-') {
+          ev.preventDefault();
+          const f = ev.key === '-' ? 2 : 0.5, c = current === null ? (x0 + x1) / 2 : d[current], half = (x1 - x0) * f / 2;
+          if (half * 2 >= L) return setZoom('all');
+          const a = Math.max(0, Math.min(L - 2 * half, c - half));
+          if (zoomTo(a, a + 2 * half)) $('traces').querySelector('.sf-plot').focus({ preventScroll: true });
+          return;
+        }
+        if (ev.key !== 'ArrowLeft' && ev.key !== 'ArrowRight') return;
+        ev.preventDefault();
+        const by = (ev.shiftKey ? 10 : 1) * step * (ev.key === 'ArrowLeft' ? -1 : 1);
+        show(current === null ? i0 : current + by, head + 120);
+      });
+    hideCross = hide;
+    if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
+  }
+
+  function renderSegments() {
+    const r = model.result, table = $('segments-table');
+    const used = model.list.filter((s) => model.selected.some((l) => l.session === s));
+    const cols = used.flatMap((s) => model.selected.filter((l) => l.session === s));
+    const top = h('tr', null, h('th', { rowspan: 2, text: 'Segment', scope: 'col' }),
+      ...used.map((s) => h('th', { colspan: cols.filter((l) => l.session === s).length, scope: 'colgroup', class: 'group-head' }, h('span', { text: (s.type || 'Session') + ', ' + model.names.get(s.id) }))),
+      h('th', { rowspan: 2, text: 'Reference time (s)' }), h('th', { rowspan: 2, text: 'Best lap' }), h('th', { rowspan: 2, text: 'Available gain (s)' }));
+    const second = h('tr', null, ...cols.map((l) => h('th', { text: l.short, title: l.name })));
+    let starred = false;
+    const rows = r.segments.map((s, i) => {
+      const best = model.selected.find((l) => l.id === r.bests[i].id);
+      const dirty = best.incidents.some((x) => x.d >= s.start && x.d < s.end);
+      starred = starred || dirty;
+      return h('tr', null, h('th', { scope: 'row', text: s.shown, title: Math.round(s.start) + '–' + Math.round(s.end) + ' m' }),
+        ...cols.map((l) => {
+          const v = r.perLap[l.id].segments[i].delta;
+          const td = h('td', { text: signed(v, 2) });
+          const pct = Math.round(Math.min(Math.abs(v) / 0.5, 1) * 32);
+          if (Math.abs(v) >= 0.005) td.style.backgroundColor = 'color-mix(in srgb, var(' + (v < 0 ? '--ok' : '--bad') + ') ' + pct + '%, transparent)';
+          return td;
+        }),
+        h('td', { text: num(r.perLap[r.refId].segments[i].time, 3) }), h('td', { text: best.name + (dirty ? ' *' : '') }), h('td', { text: num(r.bests[i].gain, 2) }));
+    });
+    table.replaceChildren(h('thead', null, top, second), h('tbody', null, ...rows));
+    let note = 'Lap columns are seconds against the reference lap, ' + model.ref.name + '. Negative (tinted as good) is faster, positive is slower.';
+    if (starred) note += ' * that lap had an incident inside this segment.';
+    if (conditionsDiffer()) note += ' The compared sessions ran in clearly different track temperature or wind, so small gaps between them may not be driving.';
+    $('segments-note').textContent = note;
+    $('segments-detected').hidden = model.profile;
+    renameRows($('rename-segments-body'), r.segments.map((s) => ({ at: s.start, auto: s.label, shown: s.shown, hint: Math.round(s.start) + '–' + Math.round(s.end) + ' m' })), 'segments');
+  }
+
+  function renameRows(box, items, kind) {
+    /* re-rendering replaces the inputs, so put keyboard focus back where it was */
+    const focused = box.contains(document.activeElement) && document.activeElement.getAttribute('data-auto');
+    box.replaceChildren(...items.map((it) => {
+      const input = h('input', { type: 'text', maxlength: 40, value: it.shown, 'aria-label': 'Name for ' + it.auto + ' (' + it.hint + ')', 'data-rename': kind, 'data-auto': it.auto });
+      input.onchange = () => {
+        const names = prefs.names[model.trackKey] || (prefs.names[model.trackKey] = { corners: [], segments: [] });
+        const tol = kind === 'corners' ? 40 : 60;
+        names[kind] = names[kind].filter((x) => Math.abs(x.at - it.at) >= tol);
+        const v = input.value.trim();
+        if (v && v !== it.auto) names[kind].push({ at: it.at, name: v });
+        savePrefs();
+        setTimeout(render, 0);
+      };
+      return h('label', { class: 'rename-row' }, h('span', { class: 'muted', text: it.auto + ' · ' + it.hint }), input);
+    }));
+    if (focused) { const again = [...box.querySelectorAll('input')].find((e) => e.getAttribute('data-auto') === focused); if (again) again.focus(); }
+  }
+
+  const CORNER_COLS = [['brake_onset_m', 'Brake point (m)'], ['peak_brake_pct', 'Peak brake (%)'], ['brake_release_m', 'Brake release (m)'], ['turn_in_m', 'Turn-in (m)'],
+    ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'], ['exit_speed_kmh', 'Exit speed', true]];
+  function renderCorners() {
+    const r = model.result;
+    const word = model.profile ? 'Turn' : 'Detected corner';
+    $('turn-label').textContent = word;
+    fillSelect($('turn'), r.turns.map((t) => [t.name, t.label, t.bw ? (model.profile ? 'Braked' : 'Braked on the reference lap') : 'Not braked']), view.turn);
+    $('corners-detected').hidden = model.profile;
+    const t = r.turns.find((x) => x.name === view.turn);
+    $('nocorners').hidden = !!t;
+    const table = $('corners-table');
+    if (!t) { table.replaceChildren(); return; }
+    const head = h('tr', null, h('th', { text: 'Lap' }), h('th', { text: 'Lap time (s)' }), ...CORNER_COLS.map(([, name, sp]) => h('th', { text: sp ? name + ' (' + speedUnit() + ')' : name })));
+    const rows = model.byTime.map((l) => {
+      const m = r.perLap[l.id].turns[t.name];
+      return h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }), h('td', { text: l.time.toFixed(3) }),
+        ...CORNER_COLS.map(([key, , sp]) => h('td', { text: num(m[key] === null ? null : m[key] * (sp ? speedFactor() : 1), 1) })));
+    });
+    table.replaceChildren(h('thead', null, head), h('tbody', null, ...rows));
+    $('corners-note').textContent = 'Rows are sorted by lap time; the reference lap, ' + model.ref.name + ', is highlighted. A larger brake point distance means later braking. — means the event didn’t occur or couldn’t be detected.';
+    renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
+  }
+
+  function renderDefinitions() {
+    const used = model.list.filter((s) => model.selected.some((l) => l.session === s));
+    $('def-conditions').textContent = used.map((s) => model.names.get(s.id) + ': ' + (condText(sessionCond(s, model.selected), false, s.rubber ? 'rubber ' + s.rubber : '') || 'conditions not recorded') + '.').join(' ');
+    const inc = model.selected.filter((l) => l.incidents.length).map((l) => l.name + ' has an incident at ' + l.incidents.map((x) => Math.round(x.d) + ' m').join(', ') + '.');
+    const notes = [];
+    if (used.some((s) => s.laps.some((l) => l.timeSource === 'crossing'))) notes.push('A lap time marked ~ was measured from the line crossings because the sim did not record one.');
+    notes.push(...inc);
+    $('def-laps').textContent = notes.join(' ');
+    $('def-corners').textContent = model.profile
+      ? 'Turn numbers and segments come from the built-in Sebring International table, matched from the track shape.'
+      : 'Corners were detected from the reference lap’s yaw rate and speed. Their numbers are this app’s, not the circuit’s official ones. Segment boundaries sit on flat-out, off-brake stretches before braking zones.';
+  }
+
+  /* ---------- import ---------- */
+  let worker = null, workerBroken = false, jobSeq = 0, chain = Promise.resolve();
+  function makeWorker() {
+    const blob = new Blob([$('ibt-src').textContent], { type: 'text/javascript' });
+    const url = URL.createObjectURL(blob);
+    return new Worker(url);
+  }
+  async function parseInPage(file, onProgress) { return IBT.parse(file, { name: file.name, onProgress }); }
+  function parseFile(file, onProgress) {
+    if (!workerBroken && !worker) { try { worker = makeWorker(); } catch (e) { workerBroken = true; } }
+    if (workerBroken) return parseInPage(file, onProgress);
+    return new Promise((ok, no) => {
+      const job = ++jobSeq;
+      let heard = false;
+      worker.onmessage = (ev) => {
+        if (ev.data.job !== job) return;
+        heard = true;
+        if (ev.data.progress !== undefined) onProgress(ev.data.progress);
+        else if (ev.data.error) no(new IBT.IbtError(ev.data.error));
+        else ok(ev.data.session);
+      };
+      worker.onerror = (ev) => {
+        ev.preventDefault();
+        worker.terminate(); worker = null;
+        /* a worker that never answered cannot run here at all: read in the page instead */
+        if (!heard) { workerBroken = true; parseInPage(file, onProgress).then(ok, no); } else no(new Error('the file reader stopped'));
+      };
+      worker.postMessage({ job, file, name: file.name });
+    });
+  }
+
+  function importFiles(files) {
+    for (const file of files) {
+      const bar = h('progress', { max: 1, value: 0, 'aria-label': 'Reading ' + file.name });
+      const msg = h('span', { class: 'job-msg', text: 'Waiting' });
+      const row = h('div', { class: 'job' }, h('span', { class: 'job-name', text: file.name }), bar, msg);
+      $('jobs').append(row);
+      $('jobs-card').hidden = false;
+      chain = chain.then(() => importOne(file, row, bar, msg));
+    }
+  }
+  async function importOne(file, row, bar, msg) {
+    try {
+      msg.textContent = 'Reading';
+      const s = await parseFile(file, (f) => { bar.value = f; });
+      const again = sessions.has(s.id);
+      s.fileName = file.name;
+      sessions.set(s.id, s);
+      prefs.group = groupKey(s);
+      await store.putSession(s);
+      await savePrefs();
+      render();
+      msg.textContent = (again ? 'Already imported: replaced. ' : 'Imported. ') + s.laps.length + ' complete lap' + (s.laps.length === 1 ? '' : 's') + '. ' + s.warnings.join(' ');
+      row.classList.add('done');
+      bar.value = 1;
+    } catch (e) {
+      msg.textContent = e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + ((e && e.message) || e) + ').';
+      row.classList.add('failed');
+      bar.hidden = true;
+    }
+  }
+
+  /* ---------- wiring ---------- */
+  function wire() {
+    const input = $('file');
+    for (const b of document.querySelectorAll('.import')) b.onclick = () => input.click();
+    input.onchange = () => { importFiles([...input.files]); input.value = ''; };
+    let depth = 0;
+    const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');
+    window.addEventListener('dragenter', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth++; $('drop').hidden = false; });
+    window.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
+    window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; $('drop').hidden = true; } });
+    window.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; importFiles([...e.dataTransfer.files]); });
+    $('clear-jobs').onclick = () => { for (const r of [...$('jobs').children]) if (r.matches('.done, .failed')) r.remove(); $('jobs-card').hidden = !$('jobs').children.length; };
+
+    $('group').onchange = (e) => { prefs.group = e.target.value; resetView(); savePrefs(); render(); };
+    $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; view.at = null; savePrefs(); render(); };
+    for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
+    $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); };
+    $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); };
+    $('zoom').onchange = (e) => setZoom(e.target.value, view.range);
+    $('reset-zoom').onclick = () => setZoom('all');
+    $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };
+
+    let armed = null;
+    $('remove-all').onclick = async (e) => {
+      const b = e.target;
+      if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = 'Remove all'; }, 4000); return; }
+      clearTimeout(armed); armed = null; b.textContent = 'Remove all';
+      sessions.clear(); prefs.overrides = {}; prefs.refs = {}; prefs.group = null; resetView();
+      await store.clearSessions(); await savePrefs();
+      $('jobs').replaceChildren(); $('jobs-card').hidden = true;
+      render();
+    };
+
+    document.addEventListener('pointerdown', (ev) => { if (hideCross && !(ev.target.closest && ev.target.closest('.sf-plot'))) hideCross(); });
+    let width = 0, frame = 0;
+    new ResizeObserver(() => {
+      const w = $('traces').clientWidth;
+      if (!w || w === width) return;
+      width = w;
+      cancelAnimationFrame(frame);
+      frame = requestAnimationFrame(drawTraces);
+    }).observe($('traces'));
+  }
+
+  async function start() {
+    store = await window.Store.open(() => { $('storage-warn').hidden = false; });
+    Object.assign(prefs, (await store.prefs()) || {});
+    for (const s of await store.sessions()) sessions.set(s.id, s);
+    wire();
+    render();
+    document.body.dataset.ready = '1';
+  }
+  start();
+})();
