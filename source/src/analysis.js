@@ -44,6 +44,75 @@
     return out;
   }
 
+  /* ---------- gears and downshifts, straight from the stored samples ---------- */
+  /* the gear reads 0 for a moment during a shift: neutral for half a second or less keeps the gear before it */
+  function cleanGear(s) {
+    if (!s.gear) return null;
+    const out = Int8Array.from(s.gear), m = out.length;
+    for (let a = 1; a < m; a++) {
+      if (out[a] !== 0 || out[a - 1] === 0) continue;
+      let b = a;
+      while (b < m && out[b] === 0) b++;
+      if (s.t[Math.min(b, m - 1)] - s.t[a] <= 0.5) out.fill(out[a - 1], a, b);
+      a = b - 1;
+    }
+    return out;
+  }
+  /* estimated cornering load in g: speed x how fast the line driven turns, between the 0.15 s before and after.
+   * The yaw rate would also count the car rotating on the spot in a slide. Without GPS the line itself comes from the yaw rate. */
+  const loads = new WeakMap();
+  function corneringG(s) {
+    let out = loads.get(s);
+    if (out) return out;
+    const m = s.d.length, { t, x, y } = s, W = 0.1501;
+    out = new Float64Array(m);
+    for (let i = 0, a = 0, b = 0; i < m; i++) {
+      while (t[a] < t[i] - W) a++;
+      while (b < m - 1 && t[b + 1] <= t[i] + W) b++;
+      const time = (t[b] - t[a]) / 2;
+      if (a === i || b === i || !(time > 0)) continue;
+      let turn = Math.atan2(y[b] - y[i], x[b] - x[i]) - Math.atan2(y[i] - y[a], x[i] - x[a]);
+      turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
+      out[i] = Math.abs(s.speed[i] * turn / time) / 9.81;
+    }
+    loads.set(s, out);
+    return out;
+  }
+  /* every move down to a lower forward gear within the lap itself, at the first sample in the new gear */
+  function downshifts(lap) {
+    const s = lap.s, gear = cleanGear(s);
+    if (!gear) return [];
+    const g = corneringG(s), out = [];
+    for (let i = Math.max(1, lap.n0); i <= lap.n1; i++) {
+      const from = gear[i - 1], to = gear[i], speed = s.speed[i] * 3.6;
+      if (to < 1 || to >= from || speed < 20) continue;
+      out.push({ m: s.d[i], t: s.t[i], from, to, speed, steer: s.steer ? s.steer[i] * (180 / Math.PI) : null, brake: s.brk[i] * 100, g: g[i] });
+    }
+    return out;
+  }
+  /* what the car can do in a corner: the 95th percentile of the load over these laps, leaving out the straights */
+  function corneringLimit(laps) {
+    const v = [];
+    for (const lap of laps) {
+      const s = lap.s, g = corneringG(s);
+      for (let i = lap.n0; i <= lap.n1; i++) if (g[i] > 0.3 && s.speed[i] * 3.6 > 20) v.push(g[i]);
+    }
+    if (!v.length) return null;
+    return Float64Array.from(v).sort()[Math.floor(0.95 * (v.length - 1))];
+  }
+  /* turning: at least this share of the limit */
+  const TURNING_SHARE = 0.5;
+  function classifyShift(shift, limit) {
+    if (limit === null || !(shift.g >= TURNING_SHARE * limit)) return null;
+    return shift.brake > 5 ? 'turning-braking' : 'turning';
+  }
+  /* the corner a point leads into: the first whose exit is at or after it, round the lap */
+  function cornerAfter(m, turns, L) {
+    let pick = -1, near = Infinity;
+    turns.forEach((t, i) => { const gap = (((t.exit - m) % L) + L) % L; if (gap < near) { near = gap; pick = i; } });
+    return pick;
+  }
+
   /* ---------- per-lap preparation ---------- */
   function prepare(lap, L) {
     const s = lap.s, m = s.d.length, n0 = lap.n0, n1 = lap.n1;
@@ -81,6 +150,13 @@
       grid[k] = out;
     }
     if (grid.gear) for (let q = 0; q < D.length; q++) grid.gear[q] = roundEven(grid.gear[q]);
+    /* the gear as it was at each metre, never a value between two gears */
+    const gear = cleanGear(s);
+    grid.gearStep = gear && new Float64Array(D.length);
+    if (gear) for (let q = 0, j = core.idx[0]; q < D.length; q++) {
+      while (j < n1 && s.d[j + 1] <= D[q]) j++;
+      grid.gearStep[q] = D[q] < lo || D[q] > hi ? NaN : gear[j];
+    }
     if (!lap.partial) { grid.t[0] = 0; grid.t[D.length - 1] = lap.computed; } else if (lap.from === 0) grid.t[0] = 0;
 
     const whole = {};
@@ -724,7 +800,7 @@
     return { laps: n, litres: (n + spare) * perLap };
   }
 
-  const Analysis = { partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);

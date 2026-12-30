@@ -14,7 +14,7 @@
   };
 
   const sessions = new Map();
-  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {}, mapColor: 'time', raceLength: '', raceUnit: 'laps', spareLaps: '1' };
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {}, mapColor: 'time', raceLength: '', raceUnit: 'laps', spareLaps: '1', allShifts: false };
   let store = null;
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null, consist: null, fuel: null };
   const preps = new WeakMap(), cache = {};
@@ -115,6 +115,17 @@
     return l;
   }
   const metricsOf = (l) => (l.partial ? A.partialMetrics(model.result, l.prep, model.first.fs) : model.result.perLap[l.id]);
+
+  /* downshifts of a stored lap, worked out once */
+  const shiftCache = new WeakMap();
+  const shiftsOf = (lap) => shiftCache.get(lap) || (shiftCache.set(lap, A.downshifts(lap)), shiftCache.get(lap));
+  /* from every complete lap of the track and car, ticked or not */
+  let limitKey = '', limit = null;
+  function corneringLimit() {
+    const key = model.laps.map((l) => l.id).join();
+    if (key !== limitKey || limit === null) { limitKey = key; limit = A.corneringLimit(model.laps.map((l) => l.lap)); }
+    return limit;
+  }
 
   /* ---------- build the model for the current group ---------- */
   function compute() {
@@ -569,7 +580,7 @@
     const x = d3.scaleLinear([x0, x1], [m.l, W - m.r]);
     const holder = d3.select(el).append('div').style('position', 'relative').style('width', W + 'px');
     const svg = holder.append('svg').attr('class', 'sf-svg sf-plot').attr('width', W).attr('role', 'group').attr('tabindex', 0)
-      .attr('aria-label', 'Time delta, speed, throttle, brake, steering' + (offset ? ' and line offset' : '') + ' over distance for ' + A0.name + ' and ' + B0.name + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
+      .attr('aria-label', 'Time delta, speed, throttle, brake' + (P.grid.gearStep && Q.grid.gearStep ? ', gear' : '') + ', steering' + (offset ? ' and line offset' : '') + ' over distance for ' + A0.name + ' and ' + B0.name + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
     svg.append('defs').append('clipPath').attr('id', 'clip').append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', 2000);
 
     /* corner labels, in as many rows as needed */
@@ -599,6 +610,18 @@
       { title: 'Throttle (%)', h: 66, dom: [0, 104], ticks: 2, key: 'thr', scale: 1 },
       { title: 'Brake (%)', h: 66, dom: [0, 104], ticks: 2, key: 'brk', scale: 1 }
     ];
+    if (P.grid.gearStep && Q.grid.gearStep) {
+      /* from every metre where it changes, so a shift sits where it was made */
+      const series = [P, Q].map((p, j) => {
+        const g = p.grid.gearStep, at = d3.range(i0, i1 + 1).filter((i) => i === i0 || i === i1 || g[i] !== g[i - 1] || g[i] !== g[i + 1]);
+        return [at.map((i) => g[i]), COLORS[j], at];
+      });
+      const [lo, hi] = d3.extent(series.flatMap((v) => v[0]));
+      const low = lo === undefined ? 1 : lo, high = hi === undefined ? 1 : hi;
+      const marks = [A0, B0].flatMap((l, j) => shiftsOf(l.lap).filter((v) => v.m >= x0 && v.m <= x1 && A.classifyShift(v, corneringLimit()) === 'turning-braking').map((v) => ({ m: v.m, to: v.to, j })));
+      if (marks.length) $('line-note').textContent += ' A dot on the gear trace marks a downshift made while turning and braking.';
+      panels.push({ title: 'Gear', h: 66, dom: [low - 0.3, high + 0.3], tickValues: d3.range(low, high + 1), format: (v) => (v < 0 ? 'R' : v === 0 ? 'N' : String(v)), series, step: true, marks });
+    }
     if (hasSteer) panels.push({ title: 'Steering (°), + = left', h: 90, zero: true, ticks: 3, key: 'steer', scale: 1 });
     if (offset) {
       const v = idx.map((i) => offset[i]), max = Math.max(1, d3.max(v, Math.abs) || 0) * 1.08;
@@ -614,15 +637,18 @@
       }
       svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
       const y = d3.scaleLinear(p.dom, [top + 20 + p.h, top + 20]);
-      for (const v of y.ticks(p.ticks)) {
+      for (const v of p.tickValues || y.ticks(p.ticks)) {
         svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v)).attr('class', 'grid');
-        svg.append('text').attr('x', m.l - 5).attr('y', y(v) + 4).attr('text-anchor', 'end').text(+v.toFixed(2));
+        svg.append('text').attr('x', m.l - 5).attr('y', y(v) + 4).attr('text-anchor', 'end').text(p.format ? p.format(v) : +v.toFixed(2));
       }
       for (const u of turns) svg.append('line').attr('x1', x(u.apexLap)).attr('x2', x(u.apexLap)).attr('y1', top + 20).attr('y2', top + 20 + p.h).attr('class', 'apex');
       if (p.zero) svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0)).attr('class', 'zero');
-      for (const [v, color] of series) {
-        svg.append('path').attr('class', 'series').attr('clip-path', 'url(#clip)').attr('d', d3.line().defined((q) => !Number.isNaN(q)).x((q, j) => x(d[idx[j]])).y((q) => y(q))(v)).style('stroke', color);
+      for (const [v, color, at] of series) {
+        const line = d3.line().defined((q) => !Number.isNaN(q)).x((q, j) => x(d[(at || idx)[j]])).y((q) => y(q));
+        if (p.step) line.curve(d3.curveStepAfter);
+        svg.append('path').attr('class', p.step ? 'series gear' : 'series').attr('clip-path', 'url(#clip)').attr('d', line(v)).style('stroke', color);
       }
+      for (const s of p.marks || []) svg.append('circle').attr('class', 'shift-mark').attr('cx', x(s.m)).attr('cy', y(s.to)).attr('r', 4).style('fill', COLORS[s.j]);
       top += 20 + p.h + 10;
     }
     for (const v of x.ticks(Math.max(3, Math.floor((W - m.l) / 70)))) {
@@ -652,9 +678,9 @@
       const line = (cells, tag) => { const tr = table.append('tr'); cells.forEach((c, j) => tr.append(j === 0 ? 'th' : tag).text(c)); return tr; };
       const hr = line(['', A0.name, B0.name], 'th');
       hr.selectAll('th').filter((c, j) => j > 0).style('border-bottom', (c, j) => '2px solid ' + COLORS[j]);
-      for (const [name, key, dp, scale] of [[speedUnit(), 'speed', 1, kv], ['Throttle %', 'thr', 0, 1], ['Brake %', 'brk', 0, 1], ['Steer °', 'steer', 0, 1], ['Gear', 'gear', 0, 1]]) {
+      for (const [name, key, dp, scale] of [[speedUnit(), 'speed', 1, kv], ['Throttle %', 'thr', 0, 1], ['Brake %', 'brk', 0, 1], ['Steer °', 'steer', 0, 1], ['Gear', 'gearStep', 0, 1]]) {
         if (!P.grid[key] || !Q.grid[key]) continue;
-        line([name, ...[P, Q].map((q) => (Number.isNaN(q.grid[key][i]) ? '—' : key === 'gear' && q.grid[key][i] <= 0 ? (q.grid[key][i] < 0 ? 'R' : 'N') : (q.grid[key][i] * scale).toFixed(dp)))], 'td');
+        line([name, ...[P, Q].map((q) => (Number.isNaN(q.grid[key][i]) ? '—' : key === 'gearStep' && q.grid[key][i] <= 0 ? (q.grid[key][i] < 0 ? 'R' : 'N') : (q.grid[key][i] * scale).toFixed(dp)))], 'td');
       }
       if (offset) tip.append('div').text('Line B − A ' + (Number.isNaN(offset[i]) ? '—' : signed(offset[i], 1) + ' m'));
       const w = tip.node().offsetWidth, th = tip.node().offsetHeight;
@@ -820,6 +846,7 @@
     const t = r.turns.find((x) => x.name === view.turn);
     $('nocorners').hidden = !!t;
     const table = $('corners-table');
+    renderDownshifts(t);
     if (!t) { table.replaceChildren(); return; }
     const head = h('tr', null, h('th', { text: 'Lap' }), h('th', { text: 'Lap time (s)' }), ...CORNER_COLS.map((c) => h('th', { text: cornerHead(c) })));
     const rows = model.byTime.map((l) => {
@@ -830,6 +857,65 @@
     $('corners-note').textContent = 'Rows are sorted by lap time; the reference lap, ' + model.ref.name + ', is highlighted. Brake board is the brake point as a distance board: metres left to '
       + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m, so a smaller number means later braking. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
+  }
+
+  /* ---------- downshifts into one corner, on every lap of the track and car ---------- */
+  function renderDownshifts(t) {
+    const table = $('shift-table');
+    $('shifts').hidden = !t;
+    table.replaceChildren();
+    if (!t) return;
+    const r = model.result, L = model.L, turn = r.turns.indexOf(t), top = corneringLimit();
+    $('shift-title').textContent = 'Downshifts, ' + t.label;
+    $('all-shifts').checked = prefs.allShifts;
+    const exit = ((t.exit % L) + L) % L;
+    const all = model.laps.concat(model.partials);
+    const order = (a, b) => model.list.indexOf(a.session) - model.list.indexOf(b.session) || a.lap.num - b.lap.num || (a.lap.from || 0) - (b.lap.from || 0);
+    /* an incomplete lap belongs here if it shifted here or drove the whole corner */
+    const from = Math.min(t.win[0], t.bw ? t.bw[0] : t.win[0]), to = Math.max(t.exit, t.win[1]);
+    const geared = all.filter((l) => l.lap.s.gear);
+    const listed = geared.sort(order).map((l) => ({ l, shifts: shiftsOf(l.lap).filter((v) => A.cornerAfter(v.m, r.turns, L) === turn) }))
+      .filter(({ l, shifts }) => !l.partial || shifts.length || (l.lap.from <= Math.max(0, from) && l.lap.to >= Math.min(L, to)));
+    const flagged = (v) => A.classifyShift(v, top) === 'turning-braking';
+    const risky = listed.filter((x) => x.shifts.some(flagged));
+    const note = $('shift-note'), summary = $('shift-summary');
+    const any = listed.some((x) => x.shifts.length);
+    $('shift-scroll').hidden = !any;
+    const without = all.length - geared.length;
+    note.textContent = !geared.length ? '' : (without ? without + (without === 1 ? ' lap without gear data is' : ' laps without gear data are') + ' left out. ' : '')
+      + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '. Board is metres left to the same point as the brake board. Cornering is estimated from speed and the line driven' + (top === null ? '' : '; turning means at least ' + (A.TURNING_SHARE * top).toFixed(2) + ' g, half of the ' + top.toFixed(2) + ' g these laps reach')
+        + '. A flagged shift is a sign of risk, not proof of what went wrong. Incident says one was recorded between the shift and 150 m past the corner exit.' : '');
+    summary.textContent = !geared.length ? 'These recordings have no gear data.' : !any ? 'No lap downshifts before this corner.'
+      : risky.length + ' of ' + listed.length + ' listed lap' + (listed.length === 1 ? '' : 's') + ' downshifted while turning and braking before this corner.';
+    if (!any) return;
+
+    /* did the lap record an incident between the shift and 150 m past the exit, which may be on the next lap */
+    const incident = (l, v) => {
+      const end = v.m + ((((exit - v.m) % L) + L) % L) + 150;
+      const next = end > L && all.find((x) => x.session === l.session && x.lap.num === l.lap.num + 1);
+      return l.incidents.some((x) => x.d >= v.m && x.d <= end) || !!(next && next.incidents.some((x) => x.d <= end - L));
+    };
+    const kv = speedFactor(), heads = ['Lap', 'Shift', 'Point (m)', 'Board (m)', 'Speed (' + speedUnit() + ')', 'Steering (°)', 'Cornering (g, est.)', 'Brake (%)', 'While turning', 'Incident', 'Flags'];
+    const body = [];
+    let session = null;
+    for (const { l, shifts } of listed) {
+      if (l.session !== session) {
+        session = l.session;
+        body.push(h('tr', { class: 'session-row' }, h('th', { scope: 'colgroup', colspan: heads.length }, h('span', { text: (session.type || 'Session') + ', ' + model.names.get(session.id) }))));
+      }
+      const rows = shifts.length ? (prefs.allShifts ? shifts : [shifts.find(flagged) || shifts[shifts.length - 1]]) : [null];
+      const flags = [...(l.partial ? ['incomplete'] : l.flags), ...(!l.partial && !l.selected ? ['unticked'] : [])];
+      rows.forEach((v, i) => {
+        const kind = v && A.classifyShift(v, top);
+        const cells = !v ? Array.from({ length: 9 }, () => h('td', { text: '—' })) : [
+          v.from + '→' + v.to, num(v.m, 0), num(A.brakeBoard(t, { brake_onset_m: v.m }, L), 0), num(v.speed * kv, 0), num(v.steer === null ? null : Math.round(v.steer) || 0, 0), num(v.g, 2), num(v.brake, 0),
+          kind === 'turning-braking' ? 'Turning + braking' : kind === 'turning' ? 'Turning' : '—', incident(l, v) ? 'yes' : '—'].map((text) => h('td', { text }));
+        if (kind === 'turning-braking') cells[7].className = 'risk';
+        body.push(h('tr', null, i ? null : h('th', { scope: 'row', rowspan: rows.length > 1 ? rows.length : null, text: l.short, title: l.name }), ...cells,
+          i ? null : h('td', { class: 'flags', rowspan: rows.length > 1 ? rows.length : null }, ...flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })))));
+      });
+    }
+    table.replaceChildren(h('thead', null, h('tr', null, ...heads.map((text) => h('th', { scope: 'col', text })))), h('tbody', null, ...body));
   }
 
   /* ---------- consistency ---------- */
@@ -1093,6 +1179,7 @@
     $('zoom').onchange = (e) => setZoom(e.target.value, view.range);
     $('reset-zoom').onclick = () => setZoom('all');
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };
+    $('all-shifts').onchange = (e) => { prefs.allShifts = e.target.checked; savePrefs(); renderCorners(); };
     $('mapColor').onchange = (e) => { prefs.mapColor = e.target.value; savePrefs(); drawTraces(); };
     $('consist-laps').onchange = (e) => { view.consist = e.target.value; renderConsistency(); };
     $('fuel-session').onchange = (e) => { view.fuel = e.target.value; renderFuel(); };

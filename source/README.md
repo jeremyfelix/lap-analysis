@@ -15,6 +15,7 @@ Imported sessions, at the top or left of the page, lists everything you have imp
 
 ## Views
 - Lap traces: with GPS position, a panel shows how far to the side lap B ran from lap A, and zooming to a corner or segment draws both racing lines with brake-point ticks. Map colour paints the track map by time gained, speed or pedals.
+- Gear and downshifts: the traces show the gear, and under Corner by corner a table lists where each lap made its downshifts into the chosen corner, how fast, with how much steering and brake, and an estimate of the cornering load. A downshift is marked Turning + braking when the estimated load was at least 50% of what these laps reach in bends and the brake was over 5%. The estimate comes from speed and the line driven (without GPS, from the yaw rate, which misreads a sliding car), and the mark is a sign of risk, not proof of cause.
 - Consistency: typical time, typical loss and spread for each segment, and the spread of the main figures at each corner. Needs at least three ticked laps.
 - Fuel and stints: lap time and fuel used over a session, a table of stints and a race fuel calculator. It uses every complete lap, ticked or not.
 

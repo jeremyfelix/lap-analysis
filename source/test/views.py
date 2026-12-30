@@ -23,6 +23,9 @@ FILES = {
     'bits': dict(startDate=START + 14400, laps=3, pace=[0.98, 0.97, 0.99], outlap=True, tow=[1, .55], carPath='bits', car='Bits Car'),
     # two complete laps and one cut short at 40%
     'short': dict(startDate=START + 18000, laps=3, pace=[0.985, 0.975, 0.98], tow=[2, .4], carPath='bits', car='Bits Car'),
+    # gear 3 into the last bend of each lap, 2 once on the straight before it; on lap 4 the change comes late, while braking and turning
+    'gears': dict(startDate=START + 21600, laps=4, pace=[0.985, 0.975, 0.98, 0.99], outlap=True, tow=[3, .97], incident=2, gears=2, carPath='gears', car='Gear Car'),
+    'nogear': dict(startDate=START + 25200, laps=3, omit=['Gear'], carPath='nogear', car='No Gear Car'),
     'nofuel': dict(startDate=START + 10800, laps=3, omit=['FuelLevel'], carPath='dry', car='Dry Car'),
 }
 MAKE = """const fs = require('fs'), { makeIbt, TRACKS } = require(process.argv[1]);
@@ -34,6 +37,12 @@ for (const [n, o] of Object.entries(JSON.parse(process.argv[3]))) {
     if (o.refuel !== undefined && lap >= o.refuel) row.FuelLevel += 15;
     if (o.outlap && s < -0.7 * L0) row.OnPitRoad = 1;
     if (o.tow && s >= (o.tow[0] + o.tow[1]) * L) Object.assign(row, { LapDistPct: 0.03, OnPitRoad: 1, PlayerTrackSurface: 1 });
+    if (o.gears !== undefined) {
+      const m = s - lap * L, bend = L - 251, late = lap === o.gears;
+      /* fifth, then down to third; second on the way into the last bend, or for one lap once in it and on the brakes */
+      row.Gear = m < bend - 120 ? 5 : m < (late ? bend + 40 : bend - 60) ? 3 : 2;
+      if (late && m >= bend && m < bend + 60) row.Brake = 0.4;
+    }
     if (o.incident !== undefined && lap >= o.incident && s - lap * L > 100) row.PlayerCarMyIncidentCount = 1;
   };
   fs.writeFileSync(`${process.argv[2]}/${n}.ibt`, makeIbt(TRACKS.chicane, o).buffer);
@@ -310,6 +319,78 @@ with sync_playwright() as p:
     # sessions stored before incomplete laps were kept
     db('sessions', 'no-partials'); load()
     check(not any('%' in o for o in options('#lapB')) and pg.locator('.partials').count() == 0 and pg.locator('.sf-plot').count() == 1, 'old sessions: none, and nothing breaks')
+
+    # gear trace and downshifts: a car that shifts down late into the last bend while still braking and turning
+    pg.set_viewport_size({'width': 1200, 'height': 900}); pg.emulate_media(color_scheme='light')
+    pg.click('#remove-all') if pg.locator('#remove-all').is_visible() else (pg.click('#nav > summary'), pg.click('#remove-all'))
+    pg.click('#remove-all'); expect(pg.locator('#empty')).to_be_visible()
+    add('gears')
+    turn = lambda name: pg.select_option('#turn', label=name)
+    gear_title = lambda: 'Gear' in pg.eval_on_selector_all('.sf-ptitle', 'e => e.map(x => x.textContent)')
+    check(gear_title() and pg.locator('.sf-plot path.gear').count() == 2, 'gear panel with two stepped lines')
+    check(all(c not in pg.locator('.sf-plot path.gear').first.get_attribute('d') for c in ('NaN', 'C')), 'stepped, not curved or broken')
+    def shifts():
+        return [[c.strip() for c in r] for r in pg.eval_on_selector_all('#shift-table tbody tr:not(.session-row)', 'e => e.map(r => [...r.cells].map(c => c.textContent))')]
+    turn('C5')
+    check(text('#shift-title') == 'Downshifts, C5', 'title follows the Turn select')
+    head = text('#shift-table thead')
+    check(all(w in head for w in ('Shift', 'Point (m)', 'Board (m)', 'Steering (°)', 'Cornering (g, est.)', 'While turning', 'Incident', 'Flags')), head)
+    got = shifts()
+    check([r[0] for r in got] == ['Lap 0', 'Lap 1', 'Lap 2', 'Lap 3', 'Lap 4'], f'every lap, incomplete and unticked too: {[r[0] for r in got]}')
+    flags = {r[0]: r[-1] for r in got}
+    check('incomplete' in flags['Lap 0'] and 'incident' in flags['Lap 3'] and 'unticked' in flags['Lap 3'] and 'incomplete' in flags['Lap 4'], f'flags {flags}')
+    by = {r[0]: r for r in got}
+    check(by['Lap 1'][1] == '3→2' and by['Lap 1'][8] == '—', f'a clean lap: {by["Lap 1"]}')
+    check(by['Lap 3'][1] == '3→2' and by['Lap 3'][8] == 'Turning + braking' and by['Lap 3'][9] == 'yes' and by['Lap 1'][9] == '—', f'the late shift: {by["Lap 3"]}')
+    check(pg.locator('#shift-table td.risk').count() == 1, 'tinted')
+    check(text('#shift-summary').startswith('1 of 5 listed laps downshifted while turning and braking'), text('#shift-summary'))
+    check('g, half of the' in text('#shift-note'), 'the limit is stated')
+    check(not pg.is_checked('#all-shifts'), 'one downshift a lap by default')
+    last = len(got)
+    pg.check('#all-shifts')
+    check(len(shifts()) > last and pg.locator('#shift-table tbody th[rowspan]').count() > 0, f'every downshift: {len(shifts())}')
+    load(); turn('C5')
+    check(pg.is_checked('#all-shifts') and len(shifts()) > last, 'choice persists')
+    pg.uncheck('#all-shifts')
+    turn('C2'); check(text('#shift-summary') == 'No lap downshifts before this corner.' and pg.locator('#shift-scroll').is_hidden(), 'none at C2')
+    turn('C5')
+
+    # the marker, the note and the tooltip
+    pg.locator('.lap', has_text='lap 3').locator('input').check()
+    pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('16:00 lap 3')))
+    check(pg.locator('.sf-plot .shift-mark').count() == 1 and 'turning and braking' in line_note(), 'marker and its note')
+    pg.select_option('#zoom', 'turn:C1')
+    check(pg.locator('.sf-plot .shift-mark').count() == 0 and 'turning and braking' not in line_note(), 'no note with no marker in view')
+    pg.select_option('#zoom', 'turn:C5'); hover('.sf-plot', .45)
+    tip = text('.sf-tip')
+    values = tip.split('Gear ')[1].split()[:2]
+    check(all(v in ('1', '2', '3', '4', '5', '6', 'N') for v in values), f'tooltip gear {tip}')
+    def path_gear(i):
+        return pg.evaluate('''i => { const svg = document.querySelector('.sf-plot'), path = svg.querySelectorAll('path.gear')[i], x = +svg.querySelector('.cross').getAttribute('x1');
+          const pts = path.getAttribute('d').split(/(?=[MLHV])/); let px = 0, py = 0, y = null;
+          for (const s of pts) { const n = s.slice(1).split(',').map(Number); let nx = px, ny = py; if (s[0] === 'H') nx = n[0]; else if (s[0] === 'V') ny = n[0]; else [nx, ny] = n; if (s[0] !== 'M' && px <= x && x < nx) y = py; px = nx; py = ny; }
+          const labels = [...svg.querySelectorAll('text')].filter(t => t.getAttribute('text-anchor') === 'end' && /^[1-6NR]$/.test(t.textContent));
+          return y === null ? null : labels.sort((a, b) => Math.abs(a.getAttribute('y') - 4 - y) - Math.abs(b.getAttribute('y') - 4 - y))[0].textContent; }''', i)
+    for i in (0, 1):
+        check(path_gear(i) == values[i], f'trace and tooltip agree: {path_gear(i)} {values[i]}')
+    pg.locator('#traces-card').screenshot(path=SHOTS / 'gear-traces.png')
+    pg.locator('#corners-card').screenshot(path=SHOTS / 'downshifts-light.png')
+
+    for w, h, scheme in ((390, 844, 'light'), (390, 844, 'dark'), (1200, 900, 'dark')):
+        pg.set_viewport_size({'width': w, 'height': h}); pg.emulate_media(color_scheme=scheme); load(); turn('C5'); pg.check('#all-shifts'); pg.wait_for_timeout(300)
+        check(overflow() <= 0 and len(shifts()) > 5, f'{w} {scheme}: downshifts, no page overflow ({overflow()})')
+        pg.locator('#corners-card').screenshot(path=SHOTS / f'downshifts-{w}-{scheme}.png')
+        pg.locator('#traces-card').screenshot(path=SHOTS / f'gear-{w}-{scheme}.png')
+
+    # sessions stored by the version before incomplete laps: same samples, so gears still work
+    db('sessions', 'no-partials'); db('sessions', 'no-origin'); load(); turn('C5')
+    check(gear_title() and len(shifts()) > 0 and 'Lap 0' not in text('#shift-table'), 'old stored sessions work')
+
+    # no gear channel
+    add('nogear')
+    check(not gear_title() and 'Gear' not in text('#traces'), 'no gear panel')
+    check(text('#shift-summary') == 'These recordings have no gear data.' and pg.locator('#shift-scroll').is_hidden(), text('#shift-summary'))
+    check('Gear' not in pg.eval_on_selector('.sf-plot', 'e => e.textContent'), 'nor in the plot')
 
     ctx.close(); shutil.rmtree(work)
     outside = [u for u in requests if not u.startswith(('file:', 'blob:', 'data:'))]
