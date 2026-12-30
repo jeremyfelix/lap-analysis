@@ -23,7 +23,7 @@
   /* ---------- formatting ---------- */
   const lapTime = (s) => { const ms = Math.round(s * 1000); return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0'); };
   const signed = (v, n) => { const s = v.toFixed(n); return Number(s) === 0 ? (0).toFixed(n) : (Number(s) > 0 ? '+' : '') + s; };
-  const num = (v, n) => (v === null || v === undefined || Number.isNaN(v) ? '—' : v.toFixed(n));
+  const num = (v, n) => (v === null || v === undefined || Number.isNaN(v) ? '—' : v.toFixed(n).replace(/^-(0(\.0*)?)$/, '$1'));
   const speedFactor = () => (prefs.unit === 'mph' ? 1 / 1.609344 : 1);
   const speedUnit = () => (prefs.unit === 'mph' ? 'mph' : 'km/h');
   const clock = (ms, sec) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + (sec ? ':' + String(d.getSeconds()).padStart(2, '0') : ''); };
@@ -484,7 +484,7 @@
   function edgeNote(edges) {
     if (!edges || !edges.E) return 'No track edges: these recordings don’t hold the surface under the car, or were imported before the app read it. Import the files again to see them.';
     const some = edges.E.coverage.left || edges.E.coverage.right;
-    return (some ? 'The thin plain lines are track edges, measured where your laps ran over the painted line or put a wheel on a kerb, to about 0.3 m. A gap means no lap has touched the edge there.' : 'No lap has touched a painted line or kerb, so no track edges are measured yet.')
+    return (some ? 'The plain bands are track edges, measured where your laps ran over the painted line or put a wheel on a kerb, to about 0.3 m. A gap means no lap has touched the edge there.' : 'No lap has touched a painted line or kerb, so no track edges are measured yet.')
       + ' To fill gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it: incomplete laps and other cars count.';
   }
 

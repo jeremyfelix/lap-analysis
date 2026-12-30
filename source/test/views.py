@@ -418,7 +418,7 @@ with sync_playwright() as p:
         check('No lap has touched' in line_note() and 'left white line' in line_note(), 'note says how to fill them')
         add('edge-left', 'edge-right'); pick('#lapA', '18:00 lap 1'); pick('#lapB', '18:00 lap 2'); pick('#zoom', 'C1')
         check(pg.eval_on_selector_all('.sf-line .edge', 'e => e.every(x => x.getAttribute("d").length > 100 && !x.getAttribute("d").includes("NaN"))'), 'both edges drawn from laps of the other sessions')
-        check('thin plain lines are track edges' in line_note() and 'aren’t in the files' not in line_note(), 'note')
+        check('plain bands are track edges' in line_note() and 'aren’t in the files' not in line_note(), 'note')
         check(pg.eval_on_selector('.sf-line', 'e => [...e.querySelectorAll("path")].findIndex(x => x.classList.contains("edge")) < [...e.querySelectorAll("path")].findIndex(x => x.classList.contains("lap-line"))'), 'under the lap lines')
         pg.locator('.sf-mapcol').screenshot(path=SHOTS / f'edges-{label}.png')
 
