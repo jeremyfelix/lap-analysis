@@ -525,3 +525,95 @@ test('the stepped gear never takes a value between gears, and stops with the dat
   assert.equal(A.prepare(none.laps[0], L).grid.gearStep, null);
   assert.deepEqual(A.downshifts(none.laps[0]), []);
 });
+
+/* ---------- track edges ---------- */
+const sourcesOf = (sessions, frame) => sessions.flatMap((x) => [...x.laps, ...x.partials].map((l) => ({ s: l.s, n0: l.n0, n1: l.n1, shift: A.originShift(x, frame) })));
+const drive = (offset, surface, more) => parse(makeIbt(TRACKS.chicane, Object.assign({ offset, surface: surface || {} }, more)).buffer);
+/* how far the measured edges are from the true ones, over the measured stations */
+function edgeError(E, truth, usual) {
+  const worst = [0, 0];
+  [E.left, E.right].forEach((v, side) => v.forEach((o, i) => {
+    /* offsets are from the reference line, which itself runs `usual` left of the layout */
+    if (!Number.isNaN(o)) worst[side] = Math.max(worst[side], Math.abs(o + usual(i) - (side ? -truth : truth)));
+  }));
+  return worst;
+}
+const chicaneL = TRACKS.chicane.reduce((a, [len]) => a + Math.round(len), 0);
+
+test('a lap along each white line gives both edges the whole way round, across sessions with different origins', async () => {
+  /* the racing lap runs on the middle, then one file along each line */
+  const racing = await drive(0, {}, { laps: 2 });
+  const left = await drive(6, {}, { laps: 1, startDate: 1780000100 }), right = await drive(-6, {}, { laps: 1, startDate: 1780000200 });
+  assert.ok(Math.abs(left.origin.lat - right.origin.lat) * 111195 > 5, 'the origins differ');
+  const ref = A.prepare(racing.laps[0], racing.track.lengthM);
+  const E = A.trackEdges(ref, sourcesOf([racing, left, right], racing));
+  assert.ok(E.painted && E.coverage.left > 0.99 && E.coverage.right > 0.99, JSON.stringify(E.coverage));
+  assert.ok(!Number.isNaN(E.left[0]) && E.left[0] === E.left[E.left.length - 1], 'round the line');
+  const worst = edgeError(E, 6, () => 0);
+  assert.ok(worst[0] < 0.2 && worst[1] < 0.2, String(worst));
+  assert.equal(E.left.length, ref.D.length);
+});
+
+test('kerb contact alone places the edge on the side it happened, and nowhere else', async () => {
+  /* the left wheels are a little over the line between 100 and 300 m, the right ones between 600 and 800 m */
+  const offset = (at) => (at > 100 && at < 300 ? 5.5 : at > 600 && at < 800 ? -5.5 : 0);
+  const s = await drive(offset, {}, { laps: 3 }), mid = await drive(0, {}, { laps: 3, startDate: 1780000100 });
+  const ref = A.prepare(mid.laps[0], mid.track.lengthM);
+  const E = A.trackEdges(ref, sourcesOf([s, mid], mid));
+  /* with no paint met, a wheel 0.8 m out is taken as the edge: 6.3 here for a true 6 */
+  assert.ok(Math.abs(E.left[200] - 6.3) < 0.1 && Math.abs(E.right[700] + 6.3) < 0.1, E.left[200] + ' ' + E.right[700]);
+  assert.ok(Number.isNaN(E.right[200]) && Number.isNaN(E.left[700]) && Number.isNaN(E.left[450]) && Number.isNaN(E.right[1500]), 'gaps stay');
+  assert.ok(E.coverage.left < 0.15 && E.coverage.right < 0.15, JSON.stringify(E.coverage));
+});
+
+test('where paint and a kerb were both met, the kerb contacts are moved onto the paint', async () => {
+  const on = await drive(6, {}, { laps: 1, startDate: 1780000100 }), mid = await drive(0, {}, { laps: 2 });
+  /* 5.7 m out: the wheel, 0.8 m further, is on the kerb, which alone would read 6.5 */
+  const kerb = await drive(5.7, {}, { laps: 2, startDate: 1780000200 });
+  const E = A.trackEdges(A.prepare(mid.laps[0], mid.track.lengthM), sourcesOf([mid, on, kerb], mid));
+  assert.ok(Math.abs(E.kerbShift - 0.5) < 0.1, String(E.kerbShift));
+  assert.ok(edgeError(E, 6, () => 0)[0] < 0.2);
+});
+
+test('run-off, a spin, paint across the track and a kerb met from outside leave the edges alone', async () => {
+  const good = [await drive(0, {}, { laps: 3 }), await drive(6, {}, { laps: 1, startDate: 1780000100 }), await drive(-6, {}, { laps: 1, startDate: 1780000200 })];
+  /* off to 9 m, where the right wheels are on the far side of the left kerb; further off still; a spin over the line */
+  const wild = (at) => (at > 100 && at < 200 ? 7.6 : at > 300 && at < 400 ? 12 : 0);
+  const mutate = (row, { s }) => {
+    const at = s % chicaneL;
+    /* a painted grid box, a metre long, across the middle */
+    if (at > 50 && at < 51) row.PlayerTrackSurfaceMaterial = 9;
+    if (at > 700 && at < 740) Object.assign(row, { PlayerTrackSurfaceMaterial: 9, YawRate: 3 });
+  };
+  const bad = await drive(wild, {}, { laps: 2, startDate: 1780000300, mutate });
+  const ref = A.prepare(good[0].laps[0], good[0].track.lengthM);
+  const E = A.trackEdges(ref, sourcesOf([...good, bad], good[0]));
+  const worst = edgeError(E, 6, () => 0);
+  assert.ok(worst[0] < 0.2 && worst[1] < 0.2 && E.coverage.left > 0.99 && E.coverage.right > 0.99, worst + ' ' + JSON.stringify(E.coverage));
+});
+
+test('without paint the edge is where tarmac gives way; without surface channels there are no edges', async () => {
+  const weave = (at, lap) => 5.6 + 0.8 * Math.sin(at / 10 + lap * 1.6);
+  const mid = await drive(0, { paint: false, kerbs: 0 }, { laps: 2 }), s = await drive(weave, { paint: false, kerbs: 0 }, { laps: 4, startDate: 1780000100 });
+  const E = A.trackEdges(A.prepare(mid.laps[0], mid.track.lengthM), sourcesOf([mid, s], mid));
+  assert.ok(!E.painted && E.coverage.left > 0.2 && E.coverage.right === 0, JSON.stringify(E.coverage));
+  assert.ok(edgeError(E, 6, () => 0)[0] < 0.35, String(edgeError(E, 6, () => 0)));
+  const plain = await parse(makeIbt(TRACKS.chicane, {}).buffer);
+  assert.equal(plain.laps[0].s.mat, null);
+  assert.equal(plain.laps[0].s.kerb, null);
+  assert.equal(A.trackEdges(A.prepare(plain.laps[0], plain.track.lengthM), sourcesOf([plain], plain)), null);
+});
+
+test('the surface is stored per sample: off track marked, pit road ignored, wheels by side', async () => {
+  const mutate = (row, { s }) => {
+    const at = s % chicaneL;
+    if (at > 100 && at < 110) Object.assign(row, { PlayerTrackSurface: 0, PlayerTrackSurfaceMaterial: 15 });
+    if (at > 200 && at < 210) Object.assign(row, { OnPitRoad: 1 });
+    if (at > 300 && at < 310) Object.assign(row, { TireLF_RumblePitch: 30 });
+    if (at > 400 && at < 410) Object.assign(row, { TireRR_RumblePitch: 30 });
+  };
+  const s = await drive(0, {}, { laps: 1, mutate }), lap = s.laps[0];
+  const at = (d) => lap.s.d.findIndex((v) => v >= d);
+  assert.deepEqual([50, 105, 205].map((d) => lap.s.mat[at(d)]), [1, 79, -1]);
+  assert.deepEqual([50, 305, 405].map((d) => lap.s.kerb[at(d)]), [0, 1, 2]);
+});

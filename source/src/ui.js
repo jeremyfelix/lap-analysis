@@ -362,6 +362,7 @@
   }
   async function removeSession(id) {
     sessions.delete(id);
+    dataRev++;
     delete prefs.overrides[id];
     await store.removeSession(id);
     render();
@@ -442,8 +443,86 @@
     return null;
   }
 
+  /* ---------- track edges: from every lap of this track, whatever the car, ticked or not ---------- */
+  let dataRev = 0, edgeKey = '', edgeData = null;
+  function trackEdges() {
+    const ref = [model.ref, ...model.selected].find((l) => l.session.hasLatLon);
+    if (!ref) return null;
+    const key = [ref.id, model.L, dataRev].join('|');
+    if (key === edgeKey) return edgeData;
+    edgeKey = key;
+    const tk = trackKey(model.first), sources = [];
+    for (const s of sessions.values()) {
+      const shift = trackKey(s) === tk && s.hasLatLon && A.originShift(s, ref.session);
+      if (shift) for (const l of [...s.laps, ...(s.partials || [])]) sources.push({ s: l.s, n0: l.n0, n1: l.n1, shift });
+    }
+    const E = A.trackEdges(ref.prep, sources);
+    return (edgeData = { E, session: ref.session, frame: E && A.lineFrame(ref.prep) });
+  }
+  /* the two edges as points in a session's coordinates; null if there is nothing to draw there */
+  function edgePoints(edges, session) {
+    const back = edges && edges.E && A.originShift(session, edges.session);
+    if (!back) return null;
+    const f = edges.frame;
+    return [edges.E.left, edges.E.right].map((v) => [0, 1].map((axis) => v.map((o, i) => {
+      const j = i % f.n;
+      return (axis ? f.y[j] + o * f.ny[j] - back.y : f.x[j] + o * f.nx[j] - back.x);
+    })));
+  }
+  function edgeNote(edges) {
+    if (!edges || !edges.E) return 'No track edges: these recordings don’t hold the surface under the car, or were imported before the app read it. Import the files again to see them.';
+    const some = edges.E.coverage.left || edges.E.coverage.right;
+    return (some ? 'The thin plain lines are track edges, measured where your laps ran over the painted line or put a wheel on a kerb, to about 0.3 m. A gap means no lap has touched the edge there.' : 'No lap has touched a painted line or kerb, so no track edges are measured yet.')
+      + ' To fill gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it: incomplete laps and other cars count.';
+  }
+
+  /* ---------- the enlarged map ---------- */
+  function enlarge(from) {
+    const A0 = lapById(view.a), B0 = lapById(view.b), P = A0.prep, Q = B0.prep, r = model.result, L = model.L;
+    const shift = A0.session.hasLatLon && B0.session.hasLatLon && A.originShift(B0.session, A0.session);
+    if (!shift) return;
+    const offset = A.lineOffset(P, Q, shift), edges = trackEdges(), kv = speedFactor();
+    const lap = (l, by, j) => ({ color: COLORS[j], x: l.prep.grid.x.map((v) => v + by.x), y: l.prep.grid.y.map((v) => v + by.y),
+      brakes: A.brakeOnsets(l.prep, l.session.fs, l.partial ? l.lap.from : 0, l.partial ? l.lap.to : L).map((d) => Math.round(d)) });
+    const laps = [lap(A0, { x: 0, y: 0 }, 0), lap(B0, shift, 1)];
+    /* each lap's distance from the edges, measured square to the line the edges were built on */
+    const sides = [[A0, laps[0]], [B0, laps[1]]].map(([l, q]) => {
+      const to = edges && edges.E && A.originShift(A0.session, edges.session);
+      return (i) => {
+        const p = to && !Number.isNaN(q.x[i]) && A.locate(edges.frame, q.x[i] + to.x, q.y[i] + to.y, i);
+        if (!p) return [null, null];
+        const j = Math.round(p[0]) % edges.frame.n;
+        return [edges.E.left[j] - p[1], p[1] - edges.E.right[j]];
+      };
+    });
+    const fromLine = [A0, B0].every((l) => !l.partial || l.lap.from === 0);
+    const read = (i) => {
+      const both = [P, Q], cell = (key, dp, scale) => both.map((p) => num(p.grid[key][i] * scale, dp));
+      const gear = () => both.map((p) => { const v = p.grid.gearStep[i]; return Number.isNaN(v) ? '—' : v < 0 ? 'R' : v === 0 ? 'N' : String(v); });
+      const rows = [[speedUnit(), ...cell('speed', 1, kv)], ['Throttle %', ...cell('thr', 0, 1)], ['Brake %', ...cell('brk', 0, 1)]];
+      if (P.grid.gearStep && Q.grid.gearStep) rows.push(['Gear', ...gear()]);
+      if (P.grid.steer && Q.grid.steer) rows.push(['Steer °', ...cell('steer', 0, 1)]);
+      const e = sides.map((f) => f(i));
+      if (edges && edges.E) rows.push(['Left edge m', ...e.map((v) => num(v[0], 1))], ['Right edge m', ...e.map((v) => num(v[1], 1))]);
+      const delta = Q.grid.t[i] - P.grid.t[i];
+      return { head: Math.round(P.D[i]) + ' m · delta ' + (fromLine && !Number.isNaN(delta) ? signed(delta, 2) + ' s' : '—') + ' · line B − A ' + (Number.isNaN(offset[i]) ? '—' : signed(offset[i], 1) + ' m'), rows };
+    };
+    const [x0, x1] = zoomRange();
+    const corners = r.turns.map((t) => ({ label: t.label, dir: t.dir, at: Math.round(((t.apexLap % L) + L) % L),
+      range: [Math.max(0, Math.min(t.bw ? t.bw[0] : t.win[0], t.win[0])), Math.min(L, Math.max(t.exit, t.win[1]))] })).sort((a, b) => a.at - b.at);
+    const mid = view.at !== null && view.at >= x0 && view.at <= x1 ? view.at : Math.round((x0 + x1) / 2);
+    window.MapView.show({ laps, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: view.zoom === 'all' && view.at === null ? 0 : mid, names: [A0.name, B0.name], read,
+      done: (i) => {
+        if (i !== null) view.at = i;
+        drawTraces();
+        const opener = $('traces').querySelector('.map-enlarge[data-from="' + from + '"]');
+        if (opener) opener.focus({ preventScroll: true });
+      } });
+  }
+  const enlargeButton = (from) => h('button', { type: 'button', class: 'map-enlarge', 'data-from': from, text: 'Enlarge', 'aria-label': 'Enlarge the racing lines', onclick: () => enlarge(from) });
+
   /* ---------- the two racing lines over the zoomed range, equal scale both ways, north up ---------- */
-  function drawLineMap(box, a, b, shift, i0, i1, W, maxH) {
+  function drawLineMap(box, a, b, shift, edges, i0, i1, W, maxH) {
     const ids = d3.range(i0, i1 + 1);
     const laps = [[a, { x: 0, y: 0 }], [b, shift]].map(([l, s]) => {
       const q = { l, x: (i) => l.prep.grid.x[i] + s.x, y: (i) => l.prep.grid.y[i] + s.y };
@@ -454,6 +533,13 @@
     });
     if (laps.every((q) => q.lo === undefined)) return null;
     const ex = d3.extent(laps.flatMap((q) => d3.extent(ids, q.x))), ey = d3.extent(laps.flatMap((q) => d3.extent(ids, q.y)));
+    /* edges near the lines get room too */
+    for (const [x, y] of edges || []) {
+      for (const i of ids) {
+        if (!laps.some((q) => Math.hypot(x[i] - q.x(i), y[i] - q.y(i)) <= 15)) continue;
+        ex[0] = Math.min(ex[0], x[i]); ex[1] = Math.max(ex[1], x[i]); ey[0] = Math.min(ey[0], y[i]); ey[1] = Math.max(ey[1], y[i]);
+      }
+    }
     const k = Math.min((W - 30) / (ex[1] - ex[0] || 1), (maxH - 56) / (ey[1] - ey[0] || 1));
     /* only as tall as the shape needs */
     const H = Math.round(Math.max(110, (ey[1] - ey[0]) * k + 56));
@@ -466,6 +552,8 @@
       const u = Math.max(q.lo, i - 3), v = Math.min(q.hi, i + 4), tx = q.x(v) - q.x(u), ty = q.y(u) - q.y(v), n = Math.hypot(tx, ty) || 1;
       return { x: mx(q.x(i) + (q.x(j) - q.x(i)) * f), y: my(q.y(i) + (q.y(j) - q.y(i)) * f), tx: tx / n, ty: ty / n };
     };
+    for (const [x, y] of edges || []) svg.append('path').attr('class', 'edge').attr('d', d3.line().defined((i) => !Number.isNaN(x[i])).x((i) => mx(x[i])).y((i) => my(y[i]))(ids));
+    svg.on('click', () => enlarge('line'));
     laps.forEach((q, j) => {
       svg.append('path').attr('class', 'lap-line').attr('d', d3.line().defined((i) => !Number.isNaN(q.x(i))).x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(ids)).style('stroke', COLORS[j]);
       /* a tick to one side where the brakes went on: A left of travel, B right */
@@ -566,13 +654,15 @@
     if (!A0.session.hasLatLon || !B0.session.hasLatLon) why = 'The recording has no GPS position, so the racing lines can’t be compared.';
     else if (!(shift = A.originShift(B0.session, A0.session))) why = 'Import these sessions again to compare lines across sessions: they were imported before the app kept their position.';
     const offset = shift && A.lineOffset(P, Q, shift);
-    const lines = shift && zoomed ? drawLineMap(column, A0, B0, shift, i0, i1, mapW, wide ? mapW : 240) : null;
+    const edges = shift && zoomed ? trackEdges() : null;
+    const lines = shift && zoomed ? drawLineMap(column, A0, B0, shift, edgePoints(edges, A0.session), i0, i1, mapW, wide ? mapW : 240) : null;
+    if (shift) column.node().append(enlargeButton(lines ? 'line' : 'overview'));
     /* say so when the zoomed or whole lap holds ground one of the incomplete laps never covered */
     const none = [P, Q].map((p) => idx.every((i) => Number.isNaN(p.grid.t[i])));
     const gap = none[0] && none[1] ? 'Neither lap has any data in this range. ' : none[0] ? 'Lap A has no data in this range. ' : none[1] ? 'Lap B has no data in this range. '
       : idx.every((i) => Number.isNaN(Q.grid.t[i] - P.grid.t[i])) ? 'The two laps don’t cover any of the same ground here. '
         : [A0, B0].some((l) => l.partial) ? 'Gaps are ground an incomplete lap didn’t cover. ' : '';
-    $('line-note').textContent = gap + (why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). Track edges aren’t in the files, so none are drawn.'
+    $('line-note').textContent = gap + (why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). ' + edgeNote(edges)
       : 'Zoom to a corner or segment to compare the two racing lines.'));
 
     /* stacked panels */
@@ -1142,6 +1232,7 @@
       const again = sessions.has(s.id);
       s.fileName = file.name;
       sessions.set(s.id, s);
+      dataRev++;
       setGroup(s, true);
       await store.putSession(s);
       await savePrefs();
@@ -1191,7 +1282,7 @@
       const b = e.target;
       if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = 'Remove all'; }, 4000); return; }
       clearTimeout(armed); armed = null; b.textContent = 'Remove all';
-      sessions.clear(); prefs.overrides = {}; prefs.refs = {}; prefs.group = null; prefs.navClosed = {}; resetView();
+      sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.group = null; prefs.navClosed = {}; resetView();
       await store.clearSessions(); await savePrefs();
       $('jobs').replaceChildren(); $('jobs-card').hidden = true;
       render();

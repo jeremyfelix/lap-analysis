@@ -5,6 +5,8 @@ const VARS = [
   ['SessionTime', 5], ['SessionTick', 2], ['SessionNum', 2], ['Lap', 2], ['LapDistPct', 4], ['Speed', 4], ['ThrottleRaw', 4], ['Throttle', 4], ['Brake', 4],
   ['SteeringWheelAngle', 4], ['Gear', 2], ['YawRate', 4], ['Yaw', 4], ['Lat', 5], ['Lon', 5], ['FuelLevel', 4], ['TrackTemp', 4], ['TrackTempCrew', 4],
   ['AirTemp', 4], ['WindVel', 4], ['WindDir', 4], ['PlayerCarMyIncidentCount', 2], ['LapLastLapTime', 4], ['OnPitRoad', 1], ['PlayerTrackSurface', 2]];
+/* only with opts.surface */
+const SURFACE = [['PlayerTrackSurfaceMaterial', 2], ['TireLF_RumblePitch', 4], ['TireLR_RumblePitch', 4], ['TireRF_RumblePitch', 4], ['TireRR_RumblePitch', 4]];
 const SIZE = { 1: 1, 2: 4, 4: 4, 5: 8 };
 const arc = (deg, r) => [Math.abs(deg) * Math.PI / 180 * Math.abs(r), Math.sign(deg) * r];
 
@@ -31,13 +33,15 @@ function centreline(k) {
  * mutate(row, {lap, s, L, i}) to inject pit road, stops, tows, incidents, refuelling,
  * from: distance the recording starts at, before (negative) the first line crossing (-150),
  * offset: metres the car runs to the left of the layout, a number or (distance in lap, lap) => number. With it, positions
- * come from the layout itself (closing error spread round the lap), so every lap and file follows the same road */
+ * come from the layout itself (closing error spread round the lap), so every lap and file follows the same road.
+ * surface: {half: metres from the layout to each white line, paint: false for none, kerbs: metres wide (0 for none),
+ * wheel: how far from the middle of the car a kerb is felt}; adds what is under the car and which wheels are on a kerb */
 function makeIbt(layout, opts = {}) {
   const hz = opts.hz || 60, laps = opts.laps || 3, decel = 18, accel = 7;
   const { k, v, L } = profile(layout, opts.vmax || 65, opts.aLat || 18, accel, decel);
-  const omit = new Set(opts.omit || []), vars = VARS.filter(([n]) => !omit.has(n));
+  const omit = new Set(opts.omit || []), vars = VARS.concat(opts.surface ? SURFACE : []).filter(([n]) => !omit.has(n));
   const rows = [];
-  const road = opts.offset === undefined ? null : centreline(k);
+  const road = opts.offset === undefined && !opts.surface ? null : centreline(k);
   let s = opts.from === undefined ? -150 : opts.from, t = 100, x = 0, y = 0, heading = 0, last = -1, lineT = null, pendingAt = null, pending = null, i = 0;
   const dt = 1 / hz;
   while (s < laps * L + 120) {
@@ -55,9 +59,17 @@ function makeIbt(layout, opts = {}) {
       AirTemp: 20, WindVel: 2, WindDir: 1, PlayerCarMyIncidentCount: 0, LapLastLapTime: last, OnPitRoad: 0, PlayerTrackSurface: 3
     };
     if (road) {
-      const o = typeof opts.offset === 'function' ? opts.offset(at, lapNo) : opts.offset, p = road[m], q = road[m + 1];
+      const o = (typeof opts.offset === 'function' ? opts.offset(at, lapNo) : opts.offset) || 0, p = road[m], q = road[m + 1];
       const h = p.h + (q.h - p.h) * f, px = p.x + (q.x - p.x) * f - Math.sin(h) * o, py = p.y + (q.y - p.y) * f + Math.cos(h) * o;
       row.Lat = 45 + py / 111195; row.Lon = 7 + px / (111195 * Math.cos(45 * Math.PI / 180));
+      if (opts.surface) {
+        const { half = 6, paint = true, kerbs = 1.5, wheel = 0.8 } = opts.surface, out = Math.abs(o) - half;
+        row.PlayerTrackSurfaceMaterial = paint && Math.abs(out) <= 0.1 ? 9 : out <= 0 ? 1 : out <= kerbs ? 11 : 15;
+        row.PlayerTrackSurface = out > kerbs + 1 ? 0 : 3;
+        const on = (w) => (Math.abs(w) > half && Math.abs(w) <= half + kerbs ? 1 : 0);
+        row.TireLF_RumblePitch = row.TireLR_RumblePitch = on(o + wheel);
+        row.TireRF_RumblePitch = row.TireRR_RumblePitch = on(o - wheel);
+      }
     }
     if (opts.mutate) opts.mutate(row, { lap: lapNo, s, L, i });
     rows.push(row);

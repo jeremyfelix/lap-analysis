@@ -158,7 +158,8 @@
           <dt>Turn-in</dt><dd>Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
           <dt>Throttle pickup</dt><dd>Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
           <dt>Full throttle</dt><dd>Throttle first over 95%, held 0.25 s.</dd>
-          <dt>Line B − A</dt><dd>How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position; the files hold no track edges.</dd>
+          <dt>Line B − A</dt><dd>How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position.</dd>
+          <dt>Track edges</dt><dd>The files hold no map of the circuit, so the edges are measured from your own driving: where the middle of the car ran along a painted line, and where the wheels of one side touched a kerb. A kerb contact is corrected by how far it typically differs from the paint where both were measured. Every lap of the track counts, in any car, ticked or not; slides, the pit road and stretches driven backwards or across the track don’t. Gaps of up to 20 m are joined; longer ones are left empty. Position is from GPS, and the edge from one lap usually agrees with the edge from the others to about 0.3 m; that is agreement, not a survey. Sessions imported before this was added need importing again.</dd>
           <dt>Map colour, time</dt><dd>How fast the gap between A and B is changing, in seconds per 100 m, over about 15 m either side.</dd>
           <dt>Typical and typical loss</dt><dd>The median segment time over the measured laps, and how far it is from the best of them.</dd>
           <dt>Spread</dt><dd>Sample standard deviation between laps. Blank under three values.</dd>
@@ -183,6 +184,25 @@
   </div>
 </main>
 <div class="drop" id="drop" hidden>Drop .ibt files to import them</div>
+<dialog id="mapview" aria-label="Racing lines, enlarged">
+  <div class="mv-top">
+    <span class="mv-title">Racing lines <span class="key key0"></span>A <span class="key key1"></span>B</span>
+    <button type="button" id="mv-close">Close</button>
+  </div>
+  <div class="mv-tools">
+    <button type="button" id="mv-prev" aria-label="Previous corner">‹</button>
+    <select id="mv-corner" aria-label="Corner"></select>
+    <button type="button" id="mv-next" aria-label="Next corner">›</button>
+    <button type="button" id="mv-out" aria-label="Zoom out">−</button>
+    <button type="button" id="mv-in" aria-label="Zoom in">+</button>
+    <button type="button" id="mv-fit" aria-label="Fit the whole lap">Fit</button>
+  </div>
+  <div id="mv-map"></div>
+  <div class="mv-side">
+    <input type="range" id="mv-at" aria-label="Distance along the lap">
+    <div id="mv-read"></div>
+  </div>
+</dialog>
 <script>
 /*{{D3_LICENSE}}*/
 /*{{D3}}*/
@@ -195,6 +215,9 @@
 </script>
 <script>
 /*{{STORE}}*/
+</script>
+<script>
+/*{{MAPVIEW}}*/
 </script>
 <script>
 /*{{UI}}*/

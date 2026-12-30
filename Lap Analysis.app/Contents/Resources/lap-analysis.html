@@ -82,6 +82,29 @@ summary h2{display:inline;margin:0}
 .legend i{display:inline-block;width:14px;height:4px;vertical-align:middle;margin-right:4px}.legend i.brake{height:7px}.legend i.none{height:1.5px}
 .legend .scale{white-space:nowrap}.legend .ramp{display:inline-flex;margin:0 4px}.legend .ramp i{margin:0}
 .sf-line .lap-line{fill:none;stroke-width:2px;stroke-linejoin:round}
+.sf-line{overflow:hidden;cursor:zoom-in}
+.sf-line .edge,.sf-big .edge{fill:none;stroke:var(--fg);stroke-opacity:.6;stroke-width:1.5px;vector-effect:non-scaling-stroke}
+.map-enlarge{align-self:flex-start;min-height:36px}
+.mv-open{overflow:hidden}
+#mapview{position:fixed;inset:0;margin:0;border:0;width:100%;max-width:100%;height:100vh;height:100dvh;max-height:100%;background:var(--bg);color:var(--fg);overscroll-behavior:contain;
+padding:env(safe-area-inset-top) env(safe-area-inset-right) env(safe-area-inset-bottom) env(safe-area-inset-left)}
+#mapview[open]{display:grid;grid-template-columns:minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto}
+.mv-top,.mv-tools{display:flex;gap:4px;align-items:center;padding:4px 8px}
+.mv-title{flex:1;font-weight:600}
+#mapview button,#mapview select{min-height:44px;min-width:44px}#mapview button{padding:4px 10px;touch-action:manipulation}.mv-tools select{flex:1;width:auto}
+#mv-map{min-height:0;min-width:0;overflow:hidden;border-block:1px solid var(--line);position:relative}
+.sf-big{position:absolute;touch-action:none;overflow:hidden;user-select:none;-webkit-user-select:none;cursor:grab}
+.sf-big .lap-line{fill:none;stroke-width:2px;stroke-linejoin:round;vector-effect:non-scaling-stroke}
+.sf-big .tick{stroke-width:2.5px}.sf-big .marker{stroke:var(--panel);stroke-width:2px}.sf-big .bar,.sf-big .sf-line-at{stroke:var(--fg);stroke-width:1.5px;fill:none}
+.sf-svg.sf-big text.corner{fill:var(--fg);font-weight:600;font-size:13px}
+.mv-side{padding:0 8px 4px;min-width:0;overflow-y:auto}
+#mv-at{width:100%;height:44px;margin:0}
+#mv-read{font-size:12px;font-variant-numeric:tabular-nums}#mv-read p{margin:0 0 2px}
+#mv-read table{width:100%;border-collapse:collapse}#mv-read th,#mv-read td{text-align:right;padding:0 0 0 6px;font-weight:400;line-height:1.35}#mv-read th{color:var(--muted)}#mv-read th:first-child{text-align:left;padding:0}
+@media(orientation:landscape){
+#mapview[open]{grid-template-columns:minmax(0,1fr) minmax(250px,320px);grid-template-rows:auto auto minmax(0,1fr)}
+#mv-map{grid-column:1;grid-row:1/4}.mv-top{grid-column:2;grid-row:1}.mv-tools{grid-column:2;grid-row:2;flex-wrap:wrap}.mv-side{grid-column:2;grid-row:3}
+}
 .sf-line .tick{stroke-width:2.5px}.sf-line .marker{stroke:var(--panel);stroke-width:1.5px}.sf-line .bar{stroke:var(--fg);stroke-width:1.5px;fill:none}
 .sf-fuel{touch-action:pan-y}.sf-fuel .stint{fill:none;stroke:var(--fg);stroke-width:1.6px}
 .sf-fuel .pt{fill:var(--fg);stroke:var(--panel);stroke-width:1px}.sf-fuel .pt.hollow{fill:var(--panel);stroke:var(--fg);stroke-width:1.5px}
@@ -263,7 +286,8 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
           <dt>Turn-in</dt><dd>Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
           <dt>Throttle pickup</dt><dd>Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
           <dt>Full throttle</dt><dd>Throttle first over 95%, held 0.25 s.</dd>
-          <dt>Line B − A</dt><dd>How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position; the files hold no track edges.</dd>
+          <dt>Line B − A</dt><dd>How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position.</dd>
+          <dt>Track edges</dt><dd>The files hold no map of the circuit, so the edges are measured from your own driving: where the middle of the car ran along a painted line, and where the wheels of one side touched a kerb. A kerb contact is corrected by how far it typically differs from the paint where both were measured. Every lap of the track counts, in any car, ticked or not; slides, the pit road and stretches driven backwards or across the track don’t. Gaps of up to 20 m are joined; longer ones are left empty. Position is from GPS, and the edge from one lap usually agrees with the edge from the others to about 0.3 m; that is agreement, not a survey. Sessions imported before this was added need importing again.</dd>
           <dt>Map colour, time</dt><dd>How fast the gap between A and B is changing, in seconds per 100 m, over about 15 m either side.</dd>
           <dt>Typical and typical loss</dt><dd>The median segment time over the measured laps, and how far it is from the best of them.</dd>
           <dt>Spread</dt><dd>Sample standard deviation between laps. Blank under three values.</dd>
@@ -288,6 +312,25 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
   </div>
 </main>
 <div class="drop" id="drop" hidden>Drop .ibt files to import them</div>
+<dialog id="mapview" aria-label="Racing lines, enlarged">
+  <div class="mv-top">
+    <span class="mv-title">Racing lines <span class="key key0"></span>A <span class="key key1"></span>B</span>
+    <button type="button" id="mv-close">Close</button>
+  </div>
+  <div class="mv-tools">
+    <button type="button" id="mv-prev" aria-label="Previous corner">‹</button>
+    <select id="mv-corner" aria-label="Corner"></select>
+    <button type="button" id="mv-next" aria-label="Next corner">›</button>
+    <button type="button" id="mv-out" aria-label="Zoom out">−</button>
+    <button type="button" id="mv-in" aria-label="Zoom in">+</button>
+    <button type="button" id="mv-fit" aria-label="Fit the whole lap">Fit</button>
+  </div>
+  <div id="mv-map"></div>
+  <div class="mv-side">
+    <input type="range" id="mv-at" aria-label="Distance along the lap">
+    <div id="mv-read"></div>
+  </div>
+</dialog>
 <script>
 /*! D3 v7.9.2
 Copyright 2010-2026 Mike Bostock
@@ -316,7 +359,8 @@ THIS SOFTWARE.
   const TYPES = [[1, 'Uint8'], [1, 'Uint8'], [4, 'Int32'], [4, 'Uint32'], [4, 'Float32'], [8, 'Float64']];
   const CHANNELS = ['SessionTime', 'SessionTick', 'SessionNum', 'Lap', 'LapDistPct', 'Speed', 'ThrottleRaw', 'Throttle', 'Brake',
     'SteeringWheelAngle', 'Gear', 'YawRate', 'Yaw', 'Lat', 'Lon', 'FuelLevel', 'TrackTemp', 'TrackTempCrew', 'AirTemp',
-    'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface'];
+    'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface',
+    'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch'];
 
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
@@ -464,7 +508,13 @@ THIS SOFTWARE.
     const T = ch.SessionTime, V = ch.Speed, m = b - a + 1;
     const s = { t: new Float64Array(m), d: new Float64Array(m), speed: new Float32Array(m), thr: new Float32Array(m), brk: new Float32Array(m),
       steer: ch.SteeringWheelAngle ? new Float32Array(m) : null, gear: ch.Gear ? new Int8Array(m) : null, yaw: new Float32Array(m),
-      x: new Float64Array(m), y: new Float64Array(m) };
+      x: new Float64Array(m), y: new Float64Array(m), mat: null, kerb: null };
+    /* what is under the car, for the track edges: the material, plus 64 while off track; -1 pit or not in the world */
+    const material = ch.PlayerTrackSurfaceMaterial, surf = ch.PlayerTrackSurface;
+    const rumble = ['LF', 'LR', 'RF', 'RR'].map((w) => ch['Tire' + w + '_RumblePitch']);
+    if (material && surf) s.mat = new Int8Array(m);
+    /* wheels on a kerb: 1 left, 2 right */
+    if (rumble.every(Boolean)) s.kerb = new Uint8Array(m);
     const thr = ch.ThrottleRaw || ch.Throttle;
     let run = -Infinity;
     for (let k = 0; k < m; k++) {
@@ -474,6 +524,8 @@ THIS SOFTWARE.
       s.speed[k] = V[i]; s.thr[k] = thr[i]; s.brk[k] = ch.Brake[i];
       if (s.steer) s.steer[k] = ch.SteeringWheelAngle[i];
       if (s.gear) s.gear[k] = ch.Gear[i];
+      if (s.mat) s.mat[k] = surf[i] < 0 || surf[i] === 1 || surf[i] === 2 || onPit(ch, i) ? -1 : Math.max(0, Math.min(63, material[i])) + (surf[i] === 0 ? 64 : 0);
+      if (s.kerb) s.kerb[k] = (rumble[0][i] > 0 || rumble[1][i] > 0 ? 1 : 0) + (rumble[2][i] > 0 || rumble[3][i] > 0 ? 2 : 0);
       if (ch.YawRate) s.yaw[k] = ch.YawRate[i];
       else if (ch.Yaw && i > 0) {
         let dy = ch.Yaw[i] - ch.Yaw[i - 1]; dy -= 2 * Math.PI * Math.round(dy / (2 * Math.PI));
@@ -1352,6 +1404,261 @@ THIS SOFTWARE.
     const R = 6371000, rad = Math.PI / 180;
     return { x: (a.lon - b.lon) * rad * R * Math.cos(b.lat * rad), y: (a.lat - b.lat) * rad * R };
   }
+  /* ---------- track edges, measured from where the car met paint and kerbs ---------- */
+  const PAINT = 9, WHEEL_M = 0.8;
+  const isTarmac = (m) => m >= 1 && m <= 8;
+  /* stations every metre along the reference line: position and left normal */
+  function lineFrame(ref) {
+    const x = ref.grid.x, y = ref.grid.y, n = ref.D.length - 1, nx = new Float64Array(n), ny = new Float64Array(n);
+    let last = [0, 1];
+    for (let i = 0; i < n; i++) {
+      const a = (i - 3 + n) % n, b = (i + 3) % n, tx = x[b] - x[a], ty = y[b] - y[a], len = Math.hypot(tx, ty);
+      if (len > 0.5 && len < 20) last = [-ty / len, tx / len];
+      nx[i] = last[0]; ny[i] = last[1];
+    }
+    return { x, y, nx, ny, n };
+  }
+  /* nearest station to a point, looked for near `hint` first: [station, metres left of the line] */
+  function locate(f, px, py, hint) {
+    const { x, y, n } = f;
+    let best = -1, near = Infinity;
+    const look = (from, to) => {
+      for (let k = from; k <= to; k++) {
+        const i = ((k % n) + n) % n, d = (px - x[i]) ** 2 + (py - y[i]) ** 2;
+        if (d < near) { near = d; best = i; }
+      }
+    };
+    const h = Math.round(hint);
+    look(h - 8, h + 8);
+    if (near > 100) look(h - 60, h + 60);
+    if (best < 0 || near > 625) return null;
+    const along = (px - x[best]) * f.ny[best] - (py - y[best]) * f.nx[best];
+    return [(((best + along) % n) + n) % n, (px - x[best]) * f.nx[best] + (py - y[best]) * f.ny[best]];
+  }
+  /* each sample of a lap against the reference line; ok marks running that says where the track is */
+  function placeLap(f, src) {
+    const s = src.s, n = src.n1 - src.n0 + 1, at = new Float64Array(n), off = new Float64Array(n), ok = new Uint8Array(n);
+    let hint = s.d[src.n0];
+    for (let k = 0, a = src.n0, b = src.n0; k < n; k++) {
+      const i = src.n0 + k;
+      const p = locate(f, s.x[i] + src.shift.x, s.y[i] + src.shift.y, hint + (i > src.n0 ? s.d[i] - s.d[i - 1] : 0));
+      if (!p) { hint = s.d[i]; continue; }
+      at[k] = p[0]; off[k] = p[1]; hint = p[0];
+      if (s.mat[i] < 0 || s.speed[i] < 10 / 3.6) continue;
+      /* the course over +-0.1 s */
+      while (s.t[a] < s.t[i] - 0.1001) a++;
+      while (b < s.d.length - 1 && s.t[b + 1] <= s.t[i] + 0.1001) b++;
+      if (a >= i || b <= i) continue;
+      const tx = s.x[b] - s.x[a], ty = s.y[b] - s.y[a], len = Math.hypot(tx, ty), j = Math.floor(p[0]);
+      /* reversing, or across the track */
+      if (!(len > 0) || (tx * f.ny[j] - ty * f.nx[j]) / len < 0.77) continue;
+      /* a car turning much faster or slower than its path is sliding: the wheels aren't where they seem */
+      let turn = Math.atan2(s.y[b] - s.y[i], s.x[b] - s.x[i]) - Math.atan2(s.y[i] - s.y[a], s.x[i] - s.x[a]);
+      turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
+      if (Math.abs(s.yaw[i] - turn / ((s.t[b] - s.t[a]) / 2)) > 0.6) continue;
+      ok[k] = 1;
+    }
+    return { src, at, off, ok };
+  }
+  /* where the cars usually are at each station: the median over laps of their offset on tarmac */
+  function usualLine(f, laps) {
+    const at = Array.from({ length: f.n }, () => []);
+    for (const l of laps) {
+      let last = -1;
+      for (let k = 0; k < l.at.length; k++) {
+        const i = Math.floor(l.at[k]);
+        if (i !== last && l.ok[k] && isTarmac(l.src.s.mat[l.src.n0 + k])) { at[i].push(l.off[k]); last = i; }
+      }
+    }
+    const out = new Float64Array(f.n).fill(NaN);
+    for (let i = 0; i < f.n; i++) if (at[i].length) out[i] = median(at[i]);
+    /* stations nobody crossed on tarmac take the nearest one that was */
+    for (const dir of [1, -1]) {
+      for (let q = 0, v = NaN; q < 2 * f.n; q++) {
+        const i = (((dir * q) % f.n) + f.n) % f.n;
+        if (!Number.isNaN(out[i])) v = out[i]; else if (dir < 0 || q < f.n) out[i] = v;
+      }
+    }
+    return out;
+  }
+  /* one lap's measurements of an edge: {i station, v metres left, paint}; side 0 left, 1 right */
+  function lapCandidates(l, usual, painted) {
+    const s = l.src.s, n0 = l.src.n0, n = l.at.length, out = [[], []];
+    const usualAt = (k) => usual[Math.floor(l.at[k])];
+    /* a measurement on the wrong side of where the cars run is a kerb met from outside, or other paint */
+    const add = (side, k, v, paint) => {
+      const u = usualAt(k), beyond = side ? u - v : v - u;
+      if (beyond > -0.3 && beyond < 16) out[side].push({ i: l.at[k], v, paint });
+    };
+    /* which side of the track a point on the centre line of the car is */
+    const sideOf = (a, b, v) => {
+      let seen = 0;
+      if (s.kerb) {
+        for (let i = n0 + a; i >= 0 && s.t[i] >= s.t[n0 + a] - 1; i--) seen |= s.kerb[i];
+        for (let i = n0 + a; i < s.d.length && s.t[i] <= s.t[n0 + b] + 1; i++) seen |= s.kerb[i];
+      }
+      if (seen === 1 || seen === 2) return seen - 1;
+      const gap = v - usualAt(a);
+      return Math.abs(gap) >= 2 ? (gap > 0 ? 0 : 1) : null;
+    };
+    if (painted) {
+      for (const [a, b] of runs((k) => l.ok[k] && (s.mat[n0 + k] & 63) === PAINT, 0, n)) {
+        /* a line across the track, or a grid box, is crossed in a moment; an edge line is run along */
+        const span = s.d[n0 + b - 1] - s.d[n0 + a] + (b - a > 1 ? (s.d[n0 + b - 1] - s.d[n0 + a]) / (b - a - 1) : 0);
+        if (span < 1.5) continue;
+        const side = sideOf(a, b - 1, l.off[(a + b) >> 1]);
+        if (side !== null) for (let k = a; k < b; k++) add(side, k, l.off[k], true);
+      }
+    } else {
+      /* no paint: where tarmac gives way to kerb, grass or worse, or the other way */
+      for (let k = 1; k < n; k++) {
+        if (!l.ok[k] || !l.ok[k - 1]) continue;
+        const a = s.mat[n0 + k - 1], b = s.mat[n0 + k], out1 = (m) => m >= 11;
+        if (!(isTarmac(a) && out1(b)) && !(isTarmac(b) && out1(a))) continue;
+        const v = (l.off[k] + l.off[k - 1]) / 2, side = sideOf(k - 1, k, v);
+        /* once for the sample each side of the change, so that one crossing is enough */
+        if (side !== null) { add(side, k - 1, v, true); add(side, k, v, true); }
+      }
+    }
+    if (s.kerb) {
+      for (let k = 0; k < n; k++) {
+        const w = s.kerb[n0 + k];
+        if (l.ok[k] && (w === 1 || w === 2) && isTarmac(s.mat[n0 + k])) add(w - 1, k, l.off[k] + (w === 1 ? WHEEL_M : -WHEEL_M), false);
+      }
+    }
+    return out;
+  }
+  /* how far beyond the painted line a kerb contact puts the edge depends on the car and on how far over the wheel goes:
+   * where both were measured, take the typical difference out of the kerb contacts */
+  function calibrate(cands) {
+    const diff = [];
+    for (const side of [0, 1]) {
+      const painted = new Map(), kerbs = new Map();
+      for (const c of cands) for (const m of c[side]) {
+        const at = m.paint ? painted : kerbs, i = Math.floor(m.i);
+        if (!at.has(i)) at.set(i, []);
+        at.get(i).push(m.v);
+      }
+      for (const [i, v] of painted) if (kerbs.has(i)) diff.push((side ? -1 : 1) * (median(kerbs.get(i)) - median(v)));
+    }
+    if (diff.length < 15) return 0;
+    const by = Math.max(-0.2, Math.min(0.6, median(diff)));
+    for (const c of cands) c.forEach((list, side) => { for (const m of list) if (!m.paint) m.v -= side ? -by : by; });
+    return by;
+  }
+  const quantile = (v, q) => { const i = q * (v.length - 1), a = Math.floor(i); return v[a] + (v[Math.min(v.length - 1, a + 1)] - v[a]) * (i - a); };
+  /* one side of the track from every lap's measurements: a value per station and the laps behind it */
+  function edgeSide(f, cands, side) {
+    const n = f.n, at = Array.from({ length: n }, () => []), out = new Float64Array(n).fill(NaN), support = new Uint16Array(n);
+    cands.forEach((c, lap) => { for (const m of c[side]) at[Math.floor(m.i)].push({ v: m.v, paint: m.paint, lap }); });
+    const inward = side ? -1 : 1;
+    for (let i = 0; i < n; i++) {
+      const near = [];
+      for (let j = i - 2; j <= i + 2; j++) near.push(...at[(j + n) % n]);
+      if (near.length < 2) continue;
+      near.sort((a, b) => inward * (a.v - b.v));
+      /* groups that agree, innermost first: painted ones beat kerb contact, then more laps */
+      let best = null;
+      for (let a = 0, b = 1; b <= near.length; b++) {
+        if (b < near.length && inward * (near[b].v - near[b - 1].v) <= 0.6) continue;
+        const group = near.slice(a, b), paint = group.filter((m) => m.paint), laps = new Set(group.map((m) => m.lap)).size;
+        a = b;
+        const score = (paint.length > 1 ? 1000 : 0) + laps;
+        if (group.length > 1 && (!best || score > best.score)) best = { score, laps, group, paint };
+      }
+      if (!best) continue;
+      const of = best.paint.length > 1 ? best.paint : best.group;
+      const v = quantile(of.map((m) => inward * m.v).sort((a, b) => a - b), 0.5);
+      out[i] = inward * v; support[i] = best.laps;
+    }
+    return { out, support };
+  }
+  /* runs of measured stations round the lap; `joins` says whether the next measured one carries on from the last */
+  function pieces(v, joins) {
+    const n = v.length, have = [];
+    for (let i = 0; i < n; i++) if (!Number.isNaN(v[i])) have.push(i);
+    const out = [];
+    let cur = null;
+    have.forEach((i, q) => {
+      const p = have[q - 1];
+      if (cur && joins(v[p], v[i], i - p)) cur.push(i); else out.push((cur = [i]));
+    });
+    if (out.length > 1) {
+      const first = out[0][0], end = cur[cur.length - 1];
+      if (joins(v[end], v[first], first + n - end)) out[0] = out.pop().concat(out[0]);
+    }
+    return out;
+  }
+  function finishEdge(v, support) {
+    const n = v.length, joins = (a, b, gap) => gap <= 20 && Math.abs(b - a) <= 0.2 * gap + 0.5;
+    const out = new Float64Array(n).fill(NaN), all = pieces(v, joins);
+    /* a short stretch that steps away from the longer one next to it, on no more laps, is a wheel far over a kerb */
+    const size = (p) => ((p[p.length - 1] - p[0] + n) % n) + 1, backing = (p) => p.reduce((a, i) => a + support[i], 0) / p.length;
+    const odd = (p, q) => q && q !== p && size(q) > size(p) && backing(q) >= backing(p)
+      && [[p[0], q[q.length - 1]], [q[0], p[p.length - 1]]].some(([a, b]) => (a - b + n) % n <= 4 && Math.abs(v[a] - v[b]) > 0.7);
+    for (const [k, piece] of all.entries()) {
+      if (size(piece) < 15 && (odd(piece, all[(k + 1) % all.length]) || odd(piece, all[(k + all.length - 1) % all.length]))) continue;
+      const first = piece[0], len = ((piece[piece.length - 1] - first + n) % n) + 1;
+      /* a few metres on their own could be anything */
+      if (len < 4 || piece.length < 3) continue;
+      let full = new Float64Array(len);
+      for (let q = 0; q < piece.length; q++) {
+        const a = (piece[q] - first + n) % n, b = q + 1 < piece.length ? (piece[q + 1] - first + n) % n : a;
+        for (let k = a; k <= b; k++) full[k] = v[piece[q]] + (b > a ? (v[(first + b) % n] - v[piece[q]]) * (k - a) / (b - a) : 0);
+      }
+      const whole = len === n;
+      /* a running median first, so one measurement can't put a kink in the edge */
+      full = full.map((_, k) => {
+        const h = whole ? 4 : Math.min(4, k, len - 1 - k), near = [];
+        for (let j = k - h; j <= k + h; j++) near.push(full[(j + len) % len]);
+        return median(near);
+      });
+      for (let k = 0; k < len; k++) {
+        const h = whole ? 3 : Math.min(3, k, len - 1 - k);
+        let sum = 0;
+        for (let j = k - h; j <= k + h; j++) sum += full[(j + len) % len];
+        out[(first + k) % n] = sum / (2 * h + 1);
+      }
+    }
+    return out;
+  }
+  /* sources: [{s, n0, n1, shift}], every lap there is; shift puts its coordinates in the reference lap's frame.
+   * Returns offsets left of the reference line on its 1 m grid, NaN where not measured; null without surface data */
+  function trackEdges(ref, sources) {
+    const usable = sources.filter((q) => q.s.mat);
+    if (!usable.length) return null;
+    const f = lineFrame(ref), laps = usable.map((q) => placeLap(f, q)), usual = usualLine(f, laps);
+    const painted = usable.some((q) => q.s.mat.some((m) => m >= 0 && (m & 63) === PAINT));
+    const cands = laps.map((l) => lapCandidates(l, usual, painted));
+    const kerbShift = calibrate(cands);
+    const sides = [0, 1].map((side) => edgeSide(f, cands, side));
+    const [l, r] = sides;
+    for (let i = 0; i < f.n; i++) {
+      const width = l.out[i] - r.out[i];
+      if (width < 5 || width > 25) (l.support[i] < r.support[i] ? l : r).out[i] = NaN;
+    }
+    const [left, right] = sides.map((e) => {
+      const v = finishEdge(e.out, e.support), full = new Float64Array(ref.D.length);
+      full.set(v); full[f.n] = v[0];
+      return full;
+    });
+    const share = (v) => v.reduce((a, q) => a + (Number.isNaN(q) ? 0 : 1), 0) / v.length;
+    return { left, right, coverage: { left: share(left), right: share(right) }, painted, kerbShift };
+  }
+  /* the measurements themselves, per source, for checking one lap against the edges from the others */
+  function edgeCandidates(ref, sources) {
+    const usable = sources.filter((q) => q.s.mat), f = lineFrame(ref), laps = usable.map((q) => placeLap(f, q)), usual = usualLine(f, laps);
+    const painted = usable.some((q) => q.s.mat.some((m) => m >= 0 && (m & 63) === PAINT));
+    const cands = laps.map((l) => lapCandidates(l, usual, painted));
+    calibrate(cands);
+    return cands;
+  }
+  /* a point against the reference line: {i, offset}, or null if nowhere near; hint is a distance */
+  function onLine(ref, x, y, hint) {
+    const p = locate(lineFrame(ref), x, y, hint);
+    return p && { i: p[0], offset: p[1] };
+  }
+
   /* distances in [from, to] where a brake application of 0.1 s or more began */
   function brakeOnsets(P, fs, from, to) {
     return P.brakeRuns().filter(([a, b]) => b - a >= samples(0.1, fs)).map(([a]) => P.raw.d[a]).filter((d) => d >= from && d <= to);
@@ -1469,7 +1776,7 @@ THIS SOFTWARE.
     return { laps: n, litres: (n + spare) * perLap };
   }
 
-  const Analysis = { cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
@@ -1523,6 +1830,192 @@ THIS SOFTWARE.
 
   root.Store = { open };
 })(typeof self !== 'undefined' ? self : globalThis);
+</script>
+<script>
+/* The racing lines and track edges full screen, with pan and zoom. Names from files go in with textContent only. */
+(function () {
+  'use strict';
+  const $ = (id) => document.getElementById(id);
+  const MAX_SCALE = 60;
+  let open = null;
+
+  /* cfg: laps [{color, x, y, brakes}], edges [[x, y], [x, y]] or null, corners [{label, dir, at, range}], n grid points,
+   * range and at to start with, read(i) -> {head, rows: [[label, a, b]]}, names, done(i or null) */
+  function show(cfg) {
+    const dlg = $('mapview'), box = $('mv-map'), slider = $('mv-at'), corner = $('mv-corner');
+    const meta = document.querySelector('meta[name=viewport]'), was = meta.content;
+    /* lets the padding below know where the notch and home bar are, without touching the page otherwise */
+    meta.content = was + ',viewport-fit=cover';
+    document.documentElement.classList.add('mv-open');
+    dlg.showModal();
+
+    const ids = d3.range(cfg.n), Y = (v) => -v;
+    const svg = d3.select(box).append('svg').attr('class', 'sf-svg sf-big').attr('role', 'img')
+      .attr('aria-label', 'Racing lines of ' + cfg.names.join(' and ') + (cfg.edges ? ' with the measured track edges' : '') + ', north up');
+    const world = svg.append('g'), over = svg.append('g');
+    const line = (x, y) => d3.line().defined((i) => !Number.isNaN(x[i])).x((i) => x[i]).y((i) => Y(y[i]))(ids);
+    for (const [x, y] of cfg.edges || []) world.append('path').attr('class', 'edge').attr('d', line(x, y));
+    for (const q of cfg.laps) world.append('path').attr('class', 'lap-line').attr('d', line(q.x, q.y)).style('stroke', q.color);
+
+    /* unit direction of travel on screen at grid point i */
+    const dir = (q, i) => {
+      let a = Math.max(0, i - 3), b = Math.min(cfg.n - 1, i + 3);
+      if (Number.isNaN(q.x[a])) a = i;
+      if (Number.isNaN(q.x[b])) b = i;
+      const tx = q.x[b] - q.x[a], ty = q.y[a] - q.y[b], n = Math.hypot(tx, ty) || 1;
+      return [tx / n, ty / n];
+    };
+    const has = (q, i) => !Number.isNaN(q.x[i]);
+    /* things that keep their size on screen: where they are in the world, redrawn on every move */
+    const fixed = [];
+    const pin = (el, x, y, place) => fixed.push({ el, x, y: Y(y), place });
+    cfg.laps.forEach((q, j) => {
+      for (const i of q.brakes) {
+        const [tx, ty] = dir(q, i), side = j ? -1 : 1, el = over.append('line').attr('class', 'tick').style('stroke', q.color);
+        pin(el, q.x[i], q.y[i], (px, py) => el.attr('x1', px).attr('y1', py).attr('x2', px + side * 11 * ty).attr('y2', py - side * 11 * tx));
+      }
+    });
+    const first = cfg.laps.find((q) => has(q, 0));
+    if (first) {
+      const [tx, ty] = dir(first, 0), bar = over.append('line').attr('class', 'sf-line-at'), text = over.append('text').attr('text-anchor', 'middle').text('S/F');
+      pin(bar, first.x[0], first.y[0], (px, py) => bar.attr('x1', px - 14 * ty).attr('y1', py + 14 * tx).attr('x2', px + 14 * ty).attr('y2', py - 14 * tx));
+      pin(text, first.x[0], first.y[0], (px, py) => text.attr('x', px - 28 * ty).attr('y', py + 28 * tx + 4));
+    }
+    for (const c of cfg.corners) {
+      const i = Math.max(0, Math.min(cfg.n - 1, Math.round(c.at))), q = cfg.laps.find((l) => has(l, i));
+      if (!q) continue;
+      const [tx, ty] = dir(q, i), side = c.dir === 'L' ? 1 : -1, el = over.append('text').attr('class', 'corner').attr('text-anchor', 'middle').text(c.label);
+      pin(el, q.x[i], q.y[i], (px, py) => el.attr('x', px - side * 26 * ty).attr('y', py + side * 26 * tx + 4));
+    }
+    const marks = cfg.laps.map((q) => over.append('circle').attr('class', 'marker').attr('r', 6).style('fill', q.color));
+    const scale = over.append('g'), scalePath = scale.append('path').attr('class', 'bar'), scaleText = scale.append('text');
+
+    let w = 1, h = 1, t = d3.zoomIdentity, at = null, moved = false, target = cfg.range;
+    const extentOf = (a, b) => {
+      let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity;
+      for (const q of cfg.laps) {
+        for (let i = Math.max(0, Math.floor(a)); i <= Math.min(cfg.n - 1, Math.ceil(b)); i++) {
+          if (!has(q, i)) continue;
+          x0 = Math.min(x0, q.x[i]); x1 = Math.max(x1, q.x[i]); y0 = Math.min(y0, Y(q.y[i])); y1 = Math.max(y1, Y(q.y[i]));
+        }
+      }
+      return x0 <= x1 ? [x0, y0, x1, y1] : null;
+    };
+    const all = extentOf(0, cfg.n - 1);
+    const fitScale = (e) => Math.min((w - 80) / (e[2] - e[0] || 1), (h - 72) / (e[3] - e[1] || 1));
+    function redraw() {
+      world.attr('transform', t);
+      for (const f of fixed) f.place(t.applyX(f.x), t.applyY(f.y));
+      let len = 1;
+      for (const v of [2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) if (v * t.k <= w * 0.35) len = v;
+      scalePath.attr('d', 'M10 ' + (h - 14) + 'v6h' + len * t.k + 'v-6');
+      scaleText.attr('x', 16 + len * t.k).attr('y', h - 7).text(len + ' m');
+      cfg.laps.forEach((q, j) => {
+        if (at === null || !has(q, at)) marks[j].style('display', 'none');
+        else marks[j].style('display', null).attr('cx', t.applyX(q.x[at])).attr('cy', t.applyY(Y(q.y[at])));
+      });
+    }
+    const zoom = d3.zoom().extent(() => [[0, 0], [w, h]]).clickDistance(8).tapDistance(12)
+      .on('zoom', (ev) => { t = ev.transform; redraw(); });
+    svg.call(zoom);
+    const centre = (k, x, y) => svg.call(zoom.transform, d3.zoomIdentity.translate(w / 2 - k * x, h / 2 - k * y).scale(k));
+    function fit(range) {
+      const e = extentOf(range[0], range[1]) || all;
+      target = range;
+      centre(Math.min(MAX_SCALE, fitScale(e)), (e[0] + e[2]) / 2, (e[1] + e[3]) / 2);
+    }
+    function size() {
+      const nw = box.clientWidth, nh = box.clientHeight;
+      if (!nw || !nh || (nw === w && nh === h)) return;
+      const turned = (nw > nh) !== (w > h) || w === 1, mid = t.invert([w / 2, h / 2]);
+      w = nw; h = nh;
+      svg.attr('width', w).attr('height', h);
+      /* never so far out, or so far to one side, that the track is lost */
+      zoom.scaleExtent([fitScale(all) * 0.8, MAX_SCALE]).translateExtent([[all[0] - 60, all[1] - 60], [all[2] + 60, all[3] + 60]]);
+      if (turned) fit(target); else centre(t.k, mid[0], mid[1]);
+      redraw();
+    }
+
+    /* the marker: the same distance on both laps */
+    const read = $('mv-read');
+    function go(i, follow) {
+      at = Math.max(0, Math.min(cfg.n - 1, Math.round(i)));
+      slider.value = at;
+      const r = cfg.read(at);
+      slider.setAttribute('aria-valuetext', r.head);
+      const row = (tag, cells) => { const tr = document.createElement('tr'); cells.forEach((c, j) => { const e = document.createElement(j ? tag : 'th'); e.textContent = c; tr.append(e); }); return tr; };
+      const table = document.createElement('table');
+      table.createTHead().append(row('th', ['', ...cfg.names]));
+      table.createTBody().append(...r.rows.map((c) => row('td', c)));
+      const head = document.createElement('p');
+      head.textContent = r.head;
+      read.replaceChildren(head, table);
+      const q = cfg.laps.find((l) => has(l, at));
+      if (follow && q) {
+        const px = t.applyX(q.x[at]), py = t.applyY(Y(q.y[at]));
+        if (px < w * 0.15 || px > w * 0.85 || py < h * 0.15 || py > h * 0.85) svg.call(zoom.translateTo, q.x[at], Y(q.y[at]));
+      }
+      redraw();
+    }
+    slider.min = 0; slider.max = cfg.n - 1; slider.step = 1;
+    slider.oninput = () => { moved = true; go(+slider.value, true); };
+    svg.on('click', (ev) => {
+      const [px, py] = d3.pointer(ev, svg.node());
+      let best = null, near = 30;
+      for (const q of cfg.laps) {
+        for (let i = 0; i < cfg.n; i++) {
+          const d = Math.hypot(t.applyX(q.x[i]) - px, t.applyY(Y(q.y[i])) - py);
+          if (d < near) { near = d; best = i; }
+        }
+      }
+      if (best !== null) { moved = true; go(best, false); }
+    });
+
+    const option = (v, text) => { const o = document.createElement('option'); o.value = v; o.textContent = text; return o; };
+    corner.replaceChildren(option('', 'Whole lap'), ...cfg.corners.map((c, i) => option(i, c.label)));
+    const choose = (i) => {
+      corner.value = i < 0 ? '' : i;
+      if (i < 0) return fit([0, cfg.n - 1]);
+      const c = cfg.corners[i];
+      fit(c.range);
+      moved = true;
+      go(c.at, false);
+    };
+    const step = (by) => {
+      const n = cfg.corners.length;
+      if (n) choose(corner.value === '' ? (by > 0 ? 0 : n - 1) : (+corner.value + by + n) % n);
+    };
+    corner.onchange = () => choose(corner.value === '' ? -1 : +corner.value);
+    $('mv-prev').onclick = () => step(-1);
+    $('mv-next').onclick = () => step(1);
+    /* the buttons zoom about the marker while it is in view */
+    const zoomBy = (by) => {
+      const q = cfg.laps.find((l) => has(l, at)), p = q && [t.applyX(q.x[at]), t.applyY(Y(q.y[at]))];
+      svg.call(zoom.scaleBy, by, p && p[0] > 0 && p[0] < w && p[1] > 0 && p[1] < h ? p : [w / 2, h / 2]);
+    };
+    $('mv-in').onclick = () => zoomBy(1.6);
+    $('mv-out').onclick = () => zoomBy(1 / 1.6);
+    $('mv-fit').onclick = () => choose(-1);
+    $('mv-close').onclick = () => dlg.close();
+
+    const watch = new ResizeObserver(size);
+    watch.observe(box);
+    size();
+    go(cfg.at, false);
+
+    open = () => {
+      open = null;
+      watch.disconnect();
+      box.replaceChildren(); read.replaceChildren();
+      meta.content = was;
+      document.documentElement.classList.remove('mv-open');
+      cfg.done(moved ? at : null);
+    };
+    dlg.onclose = () => open && open();
+  }
+
+  window.MapView = { show };
+})();
 </script>
 <script>
 /* Page behaviour. Everything that comes from a file is put on the page with textContent only. */
@@ -1889,6 +2382,7 @@ THIS SOFTWARE.
   }
   async function removeSession(id) {
     sessions.delete(id);
+    dataRev++;
     delete prefs.overrides[id];
     await store.removeSession(id);
     render();
@@ -1969,8 +2463,86 @@ THIS SOFTWARE.
     return null;
   }
 
+  /* ---------- track edges: from every lap of this track, whatever the car, ticked or not ---------- */
+  let dataRev = 0, edgeKey = '', edgeData = null;
+  function trackEdges() {
+    const ref = [model.ref, ...model.selected].find((l) => l.session.hasLatLon);
+    if (!ref) return null;
+    const key = [ref.id, model.L, dataRev].join('|');
+    if (key === edgeKey) return edgeData;
+    edgeKey = key;
+    const tk = trackKey(model.first), sources = [];
+    for (const s of sessions.values()) {
+      const shift = trackKey(s) === tk && s.hasLatLon && A.originShift(s, ref.session);
+      if (shift) for (const l of [...s.laps, ...(s.partials || [])]) sources.push({ s: l.s, n0: l.n0, n1: l.n1, shift });
+    }
+    const E = A.trackEdges(ref.prep, sources);
+    return (edgeData = { E, session: ref.session, frame: E && A.lineFrame(ref.prep) });
+  }
+  /* the two edges as points in a session's coordinates; null if there is nothing to draw there */
+  function edgePoints(edges, session) {
+    const back = edges && edges.E && A.originShift(session, edges.session);
+    if (!back) return null;
+    const f = edges.frame;
+    return [edges.E.left, edges.E.right].map((v) => [0, 1].map((axis) => v.map((o, i) => {
+      const j = i % f.n;
+      return (axis ? f.y[j] + o * f.ny[j] - back.y : f.x[j] + o * f.nx[j] - back.x);
+    })));
+  }
+  function edgeNote(edges) {
+    if (!edges || !edges.E) return 'No track edges: these recordings don’t hold the surface under the car, or were imported before the app read it. Import the files again to see them.';
+    const some = edges.E.coverage.left || edges.E.coverage.right;
+    return (some ? 'The thin plain lines are track edges, measured where your laps ran over the painted line or put a wheel on a kerb, to about 0.3 m. A gap means no lap has touched the edge there.' : 'No lap has touched a painted line or kerb, so no track edges are measured yet.')
+      + ' To fill gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it: incomplete laps and other cars count.';
+  }
+
+  /* ---------- the enlarged map ---------- */
+  function enlarge(from) {
+    const A0 = lapById(view.a), B0 = lapById(view.b), P = A0.prep, Q = B0.prep, r = model.result, L = model.L;
+    const shift = A0.session.hasLatLon && B0.session.hasLatLon && A.originShift(B0.session, A0.session);
+    if (!shift) return;
+    const offset = A.lineOffset(P, Q, shift), edges = trackEdges(), kv = speedFactor();
+    const lap = (l, by, j) => ({ color: COLORS[j], x: l.prep.grid.x.map((v) => v + by.x), y: l.prep.grid.y.map((v) => v + by.y),
+      brakes: A.brakeOnsets(l.prep, l.session.fs, l.partial ? l.lap.from : 0, l.partial ? l.lap.to : L).map((d) => Math.round(d)) });
+    const laps = [lap(A0, { x: 0, y: 0 }, 0), lap(B0, shift, 1)];
+    /* each lap's distance from the edges, measured square to the line the edges were built on */
+    const sides = [[A0, laps[0]], [B0, laps[1]]].map(([l, q]) => {
+      const to = edges && edges.E && A.originShift(A0.session, edges.session);
+      return (i) => {
+        const p = to && !Number.isNaN(q.x[i]) && A.locate(edges.frame, q.x[i] + to.x, q.y[i] + to.y, i);
+        if (!p) return [null, null];
+        const j = Math.round(p[0]) % edges.frame.n;
+        return [edges.E.left[j] - p[1], p[1] - edges.E.right[j]];
+      };
+    });
+    const fromLine = [A0, B0].every((l) => !l.partial || l.lap.from === 0);
+    const read = (i) => {
+      const both = [P, Q], cell = (key, dp, scale) => both.map((p) => num(p.grid[key][i] * scale, dp));
+      const gear = () => both.map((p) => { const v = p.grid.gearStep[i]; return Number.isNaN(v) ? '—' : v < 0 ? 'R' : v === 0 ? 'N' : String(v); });
+      const rows = [[speedUnit(), ...cell('speed', 1, kv)], ['Throttle %', ...cell('thr', 0, 1)], ['Brake %', ...cell('brk', 0, 1)]];
+      if (P.grid.gearStep && Q.grid.gearStep) rows.push(['Gear', ...gear()]);
+      if (P.grid.steer && Q.grid.steer) rows.push(['Steer °', ...cell('steer', 0, 1)]);
+      const e = sides.map((f) => f(i));
+      if (edges && edges.E) rows.push(['Left edge m', ...e.map((v) => num(v[0], 1))], ['Right edge m', ...e.map((v) => num(v[1], 1))]);
+      const delta = Q.grid.t[i] - P.grid.t[i];
+      return { head: Math.round(P.D[i]) + ' m · delta ' + (fromLine && !Number.isNaN(delta) ? signed(delta, 2) + ' s' : '—') + ' · line B − A ' + (Number.isNaN(offset[i]) ? '—' : signed(offset[i], 1) + ' m'), rows };
+    };
+    const [x0, x1] = zoomRange();
+    const corners = r.turns.map((t) => ({ label: t.label, dir: t.dir, at: Math.round(((t.apexLap % L) + L) % L),
+      range: [Math.max(0, Math.min(t.bw ? t.bw[0] : t.win[0], t.win[0])), Math.min(L, Math.max(t.exit, t.win[1]))] })).sort((a, b) => a.at - b.at);
+    const mid = view.at !== null && view.at >= x0 && view.at <= x1 ? view.at : Math.round((x0 + x1) / 2);
+    window.MapView.show({ laps, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: view.zoom === 'all' && view.at === null ? 0 : mid, names: [A0.name, B0.name], read,
+      done: (i) => {
+        if (i !== null) view.at = i;
+        drawTraces();
+        const opener = $('traces').querySelector('.map-enlarge[data-from="' + from + '"]');
+        if (opener) opener.focus({ preventScroll: true });
+      } });
+  }
+  const enlargeButton = (from) => h('button', { type: 'button', class: 'map-enlarge', 'data-from': from, text: 'Enlarge', 'aria-label': 'Enlarge the racing lines', onclick: () => enlarge(from) });
+
   /* ---------- the two racing lines over the zoomed range, equal scale both ways, north up ---------- */
-  function drawLineMap(box, a, b, shift, i0, i1, W, maxH) {
+  function drawLineMap(box, a, b, shift, edges, i0, i1, W, maxH) {
     const ids = d3.range(i0, i1 + 1);
     const laps = [[a, { x: 0, y: 0 }], [b, shift]].map(([l, s]) => {
       const q = { l, x: (i) => l.prep.grid.x[i] + s.x, y: (i) => l.prep.grid.y[i] + s.y };
@@ -1981,6 +2553,13 @@ THIS SOFTWARE.
     });
     if (laps.every((q) => q.lo === undefined)) return null;
     const ex = d3.extent(laps.flatMap((q) => d3.extent(ids, q.x))), ey = d3.extent(laps.flatMap((q) => d3.extent(ids, q.y)));
+    /* edges near the lines get room too */
+    for (const [x, y] of edges || []) {
+      for (const i of ids) {
+        if (!laps.some((q) => Math.hypot(x[i] - q.x(i), y[i] - q.y(i)) <= 15)) continue;
+        ex[0] = Math.min(ex[0], x[i]); ex[1] = Math.max(ex[1], x[i]); ey[0] = Math.min(ey[0], y[i]); ey[1] = Math.max(ey[1], y[i]);
+      }
+    }
     const k = Math.min((W - 30) / (ex[1] - ex[0] || 1), (maxH - 56) / (ey[1] - ey[0] || 1));
     /* only as tall as the shape needs */
     const H = Math.round(Math.max(110, (ey[1] - ey[0]) * k + 56));
@@ -1993,6 +2572,8 @@ THIS SOFTWARE.
       const u = Math.max(q.lo, i - 3), v = Math.min(q.hi, i + 4), tx = q.x(v) - q.x(u), ty = q.y(u) - q.y(v), n = Math.hypot(tx, ty) || 1;
       return { x: mx(q.x(i) + (q.x(j) - q.x(i)) * f), y: my(q.y(i) + (q.y(j) - q.y(i)) * f), tx: tx / n, ty: ty / n };
     };
+    for (const [x, y] of edges || []) svg.append('path').attr('class', 'edge').attr('d', d3.line().defined((i) => !Number.isNaN(x[i])).x((i) => mx(x[i])).y((i) => my(y[i]))(ids));
+    svg.on('click', () => enlarge('line'));
     laps.forEach((q, j) => {
       svg.append('path').attr('class', 'lap-line').attr('d', d3.line().defined((i) => !Number.isNaN(q.x(i))).x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(ids)).style('stroke', COLORS[j]);
       /* a tick to one side where the brakes went on: A left of travel, B right */
@@ -2093,13 +2674,15 @@ THIS SOFTWARE.
     if (!A0.session.hasLatLon || !B0.session.hasLatLon) why = 'The recording has no GPS position, so the racing lines can’t be compared.';
     else if (!(shift = A.originShift(B0.session, A0.session))) why = 'Import these sessions again to compare lines across sessions: they were imported before the app kept their position.';
     const offset = shift && A.lineOffset(P, Q, shift);
-    const lines = shift && zoomed ? drawLineMap(column, A0, B0, shift, i0, i1, mapW, wide ? mapW : 240) : null;
+    const edges = shift && zoomed ? trackEdges() : null;
+    const lines = shift && zoomed ? drawLineMap(column, A0, B0, shift, edgePoints(edges, A0.session), i0, i1, mapW, wide ? mapW : 240) : null;
+    if (shift) column.node().append(enlargeButton(lines ? 'line' : 'overview'));
     /* say so when the zoomed or whole lap holds ground one of the incomplete laps never covered */
     const none = [P, Q].map((p) => idx.every((i) => Number.isNaN(p.grid.t[i])));
     const gap = none[0] && none[1] ? 'Neither lap has any data in this range. ' : none[0] ? 'Lap A has no data in this range. ' : none[1] ? 'Lap B has no data in this range. '
       : idx.every((i) => Number.isNaN(Q.grid.t[i] - P.grid.t[i])) ? 'The two laps don’t cover any of the same ground here. '
         : [A0, B0].some((l) => l.partial) ? 'Gaps are ground an incomplete lap didn’t cover. ' : '';
-    $('line-note').textContent = gap + (why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). Track edges aren’t in the files, so none are drawn.'
+    $('line-note').textContent = gap + (why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). ' + edgeNote(edges)
       : 'Zoom to a corner or segment to compare the two racing lines.'));
 
     /* stacked panels */
@@ -2669,6 +3252,7 @@ THIS SOFTWARE.
       const again = sessions.has(s.id);
       s.fileName = file.name;
       sessions.set(s.id, s);
+      dataRev++;
       setGroup(s, true);
       await store.putSession(s);
       await savePrefs();
@@ -2718,7 +3302,7 @@ THIS SOFTWARE.
       const b = e.target;
       if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = 'Remove all'; }, 4000); return; }
       clearTimeout(armed); armed = null; b.textContent = 'Remove all';
-      sessions.clear(); prefs.overrides = {}; prefs.refs = {}; prefs.group = null; prefs.navClosed = {}; resetView();
+      sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.group = null; prefs.navClosed = {}; resetView();
       await store.clearSessions(); await savePrefs();
       $('jobs').replaceChildren(); $('jobs-card').hidden = true;
       render();

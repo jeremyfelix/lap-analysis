@@ -6,7 +6,8 @@
   const TYPES = [[1, 'Uint8'], [1, 'Uint8'], [4, 'Int32'], [4, 'Uint32'], [4, 'Float32'], [8, 'Float64']];
   const CHANNELS = ['SessionTime', 'SessionTick', 'SessionNum', 'Lap', 'LapDistPct', 'Speed', 'ThrottleRaw', 'Throttle', 'Brake',
     'SteeringWheelAngle', 'Gear', 'YawRate', 'Yaw', 'Lat', 'Lon', 'FuelLevel', 'TrackTemp', 'TrackTempCrew', 'AirTemp',
-    'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface'];
+    'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface',
+    'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch'];
 
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
@@ -154,7 +155,13 @@
     const T = ch.SessionTime, V = ch.Speed, m = b - a + 1;
     const s = { t: new Float64Array(m), d: new Float64Array(m), speed: new Float32Array(m), thr: new Float32Array(m), brk: new Float32Array(m),
       steer: ch.SteeringWheelAngle ? new Float32Array(m) : null, gear: ch.Gear ? new Int8Array(m) : null, yaw: new Float32Array(m),
-      x: new Float64Array(m), y: new Float64Array(m) };
+      x: new Float64Array(m), y: new Float64Array(m), mat: null, kerb: null };
+    /* what is under the car, for the track edges: the material, plus 64 while off track; -1 pit or not in the world */
+    const material = ch.PlayerTrackSurfaceMaterial, surf = ch.PlayerTrackSurface;
+    const rumble = ['LF', 'LR', 'RF', 'RR'].map((w) => ch['Tire' + w + '_RumblePitch']);
+    if (material && surf) s.mat = new Int8Array(m);
+    /* wheels on a kerb: 1 left, 2 right */
+    if (rumble.every(Boolean)) s.kerb = new Uint8Array(m);
     const thr = ch.ThrottleRaw || ch.Throttle;
     let run = -Infinity;
     for (let k = 0; k < m; k++) {
@@ -164,6 +171,8 @@
       s.speed[k] = V[i]; s.thr[k] = thr[i]; s.brk[k] = ch.Brake[i];
       if (s.steer) s.steer[k] = ch.SteeringWheelAngle[i];
       if (s.gear) s.gear[k] = ch.Gear[i];
+      if (s.mat) s.mat[k] = surf[i] < 0 || surf[i] === 1 || surf[i] === 2 || onPit(ch, i) ? -1 : Math.max(0, Math.min(63, material[i])) + (surf[i] === 0 ? 64 : 0);
+      if (s.kerb) s.kerb[k] = (rumble[0][i] > 0 || rumble[1][i] > 0 ? 1 : 0) + (rumble[2][i] > 0 || rumble[3][i] > 0 ? 2 : 0);
       if (ch.YawRate) s.yaw[k] = ch.YawRate[i];
       else if (ch.Yaw && i > 0) {
         let dy = ch.Yaw[i] - ch.Yaw[i - 1]; dy -= 2 * Math.PI * Math.round(dy / (2 * Math.PI));

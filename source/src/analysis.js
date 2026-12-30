@@ -683,6 +683,261 @@
     const R = 6371000, rad = Math.PI / 180;
     return { x: (a.lon - b.lon) * rad * R * Math.cos(b.lat * rad), y: (a.lat - b.lat) * rad * R };
   }
+  /* ---------- track edges, measured from where the car met paint and kerbs ---------- */
+  const PAINT = 9, WHEEL_M = 0.8;
+  const isTarmac = (m) => m >= 1 && m <= 8;
+  /* stations every metre along the reference line: position and left normal */
+  function lineFrame(ref) {
+    const x = ref.grid.x, y = ref.grid.y, n = ref.D.length - 1, nx = new Float64Array(n), ny = new Float64Array(n);
+    let last = [0, 1];
+    for (let i = 0; i < n; i++) {
+      const a = (i - 3 + n) % n, b = (i + 3) % n, tx = x[b] - x[a], ty = y[b] - y[a], len = Math.hypot(tx, ty);
+      if (len > 0.5 && len < 20) last = [-ty / len, tx / len];
+      nx[i] = last[0]; ny[i] = last[1];
+    }
+    return { x, y, nx, ny, n };
+  }
+  /* nearest station to a point, looked for near `hint` first: [station, metres left of the line] */
+  function locate(f, px, py, hint) {
+    const { x, y, n } = f;
+    let best = -1, near = Infinity;
+    const look = (from, to) => {
+      for (let k = from; k <= to; k++) {
+        const i = ((k % n) + n) % n, d = (px - x[i]) ** 2 + (py - y[i]) ** 2;
+        if (d < near) { near = d; best = i; }
+      }
+    };
+    const h = Math.round(hint);
+    look(h - 8, h + 8);
+    if (near > 100) look(h - 60, h + 60);
+    if (best < 0 || near > 625) return null;
+    const along = (px - x[best]) * f.ny[best] - (py - y[best]) * f.nx[best];
+    return [(((best + along) % n) + n) % n, (px - x[best]) * f.nx[best] + (py - y[best]) * f.ny[best]];
+  }
+  /* each sample of a lap against the reference line; ok marks running that says where the track is */
+  function placeLap(f, src) {
+    const s = src.s, n = src.n1 - src.n0 + 1, at = new Float64Array(n), off = new Float64Array(n), ok = new Uint8Array(n);
+    let hint = s.d[src.n0];
+    for (let k = 0, a = src.n0, b = src.n0; k < n; k++) {
+      const i = src.n0 + k;
+      const p = locate(f, s.x[i] + src.shift.x, s.y[i] + src.shift.y, hint + (i > src.n0 ? s.d[i] - s.d[i - 1] : 0));
+      if (!p) { hint = s.d[i]; continue; }
+      at[k] = p[0]; off[k] = p[1]; hint = p[0];
+      if (s.mat[i] < 0 || s.speed[i] < 10 / 3.6) continue;
+      /* the course over +-0.1 s */
+      while (s.t[a] < s.t[i] - 0.1001) a++;
+      while (b < s.d.length - 1 && s.t[b + 1] <= s.t[i] + 0.1001) b++;
+      if (a >= i || b <= i) continue;
+      const tx = s.x[b] - s.x[a], ty = s.y[b] - s.y[a], len = Math.hypot(tx, ty), j = Math.floor(p[0]);
+      /* reversing, or across the track */
+      if (!(len > 0) || (tx * f.ny[j] - ty * f.nx[j]) / len < 0.77) continue;
+      /* a car turning much faster or slower than its path is sliding: the wheels aren't where they seem */
+      let turn = Math.atan2(s.y[b] - s.y[i], s.x[b] - s.x[i]) - Math.atan2(s.y[i] - s.y[a], s.x[i] - s.x[a]);
+      turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
+      if (Math.abs(s.yaw[i] - turn / ((s.t[b] - s.t[a]) / 2)) > 0.6) continue;
+      ok[k] = 1;
+    }
+    return { src, at, off, ok };
+  }
+  /* where the cars usually are at each station: the median over laps of their offset on tarmac */
+  function usualLine(f, laps) {
+    const at = Array.from({ length: f.n }, () => []);
+    for (const l of laps) {
+      let last = -1;
+      for (let k = 0; k < l.at.length; k++) {
+        const i = Math.floor(l.at[k]);
+        if (i !== last && l.ok[k] && isTarmac(l.src.s.mat[l.src.n0 + k])) { at[i].push(l.off[k]); last = i; }
+      }
+    }
+    const out = new Float64Array(f.n).fill(NaN);
+    for (let i = 0; i < f.n; i++) if (at[i].length) out[i] = median(at[i]);
+    /* stations nobody crossed on tarmac take the nearest one that was */
+    for (const dir of [1, -1]) {
+      for (let q = 0, v = NaN; q < 2 * f.n; q++) {
+        const i = (((dir * q) % f.n) + f.n) % f.n;
+        if (!Number.isNaN(out[i])) v = out[i]; else if (dir < 0 || q < f.n) out[i] = v;
+      }
+    }
+    return out;
+  }
+  /* one lap's measurements of an edge: {i station, v metres left, paint}; side 0 left, 1 right */
+  function lapCandidates(l, usual, painted) {
+    const s = l.src.s, n0 = l.src.n0, n = l.at.length, out = [[], []];
+    const usualAt = (k) => usual[Math.floor(l.at[k])];
+    /* a measurement on the wrong side of where the cars run is a kerb met from outside, or other paint */
+    const add = (side, k, v, paint) => {
+      const u = usualAt(k), beyond = side ? u - v : v - u;
+      if (beyond > -0.3 && beyond < 16) out[side].push({ i: l.at[k], v, paint });
+    };
+    /* which side of the track a point on the centre line of the car is */
+    const sideOf = (a, b, v) => {
+      let seen = 0;
+      if (s.kerb) {
+        for (let i = n0 + a; i >= 0 && s.t[i] >= s.t[n0 + a] - 1; i--) seen |= s.kerb[i];
+        for (let i = n0 + a; i < s.d.length && s.t[i] <= s.t[n0 + b] + 1; i++) seen |= s.kerb[i];
+      }
+      if (seen === 1 || seen === 2) return seen - 1;
+      const gap = v - usualAt(a);
+      return Math.abs(gap) >= 2 ? (gap > 0 ? 0 : 1) : null;
+    };
+    if (painted) {
+      for (const [a, b] of runs((k) => l.ok[k] && (s.mat[n0 + k] & 63) === PAINT, 0, n)) {
+        /* a line across the track, or a grid box, is crossed in a moment; an edge line is run along */
+        const span = s.d[n0 + b - 1] - s.d[n0 + a] + (b - a > 1 ? (s.d[n0 + b - 1] - s.d[n0 + a]) / (b - a - 1) : 0);
+        if (span < 1.5) continue;
+        const side = sideOf(a, b - 1, l.off[(a + b) >> 1]);
+        if (side !== null) for (let k = a; k < b; k++) add(side, k, l.off[k], true);
+      }
+    } else {
+      /* no paint: where tarmac gives way to kerb, grass or worse, or the other way */
+      for (let k = 1; k < n; k++) {
+        if (!l.ok[k] || !l.ok[k - 1]) continue;
+        const a = s.mat[n0 + k - 1], b = s.mat[n0 + k], out1 = (m) => m >= 11;
+        if (!(isTarmac(a) && out1(b)) && !(isTarmac(b) && out1(a))) continue;
+        const v = (l.off[k] + l.off[k - 1]) / 2, side = sideOf(k - 1, k, v);
+        /* once for the sample each side of the change, so that one crossing is enough */
+        if (side !== null) { add(side, k - 1, v, true); add(side, k, v, true); }
+      }
+    }
+    if (s.kerb) {
+      for (let k = 0; k < n; k++) {
+        const w = s.kerb[n0 + k];
+        if (l.ok[k] && (w === 1 || w === 2) && isTarmac(s.mat[n0 + k])) add(w - 1, k, l.off[k] + (w === 1 ? WHEEL_M : -WHEEL_M), false);
+      }
+    }
+    return out;
+  }
+  /* how far beyond the painted line a kerb contact puts the edge depends on the car and on how far over the wheel goes:
+   * where both were measured, take the typical difference out of the kerb contacts */
+  function calibrate(cands) {
+    const diff = [];
+    for (const side of [0, 1]) {
+      const painted = new Map(), kerbs = new Map();
+      for (const c of cands) for (const m of c[side]) {
+        const at = m.paint ? painted : kerbs, i = Math.floor(m.i);
+        if (!at.has(i)) at.set(i, []);
+        at.get(i).push(m.v);
+      }
+      for (const [i, v] of painted) if (kerbs.has(i)) diff.push((side ? -1 : 1) * (median(kerbs.get(i)) - median(v)));
+    }
+    if (diff.length < 15) return 0;
+    const by = Math.max(-0.2, Math.min(0.6, median(diff)));
+    for (const c of cands) c.forEach((list, side) => { for (const m of list) if (!m.paint) m.v -= side ? -by : by; });
+    return by;
+  }
+  const quantile = (v, q) => { const i = q * (v.length - 1), a = Math.floor(i); return v[a] + (v[Math.min(v.length - 1, a + 1)] - v[a]) * (i - a); };
+  /* one side of the track from every lap's measurements: a value per station and the laps behind it */
+  function edgeSide(f, cands, side) {
+    const n = f.n, at = Array.from({ length: n }, () => []), out = new Float64Array(n).fill(NaN), support = new Uint16Array(n);
+    cands.forEach((c, lap) => { for (const m of c[side]) at[Math.floor(m.i)].push({ v: m.v, paint: m.paint, lap }); });
+    const inward = side ? -1 : 1;
+    for (let i = 0; i < n; i++) {
+      const near = [];
+      for (let j = i - 2; j <= i + 2; j++) near.push(...at[(j + n) % n]);
+      if (near.length < 2) continue;
+      near.sort((a, b) => inward * (a.v - b.v));
+      /* groups that agree, innermost first: painted ones beat kerb contact, then more laps */
+      let best = null;
+      for (let a = 0, b = 1; b <= near.length; b++) {
+        if (b < near.length && inward * (near[b].v - near[b - 1].v) <= 0.6) continue;
+        const group = near.slice(a, b), paint = group.filter((m) => m.paint), laps = new Set(group.map((m) => m.lap)).size;
+        a = b;
+        const score = (paint.length > 1 ? 1000 : 0) + laps;
+        if (group.length > 1 && (!best || score > best.score)) best = { score, laps, group, paint };
+      }
+      if (!best) continue;
+      const of = best.paint.length > 1 ? best.paint : best.group;
+      const v = quantile(of.map((m) => inward * m.v).sort((a, b) => a - b), 0.5);
+      out[i] = inward * v; support[i] = best.laps;
+    }
+    return { out, support };
+  }
+  /* runs of measured stations round the lap; `joins` says whether the next measured one carries on from the last */
+  function pieces(v, joins) {
+    const n = v.length, have = [];
+    for (let i = 0; i < n; i++) if (!Number.isNaN(v[i])) have.push(i);
+    const out = [];
+    let cur = null;
+    have.forEach((i, q) => {
+      const p = have[q - 1];
+      if (cur && joins(v[p], v[i], i - p)) cur.push(i); else out.push((cur = [i]));
+    });
+    if (out.length > 1) {
+      const first = out[0][0], end = cur[cur.length - 1];
+      if (joins(v[end], v[first], first + n - end)) out[0] = out.pop().concat(out[0]);
+    }
+    return out;
+  }
+  function finishEdge(v, support) {
+    const n = v.length, joins = (a, b, gap) => gap <= 20 && Math.abs(b - a) <= 0.2 * gap + 0.5;
+    const out = new Float64Array(n).fill(NaN), all = pieces(v, joins);
+    /* a short stretch that steps away from the longer one next to it, on no more laps, is a wheel far over a kerb */
+    const size = (p) => ((p[p.length - 1] - p[0] + n) % n) + 1, backing = (p) => p.reduce((a, i) => a + support[i], 0) / p.length;
+    const odd = (p, q) => q && q !== p && size(q) > size(p) && backing(q) >= backing(p)
+      && [[p[0], q[q.length - 1]], [q[0], p[p.length - 1]]].some(([a, b]) => (a - b + n) % n <= 4 && Math.abs(v[a] - v[b]) > 0.7);
+    for (const [k, piece] of all.entries()) {
+      if (size(piece) < 15 && (odd(piece, all[(k + 1) % all.length]) || odd(piece, all[(k + all.length - 1) % all.length]))) continue;
+      const first = piece[0], len = ((piece[piece.length - 1] - first + n) % n) + 1;
+      /* a few metres on their own could be anything */
+      if (len < 4 || piece.length < 3) continue;
+      let full = new Float64Array(len);
+      for (let q = 0; q < piece.length; q++) {
+        const a = (piece[q] - first + n) % n, b = q + 1 < piece.length ? (piece[q + 1] - first + n) % n : a;
+        for (let k = a; k <= b; k++) full[k] = v[piece[q]] + (b > a ? (v[(first + b) % n] - v[piece[q]]) * (k - a) / (b - a) : 0);
+      }
+      const whole = len === n;
+      /* a running median first, so one measurement can't put a kink in the edge */
+      full = full.map((_, k) => {
+        const h = whole ? 4 : Math.min(4, k, len - 1 - k), near = [];
+        for (let j = k - h; j <= k + h; j++) near.push(full[(j + len) % len]);
+        return median(near);
+      });
+      for (let k = 0; k < len; k++) {
+        const h = whole ? 3 : Math.min(3, k, len - 1 - k);
+        let sum = 0;
+        for (let j = k - h; j <= k + h; j++) sum += full[(j + len) % len];
+        out[(first + k) % n] = sum / (2 * h + 1);
+      }
+    }
+    return out;
+  }
+  /* sources: [{s, n0, n1, shift}], every lap there is; shift puts its coordinates in the reference lap's frame.
+   * Returns offsets left of the reference line on its 1 m grid, NaN where not measured; null without surface data */
+  function trackEdges(ref, sources) {
+    const usable = sources.filter((q) => q.s.mat);
+    if (!usable.length) return null;
+    const f = lineFrame(ref), laps = usable.map((q) => placeLap(f, q)), usual = usualLine(f, laps);
+    const painted = usable.some((q) => q.s.mat.some((m) => m >= 0 && (m & 63) === PAINT));
+    const cands = laps.map((l) => lapCandidates(l, usual, painted));
+    const kerbShift = calibrate(cands);
+    const sides = [0, 1].map((side) => edgeSide(f, cands, side));
+    const [l, r] = sides;
+    for (let i = 0; i < f.n; i++) {
+      const width = l.out[i] - r.out[i];
+      if (width < 5 || width > 25) (l.support[i] < r.support[i] ? l : r).out[i] = NaN;
+    }
+    const [left, right] = sides.map((e) => {
+      const v = finishEdge(e.out, e.support), full = new Float64Array(ref.D.length);
+      full.set(v); full[f.n] = v[0];
+      return full;
+    });
+    const share = (v) => v.reduce((a, q) => a + (Number.isNaN(q) ? 0 : 1), 0) / v.length;
+    return { left, right, coverage: { left: share(left), right: share(right) }, painted, kerbShift };
+  }
+  /* the measurements themselves, per source, for checking one lap against the edges from the others */
+  function edgeCandidates(ref, sources) {
+    const usable = sources.filter((q) => q.s.mat), f = lineFrame(ref), laps = usable.map((q) => placeLap(f, q)), usual = usualLine(f, laps);
+    const painted = usable.some((q) => q.s.mat.some((m) => m >= 0 && (m & 63) === PAINT));
+    const cands = laps.map((l) => lapCandidates(l, usual, painted));
+    calibrate(cands);
+    return cands;
+  }
+  /* a point against the reference line: {i, offset}, or null if nowhere near; hint is a distance */
+  function onLine(ref, x, y, hint) {
+    const p = locate(lineFrame(ref), x, y, hint);
+    return p && { i: p[0], offset: p[1] };
+  }
+
   /* distances in [from, to] where a brake application of 0.1 s or more began */
   function brakeOnsets(P, fs, from, to) {
     return P.brakeRuns().filter(([a, b]) => b - a >= samples(0.1, fs)).map(([a]) => P.raw.d[a]).filter((d) => d >= from && d <= to);
@@ -800,7 +1055,7 @@
     return { laps: n, litres: (n + spare) * perLap };
   }
 
-  const Analysis = { cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
