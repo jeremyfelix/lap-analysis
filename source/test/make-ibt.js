@@ -19,14 +19,26 @@ function profile(layout, vmax, aLat, accel, decel) {
   return { k, v, L };
 }
 
+/* position and heading at every metre of the layout, made to close */
+function centreline(k) {
+  const pts = [{ x: 0, y: 0, h: 0 }];
+  for (const c of k) { const p = pts[pts.length - 1], mid = p.h + c / 2; pts.push({ x: p.x + Math.cos(mid), y: p.y + Math.sin(mid), h: p.h + c }); }
+  const end = pts[pts.length - 1], L = k.length;
+  return pts.map((p, i) => ({ x: p.x - end.x * i / L, y: p.y - end.y * i / L, h: p.h }));
+}
+
 /* opts: laps, hz, vmax, aLat, pace (per-lap speed factor), omit [names], recordCount, startDate, track, car, carPath,
- * mutate(row, {lap, s, L, i}) to inject pit road, stops, tows, incidents */
+ * mutate(row, {lap, s, L, i}) to inject pit road, stops, tows, incidents, refuelling,
+ * from: distance the recording starts at, before (negative) the first line crossing (-150),
+ * offset: metres the car runs to the left of the layout, a number or (distance in lap, lap) => number. With it, positions
+ * come from the layout itself (closing error spread round the lap), so every lap and file follows the same road */
 function makeIbt(layout, opts = {}) {
   const hz = opts.hz || 60, laps = opts.laps || 3, decel = 18, accel = 7;
   const { k, v, L } = profile(layout, opts.vmax || 65, opts.aLat || 18, accel, decel);
   const omit = new Set(opts.omit || []), vars = VARS.filter(([n]) => !omit.has(n));
   const rows = [];
-  let s = -150, t = 100, x = 0, y = 0, heading = 0, last = -1, lineT = null, pendingAt = null, pending = null, i = 0;
+  const road = opts.offset === undefined ? null : centreline(k);
+  let s = opts.from === undefined ? -150 : opts.from, t = 100, x = 0, y = 0, heading = 0, last = -1, lineT = null, pendingAt = null, pending = null, i = 0;
   const dt = 1 / hz;
   while (s < laps * L + 120) {
     const lapNo = Math.floor(s / L), at = ((s % L) + L) % L, m = Math.floor(at), f = at - m;
@@ -42,6 +54,11 @@ function makeIbt(layout, opts = {}) {
       Lat: 45 + y / 111195, Lon: 7 + x / (111195 * Math.cos(45 * Math.PI / 180)), FuelLevel: 40 - s / 2000, TrackTemp: opts.trackTemp || 30, TrackTempCrew: opts.trackTemp || 30,
       AirTemp: 20, WindVel: 2, WindDir: 1, PlayerCarMyIncidentCount: 0, LapLastLapTime: last, OnPitRoad: 0, PlayerTrackSurface: 3
     };
+    if (road) {
+      const o = typeof opts.offset === 'function' ? opts.offset(at, lapNo) : opts.offset, p = road[m], q = road[m + 1];
+      const h = p.h + (q.h - p.h) * f, px = p.x + (q.x - p.x) * f - Math.sin(h) * o, py = p.y + (q.y - p.y) * f + Math.cos(h) * o;
+      row.Lat = 45 + py / 111195; row.Lon = 7 + px / (111195 * Math.cos(45 * Math.PI / 180));
+    }
     if (opts.mutate) opts.mutate(row, { lap: lapNo, s, L, i });
     rows.push(row);
     const next = s + row.Speed * dt;

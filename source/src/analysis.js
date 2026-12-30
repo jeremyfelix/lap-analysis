@@ -44,6 +44,75 @@
     return out;
   }
 
+  /* ---------- gears and downshifts, straight from the stored samples ---------- */
+  /* the gear reads 0 for a moment during a shift: neutral for half a second or less keeps the gear before it */
+  function cleanGear(s) {
+    if (!s.gear) return null;
+    const out = Int8Array.from(s.gear), m = out.length;
+    for (let a = 1; a < m; a++) {
+      if (out[a] !== 0 || out[a - 1] === 0) continue;
+      let b = a;
+      while (b < m && out[b] === 0) b++;
+      if (s.t[Math.min(b, m - 1)] - s.t[a] <= 0.5) out.fill(out[a - 1], a, b);
+      a = b - 1;
+    }
+    return out;
+  }
+  /* estimated cornering load in g: speed x how fast the line driven turns, between the 0.15 s before and after.
+   * The yaw rate would also count the car rotating on the spot in a slide. Without GPS the line itself comes from the yaw rate. */
+  const loads = new WeakMap();
+  function corneringG(s) {
+    let out = loads.get(s);
+    if (out) return out;
+    const m = s.d.length, { t, x, y } = s, W = 0.1501;
+    out = new Float64Array(m);
+    for (let i = 0, a = 0, b = 0; i < m; i++) {
+      while (t[a] < t[i] - W) a++;
+      while (b < m - 1 && t[b + 1] <= t[i] + W) b++;
+      const time = (t[b] - t[a]) / 2;
+      if (a === i || b === i || !(time > 0)) continue;
+      let turn = Math.atan2(y[b] - y[i], x[b] - x[i]) - Math.atan2(y[i] - y[a], x[i] - x[a]);
+      turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
+      out[i] = Math.abs(s.speed[i] * turn / time) / 9.81;
+    }
+    loads.set(s, out);
+    return out;
+  }
+  /* every move down to a lower forward gear within the lap itself, at the first sample in the new gear */
+  function downshifts(lap) {
+    const s = lap.s, gear = cleanGear(s);
+    if (!gear) return [];
+    const g = corneringG(s), out = [];
+    for (let i = Math.max(1, lap.n0); i <= lap.n1; i++) {
+      const from = gear[i - 1], to = gear[i], speed = s.speed[i] * 3.6;
+      if (to < 1 || to >= from || speed < 20) continue;
+      out.push({ m: s.d[i], t: s.t[i], from, to, speed, steer: s.steer ? s.steer[i] * (180 / Math.PI) : null, brake: s.brk[i] * 100, g: g[i] });
+    }
+    return out;
+  }
+  /* what the car can do in a corner: the 95th percentile of the load over these laps, leaving out the straights */
+  function corneringLimit(laps) {
+    const v = [];
+    for (const lap of laps) {
+      const s = lap.s, g = corneringG(s);
+      for (let i = lap.n0; i <= lap.n1; i++) if (g[i] > 0.3 && s.speed[i] * 3.6 > 20) v.push(g[i]);
+    }
+    if (!v.length) return null;
+    return Float64Array.from(v).sort()[Math.floor(0.95 * (v.length - 1))];
+  }
+  /* turning: at least this share of the limit */
+  const TURNING_SHARE = 0.5;
+  function classifyShift(shift, limit) {
+    if (limit === null || !(shift.g >= TURNING_SHARE * limit)) return null;
+    return shift.brake > 5 ? 'turning-braking' : 'turning';
+  }
+  /* the corner a point leads into: the first whose exit is at or after it, round the lap */
+  function cornerAfter(m, turns, L) {
+    let pick = -1, near = Infinity;
+    turns.forEach((t, i) => { const gap = (((t.exit - m) % L) + L) % L; if (gap < near) { near = gap; pick = i; } });
+    return pick;
+  }
+
   /* ---------- per-lap preparation ---------- */
   function prepare(lap, L) {
     const s = lap.s, m = s.d.length, n0 = lap.n0, n1 = lap.n1;
@@ -62,6 +131,8 @@
       for (let i = from; i <= to; i++) if (!idx.length || s.d[i] - xd[xd.length - 1] > 1e-6) { idx.push(i); xd.push(s.d[i]); }
       return { idx, xd };
     };
+    /* an incomplete lap has values only over what it covers */
+    const lo = lap.partial ? lap.from - 1e-6 : -Infinity, hi = lap.partial ? lap.to + 1e-6 : Infinity;
     const core = nodes(Math.max(0, n0 - 1), Math.min(m - 1, n1 + 1)), all = nodes(0, m - 1);
     const grid = {};
     for (const k of Object.keys(src)) {
@@ -70,6 +141,7 @@
       let j = 0;
       for (let q = 0; q < D.length; q++) {
         const x = D[q];
+        if (x < lo || x > hi) { out[q] = NaN; continue; }
         while (j < core.xd.length - 2 && core.xd[j + 1] < x) j++;
         const a = core.xd[j], b = core.xd[j + 1];
         const f = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a);
@@ -78,7 +150,14 @@
       grid[k] = out;
     }
     if (grid.gear) for (let q = 0; q < D.length; q++) grid.gear[q] = roundEven(grid.gear[q]);
-    grid.t[0] = 0; grid.t[D.length - 1] = lap.computed;
+    /* the gear as it was at each metre, never a value between two gears */
+    const gear = cleanGear(s);
+    grid.gearStep = gear && new Float64Array(D.length);
+    if (gear) for (let q = 0, j = core.idx[0]; q < D.length; q++) {
+      while (j < n1 && s.d[j + 1] <= D[q]) j++;
+      grid.gearStep[q] = D[q] < lo || D[q] > hi ? NaN : gear[j];
+    }
+    if (!lap.partial) { grid.t[0] = 0; grid.t[D.length - 1] = lap.computed; } else if (lap.from === 0) grid.t[0] = 0;
 
     const whole = {};
     const val = (k, d) => {
@@ -169,9 +248,54 @@
   }
 
   /* ---------- automatic corner detection ---------- */
-  function detectCorners(ref) {
-    const L = ref.L, c = refCurvature(ref), N = Math.max(8, ref.D.length - 1);
+  /* curvature of the line driven: how far its direction turns between the 12 m before and after each metre */
+  function pathCurvature(ref) {
+    const n = ref.D.length - 1, H = 12, { x, y } = ref.grid;
+    /* past either end, carry on from the other: the two ends need not meet exactly */
+    const at = (v, j) => (j < 0 ? v[j + n] - (v[n] - v[0]) : j > n ? v[j - n] + (v[n] - v[0]) : v[j]);
+    return Float64Array.from({ length: n }, (_, i) => {
+      let turn = Math.atan2(at(y, i + H) - y[i], at(x, i + H) - x[i]) - Math.atan2(y[i] - at(y, i - H), x[i] - at(x, i - H));
+      turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
+      return turn / H;
+    });
+  }
+  /* A slide and its catch make the yaw rate drop or reverse for a moment in mid-corner, which would cut the corner
+   * in two. Where the yaw rate stops showing a bend for a short stretch but the line driven carries straight on
+   * turning, and the two clearly disagree, take the curvature from the line there, blended at the edges.
+   * slid marks the metres taken wholly from the line: a corner is not split in two there either. */
+  function mendSlides(c, ref, TH) {
+    const path = pathCurvature(ref), n = path.length, MARGIN = 15, BLEND = 8, wrap = (i) => ((i % n) + n) % n;
+    const weight = new Float64Array(n);
+    for (const sg of [1, -1]) {
+      const bent = (i) => c[wrap(i)] * sg > TH;
+      let first = 0;
+      while (first < n && !bent(first)) first++;
+      for (let i = first + 1; i < first + n; i++) {
+        if (bent(i)) continue;
+        let e = i, carries = true, apart = 0;
+        for (; !bent(e) && e < first + n; e++) {
+          const k = path[wrap(e)] * sg;
+          if (k <= TH) carries = false;
+          apart = Math.max(apart, k - c[wrap(e)] * sg);
+        }
+        if (carries && e - i <= 60 && apart > 0.004) {
+          for (let j = i - MARGIN - BLEND; j < e + MARGIN + BLEND; j++) {
+            const out = Math.max(i - MARGIN - j, j - (e - 1) - MARGIN, 0);
+            weight[wrap(j)] = Math.max(weight[wrap(j)], 1 - out / BLEND);
+          }
+        }
+        i = e;
+      }
+    }
+    const curv = c.slice();
+    for (let i = 0; i < n; i++) if (weight[i] > 0) curv[i] += weight[i] * (path[i] - c[i]);
+    return { curv, slid: Array.from(weight, (w) => w === 1) };
+  }
+  /* gps: the reference lap's x and y are positions, not a path worked out from the yaw rate itself */
+  function detectCorners(ref, gps) {
+    const L = ref.L, N = Math.max(8, ref.D.length - 1);
     const TH = 1 / 700;
+    const yawCurv = refCurvature(ref), { curv: c, slid } = gps === false || ref.D.length < 50 ? { curv: yawCurv, slid: [] } : mendSlides(yawCurv, ref, TH);
     let start = 0;
     for (let i = 0; i < N; i++) if (Math.abs(c[i]) < Math.abs(c[start])) start = i;
     const at = (j) => c[(start + j) % N];
@@ -203,7 +327,7 @@
       const left = k.slice(), right = k.slice();
       for (let i = 1; i < k.length; i++) left[i] = Math.max(left[i - 1], k[i]);
       for (let i = k.length - 2; i >= 0; i--) right[i] = Math.max(right[i + 1], k[i]);
-      for (let i = 50; i < k.length - 50; i++) { const ratio = k[i] / Math.min(left[i], right[i]); if (ratio < best) { best = ratio; cut = r.s + i; } }
+      for (let i = 50; i < k.length - 50; i++) { if (slid[(start + r.s + i) % N]) continue; const ratio = k[i] / Math.min(left[i], right[i]); if (ratio < best) { best = ratio; cut = r.s + i; } }
       if (cut < 0) split.push(r); else work.unshift({ s: r.s, e: cut, sg: r.sg }, { s: cut, e: r.e, sg: r.sg });
     }
     for (const r of split) {
@@ -486,7 +610,7 @@
       turns = turnInfo(profile.turns, ref.prep);
       segments = profile.segments.map((s) => Object.assign({}, s));
     } else {
-      const det = detectCorners(ref.prep);
+      const det = detectCorners(ref.prep, ref.gps);
       turns = turnInfo(det.corners, ref.prep, det.curv).map((t, i) => Object.assign(t, { name: det.corners[i].name }));
       segments = buildSegments(laps.map((l) => l.prep), det.corners, L);
     }
@@ -530,7 +654,153 @@
     };
   }
 
-  const Analysis = { interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  /* ---------- racing line ---------- */
+  /* metres of Q to the left of P at each grid point; shift puts Q's coordinates in P's frame */
+  function lineOffset(P, Q, shift) {
+    const { x, y } = P.grid, n = P.D.length, out = new Float64Array(n);
+    /* left normal of P's tangent over +-3 m, one-sided at the ends; null where the car barely moved */
+    const normal = (i) => {
+      let a = Math.max(0, i - 3), b = Math.min(n - 1, i + 3);
+      if (Number.isNaN(x[a])) a = i;
+      if (Number.isNaN(x[b])) b = i;
+      const tx = x[b] - x[a], ty = y[b] - y[a], len = Math.hypot(tx, ty);
+      return len > 0.5 ? [-ty / len, tx / len] : null;
+    };
+    let last = null;
+    for (let i = 0; i < n && !last; i++) last = normal(i);
+    if (!last) return out.map((_, i) => 0 * (Q.grid.x[i] - x[i]));
+    for (let i = 0; i < n; i++) {
+      last = normal(i) || last;
+      out[i] = (Q.grid.x[i] + shift.x - x[i]) * last[0] + (Q.grid.y[i] + shift.y - y[i]) * last[1];
+    }
+    return out;
+  }
+  /* metres to add to one session's coordinates to express them in another's; null if that can't be known */
+  function originShift(from, to) {
+    if (from.id === to.id) return { x: 0, y: 0 };
+    const a = from.origin, b = to.origin;
+    if (!a || !b) return null;
+    const R = 6371000, rad = Math.PI / 180;
+    return { x: (a.lon - b.lon) * rad * R * Math.cos(b.lat * rad), y: (a.lat - b.lat) * rad * R };
+  }
+  /* distances in [from, to] where a brake application of 0.1 s or more began */
+  function brakeOnsets(P, fs, from, to) {
+    return P.brakeRuns().filter(([a, b]) => b - a >= samples(0.1, fs)).map(([a]) => P.raw.d[a]).filter((d) => d >= from && d <= to);
+  }
+  /* how fast Q is losing time to P, in s per 100 m over about +-half metres; negative where Q gains */
+  function gainRate(P, Q, half) {
+    const w = half || 15, D = P.D, n = D.length, out = new Float64Array(n);
+    const has = (i) => Number.isFinite(Q.grid.t[i] - P.grid.t[i]);
+    for (let i = 0; i < n; i++) {
+      if (!has(i)) { out[i] = NaN; continue; }
+      let a = Math.max(0, i - w), b = Math.min(n - 1, i + w);
+      /* the window stops where either lap's data does */
+      while (!has(a)) a++;
+      while (!has(b)) b--;
+      out[i] = b > a ? 100 * ((Q.grid.t[b] - P.grid.t[b]) - (Q.grid.t[a] - P.grid.t[a])) / (D[b] - D[a]) : 0;
+    }
+    return out;
+  }
+
+  /* ---------- an incomplete lap against a finished analysis ---------- */
+  /* segment times and corner metrics only where it covers all the ground they are measured over, else null */
+  function partialMetrics(result, P, fs) {
+    const { L } = P, { from, to } = P.lap, d = P.raw.d;
+    /* ground beyond the line counts where the recording runs on across it */
+    const covers = (a, b) => (a < 0 ? from === 0 && d[0] <= a : from <= a) && (b > L ? to === L && d[d.length - 1] >= b : to >= b);
+    const turns = {};
+    for (const t of result.turns) {
+      const a = Math.min(t.win[0], t.bw ? t.bw[0] : t.win[0]), b = Math.max(t.exit, t.win[1]);
+      turns[t.name] = covers(a, b) ? turnMetrics(P, t, fs) : null;
+    }
+    return { segments: result.segments.map((s) => (covers(s.start, s.end) ? { time: P.time(s.end) - P.time(s.start) } : null)), turns };
+  }
+
+  /* ---------- consistency over several laps ---------- */
+  function median(v) {
+    if (!v.length) return null;
+    const s = v.slice().sort((a, b) => a - b), m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+  function sampleSd(v) {
+    if (v.length < 3) return null;
+    const mean = v.reduce((a, b) => a + b, 0) / v.length;
+    return Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (v.length - 1));
+  }
+  const spread = (v) => ({ n: v.length, median: median(v), sd: sampleSd(v) });
+  function consistency(result, ids, L) {
+    const segments = result.segments.map((s, i) => {
+      const v = ids.map((id) => result.perLap[id].segments[i].time);
+      const best = v.length ? Math.min(...v) : null, st = spread(v);
+      return Object.assign(st, { best, loss: v.length ? st.median - best : null });
+    });
+    const corners = result.turns.map((t) => {
+      const of = (get) => ids.map((id) => get(result.perLap[id].turns[t.name])).filter((v) => v !== null);
+      /* a distance that may be either side of the line: measure it from the apex, then put it back */
+      const along = (key) => {
+        const st = spread(of((m) => (m[key] === null ? null : (((m[key] - t.apex) % L) + L * 1.5) % L - L / 2)));
+        if (st.n) st.median = (((t.apex + st.median) % L) + L) % L;
+        return st;
+      };
+      return {
+        board: spread(of((m) => brakeBoard(t, m, L))), turn_in_m: along('turn_in_m'), min_speed_kmh: spread(of((m) => m.min_speed_kmh)),
+        throttle_pickup_m: along('throttle_pickup_m'), exit_speed_kmh: spread(of((m) => m.exit_speed_kmh))
+      };
+    });
+    return { segments, corners };
+  }
+
+  /* ---------- stints and fuel ---------- */
+  const offTrack = (l) => l.flags.pit || l.flags.stop || l.flags.reset;
+  const fuelValid = (l) => !offTrack(l) && l.cond.fuelUsed !== null && l.cond.fuelUsed > 0.001;
+  /* Theil-Sen: the median of the slopes between every pair of points */
+  function slope(points) {
+    const v = [];
+    for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) v.push((points[j][1] - points[i][1]) / (points[j][0] - points[i][0]));
+    return median(v);
+  }
+  /* the laps of one session, in order */
+  function stints(laps) {
+    const clean = (l) => !offTrack(l) && !l.incidents.length;
+    const limit = Math.min(...laps.filter(clean).map((l) => l.official)) * PACE_SLOW;
+    const groups = [];
+    let cur = null, prev = null;
+    for (const l of laps) {
+      if (l.flags.pit || l.flags.reset) { cur = null; continue; }
+      const c = l.cond, p = prev && prev.cond;
+      const refuelled = !!cur && c.fuelStart !== null && p.fuelStart !== null && c.fuelStart > p.fuelStart - p.fuelUsed + 0.3;
+      if (!cur || l.num !== prev.num + 1 || refuelled) groups.push((cur = []));
+      cur.push(l); prev = l;
+    }
+    return groups.map((g) => {
+      const use = fuelUse(g), pace = g.filter((l) => clean(l) && l.official <= limit);
+      return {
+        laps: g, fuelStart: g[0].cond.fuelStart, perLap: use && use.mean, pace,
+        typical: median(pace.map((l) => l.official)),
+        trend: pace.length < 5 ? null : slope(pace.map((l) => [g.indexOf(l), l.official]))
+      };
+    });
+  }
+  function fuelUse(laps) {
+    const v = laps.filter(fuelValid).map((l) => l.cond.fuelUsed);
+    return v.length ? { n: v.length, mean: v.reduce((a, b) => a + b, 0) / v.length, min: Math.min(...v), max: Math.max(...v) } : null;
+  }
+  /* race length in laps, or in minutes with a lap time: the lap in progress at the end has to be finished */
+  function fuelPlan({ laps, minutes, lapTime, perLap, margin }) {
+    const pos = (v) => Number.isFinite(v) && v > 0, spare = margin === undefined ? 0 : margin;
+    if (!pos(perLap) || !(Number.isFinite(spare) && spare >= 0)) return null;
+    let n;
+    if (minutes !== undefined && minutes !== null) {
+      if (!pos(minutes) || !pos(lapTime)) return null;
+      n = Math.ceil(minutes * 60 / lapTime - 1e-9);
+    } else {
+      if (!pos(laps)) return null;
+      n = Math.ceil(laps);
+    }
+    return { laps: n, litres: (n + spare) * perLap };
+  }
+
+  const Analysis = { cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
