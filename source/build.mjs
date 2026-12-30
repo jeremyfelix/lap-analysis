@@ -12,7 +12,9 @@ const inline = (s) => s.replace(/<\/(script|style)/gi, '<\\/$1').trimEnd();
 const parts = {
   CSS: src('style.css'),
   D3_LICENSE: '/*! D3 v7.9.2\n' + src('vendor/d3.LICENSE').replace(/\*\//g, '* /') + '*/',
-  D3: src('vendor/d3.min.js'), IBT: src('ibt.js'), ANALYSIS: src('analysis.js'), STORE: src('store.js'), UI: src('ui.js'), MAPVIEW: src('mapview.js')
+  D3: src('vendor/d3.min.js'),
+  FZSTD_LICENSE: '/*! fzstd v0.1.1\n' + src('vendor/fzstd.LICENSE').replace(/\*\//g, '* /') + '*/',
+  FZSTD: src('vendor/fzstd.min.js'), UNPACK: src('unpack.js'), IBT: src('ibt.js'), ANALYSIS: src('analysis.js'), STORE: src('store.js'), UI: src('ui.js'), MAPVIEW: src('mapview.js')
 };
 const html = src('index.template.html').replace(/\/\*\{\{(\w+)\}\}\*\//g, (_, k) => {
   if (!(k in parts)) throw new Error('unknown placeholder ' + k);

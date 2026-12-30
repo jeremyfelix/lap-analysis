@@ -344,7 +344,34 @@
     };
   }
 
-  const IBT = { parse, readHeader, sessionInfo, fileNameStart, IbtError, PAD_M };
+  /* every recording in a file, plain or compressed, reported one at a time through emit:
+   * {type: 'item', i, name}, {type: 'progress', i, f}, then {type: 'session', i, session} or {type: 'fail', i, message} */
+  async function importAll(file, fileName, emit, transfer) {
+    const Unpack = root.Unpack || require('./unpack.js');
+    const message = (e) => (e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + ((e && e.message) || e) + ').');
+    let i = 0;
+    for await (const item of Unpack.recordings(file, fileName)) {
+      const name = Unpack.baseName(item.name) || fileName;
+      emit({ type: 'item', i, name: item.name });
+      try {
+        let last = 0, from = 0, share = 1;
+        const progress = (f) => { const at = from + share * f; if (at - last > 0.02 || at === 1) { last = at; emit({ type: 'progress', i, f: at }); } };
+        const data = await item.open((f) => progress(f * 0.5));
+        /* unpacking took the first half of the bar */
+        if (data !== file) { from = 0.5; share = 0.5; }
+        const session = await parse(data, { name, onProgress: progress });
+        session.fileName = name;
+        const buffers = [];
+        if (transfer) for (const l of [...session.laps, ...session.partials]) for (const a of Object.values(l.s)) if (a) buffers.push(a.buffer);
+        emit({ type: 'session', i, session }, buffers);
+      } catch (e) {
+        emit({ type: 'fail', i, message: message(e) });
+      }
+      i++;
+    }
+  }
+
+  const IBT = { importAll, parse, readHeader, sessionInfo, fileNameStart, IbtError, PAD_M };
   root.IBT = IBT;
   if (typeof module !== 'undefined' && module.exports) module.exports = IBT;
 
@@ -353,13 +380,10 @@
     root.onmessage = async (ev) => {
       const { job, file, name } = ev.data;
       try {
-        let last = 0;
-        const session = await parse(file, { name, onProgress: (f) => { if (f - last > 0.02 || f === 1) { last = f; root.postMessage({ job, progress: f }); } } });
-        const buffers = [];
-        for (const l of [...session.laps, ...session.partials]) for (const a of Object.values(l.s)) if (a) buffers.push(a.buffer);
-        root.postMessage({ job, session }, buffers);
+        await importAll(file, name, (m, buffers) => root.postMessage(Object.assign({ job }, m), buffers || []), true);
+        root.postMessage({ job, type: 'done' });
       } catch (e) {
-        root.postMessage({ job, error: e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + (e && e.message || e) + ').' });
+        root.postMessage({ job, type: 'error', message: e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + (e && e.message || e) + ').' });
       }
     };
   }

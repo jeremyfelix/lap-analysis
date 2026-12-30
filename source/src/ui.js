@@ -1187,63 +1187,92 @@
   /* ---------- import ---------- */
   let worker = null, workerBroken = false, jobSeq = 0, chain = Promise.resolve();
   function makeWorker() {
-    const blob = new Blob([$('ibt-src').textContent], { type: 'text/javascript' });
+    const blob = new Blob(['fzstd-src', 'unpack-src', 'ibt-src'].map((id) => $(id).textContent + ';\n'), { type: 'text/javascript' });
     const url = URL.createObjectURL(blob);
     return new Worker(url);
   }
-  async function parseInPage(file, onProgress) { return IBT.parse(file, { name: file.name, onProgress }); }
-  function parseFile(file, onProgress) {
+  const readInPage = (file, on) => IBT.importAll(file, file.name, on);
+  /* on() hears about each recording in the file as it comes: see IBT.importAll */
+  function readFile(file, on) {
     if (!workerBroken && !worker) { try { worker = makeWorker(); } catch (e) { workerBroken = true; } }
-    if (workerBroken) return parseInPage(file, onProgress);
+    if (workerBroken) return readInPage(file, on);
     return new Promise((ok, no) => {
       const job = ++jobSeq;
       let heard = false;
       worker.onmessage = (ev) => {
         if (ev.data.job !== job) return;
         heard = true;
-        if (ev.data.progress !== undefined) onProgress(ev.data.progress);
-        else if (ev.data.error) no(new IBT.IbtError(ev.data.error));
-        else ok(ev.data.session);
+        if (ev.data.type === 'done') ok();
+        else if (ev.data.type === 'error') no(new IBT.IbtError(ev.data.message));
+        else on(ev.data);
       };
       worker.onerror = (ev) => {
         ev.preventDefault();
         worker.terminate(); worker = null;
         /* a worker that never answered cannot run here at all: read in the page instead */
-        if (!heard) { workerBroken = true; parseInPage(file, onProgress).then(ok, no); } else no(new Error('the file reader stopped'));
+        if (!heard) { workerBroken = true; readInPage(file, on).then(ok, no); } else no(new Error('the file reader stopped'));
       };
       worker.postMessage({ job, file, name: file.name });
     });
   }
 
+  /* a line in the import list */
+  function jobRow(name) {
+    const bar = h('progress', { max: 1, value: 0, 'aria-label': 'Reading ' + name });
+    const label = h('span', { class: 'job-name', text: name }), msg = h('span', { class: 'job-msg', text: 'Waiting' });
+    const el = h('div', { class: 'job' }, label, bar, msg);
+    return {
+      el,
+      rename(n) { label.textContent = n; bar.setAttribute('aria-label', 'Reading ' + n); },
+      progress(f) { bar.value = f; },
+      reading() { msg.textContent = 'Reading'; },
+      ok(text) { msg.textContent = text; el.classList.add('done'); bar.value = 1; },
+      fail(text) { msg.textContent = text; el.classList.add('failed'); bar.hidden = true; }
+    };
+  }
   function importFiles(files) {
     for (const file of files) {
-      const bar = h('progress', { max: 1, value: 0, 'aria-label': 'Reading ' + file.name });
-      const msg = h('span', { class: 'job-msg', text: 'Waiting' });
-      const row = h('div', { class: 'job' }, h('span', { class: 'job-name', text: file.name }), bar, msg);
-      $('jobs').append(row);
+      const row = jobRow(file.name);
+      $('jobs').append(row.el);
       $('jobs-card').hidden = false;
-      chain = chain.then(() => importOne(file, row, bar, msg));
+      chain = chain.then(() => importOne(file, row));
     }
   }
-  async function importOne(file, row, bar, msg) {
+  const failure = (e) => (e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + ((e && e.message) || e) + ').');
+  async function addSession(s, row) {
     try {
-      msg.textContent = 'Reading';
-      const s = await parseFile(file, (f) => { bar.value = f; });
       const again = sessions.has(s.id);
-      s.fileName = file.name;
       sessions.set(s.id, s);
       dataRev++;
       setGroup(s, true);
       await store.putSession(s);
       await savePrefs();
       render();
-      msg.textContent = (again ? 'Already imported: replaced. ' : 'Imported. ') + s.laps.length + ' complete lap' + (s.laps.length === 1 ? '' : 's') + '. ' + s.warnings.join(' ');
-      row.classList.add('done');
-      bar.value = 1;
+      row.ok((again ? 'Already imported: replaced. ' : 'Imported. ') + s.laps.length + ' complete lap' + (s.laps.length === 1 ? '' : 's') + '. ' + s.warnings.join(' '));
     } catch (e) {
-      msg.textContent = e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + ((e && e.message) || e) + ').';
-      row.classList.add('failed');
-      bar.hidden = true;
+      row.fail(failure(e));
+    }
+  }
+  /* one row per recording found in the file; the first takes the file's own row */
+  async function importOne(file, first) {
+    const rows = [first];
+    let row = first, stored = Promise.resolve();
+    try {
+      first.reading();
+      await readFile(file, (m) => {
+        if (m.type === 'item') {
+          if (m.i) { const next = jobRow(m.name); row.el.after(next.el); row = rows[m.i] = next; next.reading(); }
+          row.rename(m.name);
+        } else if (m.type === 'progress') rows[m.i].progress(m.f);
+        else if (m.type === 'fail') rows[m.i].fail(m.message);
+        else { const at = rows[m.i]; stored = stored.then(() => addSession(m.session, at)); }
+      });
+      await stored;
+    } catch (e) {
+      await stored;
+      /* a fault in the archive itself: on the recording being read, or on a line of its own */
+      if (row.el.matches('.done, .failed')) { const next = jobRow(file.name); row.el.after(next.el); row = next; }
+      row.fail(failure(e));
     }
   }
 
@@ -1251,6 +1280,8 @@
   function wire() {
     const input = $('file');
     for (const b of document.querySelectorAll('.import')) b.onclick = () => input.click();
+    /* iOS greys out files whose extension it doesn't know, .ibt and .zst among them: let anything be picked there */
+    if (/iPad|iPhone|iPod/.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1)) input.removeAttribute('accept');
     input.onchange = () => { importFiles([...input.files]); input.value = ''; };
     let depth = 0;
     const hasFiles = (e) => e.dataTransfer && [...e.dataTransfer.types].includes('Files');

@@ -8,7 +8,11 @@ Offline lap telemetry for iRacing `.ibt` files. One HTML file; nothing is sent a
 - Windows and Linux: open `lap-analysis.html` in Chrome, Edge or Firefox.
 
 ## Import
-Use the button or drop `.ibt` files on the window. iRacing writes them to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it.
+Use the button or drop files on the window. iRacing writes `.ibt` files to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it, however it was compressed.
+
+Compressed files can be imported as they are: `.zip` (stored, deflate or zstd; zip64), `.gz`, `.zst`, and `.tar`, `.tar.gz` or `.tar.zst`. A file is recognised by its first bytes, not its name. An archive with several `.ibt` files, in any folders, gets a line for each, and a bad one doesn't stop the rest; other entries are ignored. Everything is unpacked on this computer, one recording at a time, and sizes and checksums are checked where the file has them.
+
+Not supported: `.7z`, `.rar`, `.xz` and `.bz2`; encrypted zips; archives inside archives; zstd with a dictionary or a window over 128 MB (`--long`); more than 2 GB from one recording. Unpacking `.zip` and `.gz` needs a browser with `DecompressionStream` (current Chrome, Edge, Firefox and Safari have it), and browsers can't open a `.gz` made by joining several together.
 
 ## Sessions
 Imported sessions, at the top or left of the page, lists everything you have imported, grouped by track then car, or by car then track. Choose a track and car to analyse it, or a session to jump to its laps. Each session shows its number of complete laps and the fastest ticked one. Laps with incidents start unticked; tick Include laps with incidents to start those within 3% of the best ticked. Laps you tick or untick by hand stay that way. Remove all, at the bottom of the list, deletes every session.
@@ -32,6 +36,7 @@ From the `source` folder (output goes to `source/dist`):
     python3 test/browser.py  # needs Playwright for Python and the sample files
     python3 test/navigator.py  # session navigator; needs Playwright for Python, uses synthetic files
     python3 test/views.py  # racing lines, map colour, consistency and fuel; same needs
+    python3 test/compressed.py  # zip, gz, zst and tar import; same needs
 
 ## Limits
 - Lap times, ticks, the reference lap, segments, consistency and fuel use complete laps only, from one start/finish crossing to the next.
