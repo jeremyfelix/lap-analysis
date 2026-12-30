@@ -138,6 +138,7 @@
     });
 
     const option = (v, text) => { const o = document.createElement('option'); o.value = v; o.textContent = text; return o; };
+    for (const el of [corner, $('mv-prev'), $('mv-next')]) el.hidden = !cfg.corners.length;
     corner.replaceChildren(option('', 'Whole lap'), ...cfg.corners.map((c, i) => option(i, c.label)));
     const choose = (i) => {
       corner.value = i < 0 ? '' : i;

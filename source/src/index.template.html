@@ -64,6 +64,8 @@
 
       <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps. Laps with incidents start unticked.</p>
 
+      <p class="card" id="bare" hidden>No complete laps for this track and car yet. The traces can compare the incomplete ones; import a recording with a complete lap to get corners, segments and best times.</p>
+
       <section class="card" id="traces-card">
         <h2>Lap traces</h2>
         <div class="controls">
@@ -80,9 +82,11 @@
         <div class="traces" id="traces"></div>
         <p class="note" id="line-note"></p>
         <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
+        <div id="pair-segments-wrap">
         <h3>Segment times, lap A against lap B</h3>
         <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
         <p class="note">Negative (tinted as good) means lap B was faster. Rows in the zoomed part of the traces are highlighted.</p>
+        </div>
         <div id="pair-corners-wrap">
           <h3>Corner by corner, lap A against lap B</h3>
           <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics of laps A and B"><table class="data pair" id="pair-corners"></table></div>
@@ -168,7 +172,7 @@
           <dt>Trend</dt><dd>The median slope between every pair of pace laps in a stint (Theil–Sen).</dd>
           <dt>Race fuel</dt><dd>Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
           <dt>Compressed files</dt><dd>.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
-          <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them.</dd>
+          <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
           <dt>Slides</dt><dd>Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
           <dt>Downshift</dt><dd>A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
           <dt>Cornering (estimated)</dt><dd>Speed times how fast the direction of travel turns, in g, over 0.15 s either side. It is an estimate of the sideways load, from GPS position. Without GPS it comes from the yaw rate, which misreads a sliding car.</dd>

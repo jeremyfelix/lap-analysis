@@ -264,7 +264,7 @@
   }
 
   /* Incomplete laps: unbroken running that belongs to no complete lap, covering a tenth of the track or more. */
-  function extractPieces(ch, n, L, link, laps, origin) {
+  function extractPieces(ch, n, L, link, laps, originAt) {
     const P = ch.LapDistPct, V = ch.Speed, surf = ch.PlayerTrackSurface;
     const used = new Uint8Array(n);
     for (const l of laps) used.fill(1, l.i0, l.i1 + 1);
@@ -292,7 +292,7 @@
       const from = fromLine ? 0 : d[0], to = toLine ? L : max;
       if (to - from < 0.1 * L) continue;
       const a = fromLine ? padBefore(ch, link, i0 - 1, L) : i0, b = toLine ? padAfter(ch, n, link, i1 + 1, L) : i1;
-      const s = readSamples(ch, a, b, fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0], (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), origin);
+      const s = readSamples(ch, a, b, fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0], (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), originAt(i0));
       const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : laps.filter((l) => l.i1 < i0).length + 1;
       out.push(Object.assign({ num, partial: true, from, to, official: null }, summarise(ch, L, i0, i1, false), { n0: i0 - a, n1: i1 - a, s }));
     }
@@ -309,6 +309,7 @@
     const info = sessionInfo(hd.yaml, ch.SessionNum ? ch.SessionNum[n - 1] : 0);
     const fs = hd.tickRate;
     let L = info.track.lengthM;
+    const stated = !!L;
     if (!L) {
       /* no track length in the header: integrate speed between wraps of LapDistPct */
       let prev = -1, dist = 0; const found = [];
@@ -321,13 +322,19 @@
       L = info.track.lengthM = Math.round(found[found.length >> 1]);
     }
     const { laps, link } = extractLaps(ch, n, fs, L);
-    if (!laps.length) {
-      const short = hd.recordCount > n || (blob.size - hd.bufOff) % hd.bufLen;
-      throw new IbtError((short ? 'The file is truncated and holds no complete lap' : 'No complete laps') + ': it never goes from one start/finish crossing to the next.', 'nolaps');
-    }
-    const origin = ch.Lat && ch.Lon && (ch.Lat[laps[0].i0] || ch.Lon[laps[0].i0]) ? { lat: ch.Lat[laps[0].i0], lon: ch.Lon[laps[0].i0] } : null;
-    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, origin));
-    const partials = extractPieces(ch, n, L, link, laps, origin);
+    const short = () => hd.recordCount > n || (blob.size - hd.bufOff) % hd.bufLen;
+    const refuse = (what, why) => { throw new IbtError((short() ? 'The file is truncated and holds no ' + what.truncated : what.whole) + ': ' + why, 'nolaps'); };
+    /* without a complete lap the track length can't be checked against the running, so it must be in the header */
+    if (!laps.length && !stated) refuse({ truncated: 'complete lap', whole: 'No complete laps' }, 'it never goes from one start/finish crossing to the next.');
+    /* GPS positions are measured from where the first lap starts, or the first piece when there is no lap */
+    let origin = null, placed = false;
+    const originAt = (i) => {
+      if (!placed) { placed = true; const k = laps.length ? laps[0].i0 : i; origin = ch.Lat && ch.Lon && (ch.Lat[k] || ch.Lon[k]) ? { lat: ch.Lat[k], lon: ch.Lon[k] } : null; }
+      return origin;
+    };
+    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0)));
+    const partials = extractPieces(ch, n, L, link, laps, originAt);
+    if (!out.length && !partials.length) refuse({ truncated: 'usable lap', whole: 'No usable laps' }, 'it never covers a tenth of the track in one unbroken run.');
     const seen = {};
     for (const l of [...out, ...partials]) { seen[l.num] = (seen[l.num] || 0) + 1; l.key = seen[l.num] > 1 ? l.num + '.' + seen[l.num] : String(l.num); }
 

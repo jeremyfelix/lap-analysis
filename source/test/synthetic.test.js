@@ -113,7 +113,8 @@ test('wrong, short and unusable files are explained', async () => {
   await assert.rejects(parse(Buffer.alloc(5000)), /not an iRacing/);
   await assert.rejects(parse(good.buffer.subarray(0, 600)), /truncated/);
   await assert.rejects(parse(good.buffer.subarray(0, good.bufOff)), /truncated/);
-  await assert.rejects(parse(good.buffer.subarray(0, good.bufOff + good.bufLen * 500)), /truncated and holds no complete lap/);
+  await assert.rejects(parse(good.buffer.subarray(0, good.bufOff + good.bufLen * 100)), /truncated and holds no usable lap/);
+  assert.equal((await parse(good.buffer.subarray(0, good.bufOff + good.bufLen * 500))).partials.length, 1);
   await assert.rejects(parse(makeIbt(TRACKS.oval, { omit: ['Brake'] }).buffer), /Missing channels.*Brake/);
 });
 
@@ -429,8 +430,35 @@ test('stopping and rolling backwards in an incomplete lap gives no NaN and no ex
   for (let i = 0; i <= Math.floor(p.to); i++) assert.ok(Number.isFinite(P.grid.t[i]) && Number.isFinite(P.grid.speed[i]) && (!i || P.grid.t[i] >= P.grid.t[i - 1]), 'at ' + i);
 });
 
-test('a file with no complete lap is still refused', async () => {
-  await assert.rejects(parse(makeIbt(TRACKS.oval, { laps: 1, mutate: tow(0, 900) }).buffer), /No complete laps/);
+/* the oval from 70% of a lap before the line, on pit road for the first 100 m */
+const outLap = (opts, then) => Object.assign({ from: -0.7 * L0, laps: 1, mutate(row, o) { if (o.s < -0.7 * L0 + 100) row.OnPitRoad = 1; then(row, o); } }, opts);
+
+test('a recording with only incomplete laps is read: the lap out of the pits, or that and one cut short', async () => {
+  const one = await parse(makeIbt(TRACKS.oval, outLap({}, tow(0, 40))).buffer), L = one.track.lengthM;
+  assert.deepEqual(one.laps, []);
+  assert.equal(one.partials.length, 1);
+  assert.ok(Math.abs(one.partials[0].from - (0.3 * L + 100)) < 3 && one.partials[0].to === L);
+  const two = await parse(makeIbt(TRACKS.oval, outLap({}, tow(0, 0.6 * L))).buffer);
+  assert.equal(two.laps.length, 0);
+  assert.deepEqual(two.partials.map((p) => [Math.round(p.from / L * 10), Math.round(p.to / L * 10)]), [[4, 10], [0, 6]]);
+  assert.equal(new Set(two.partials.map((p) => p.key)).size, 2);
+  /* positions are measured from where the first piece starts */
+  assert.ok(two.hasLatLon && two.origin.lat && two.origin.lon);
+  const [a, b] = two.partials;
+  assert.ok(a.s.x[a.n0] === 0 && a.s.y[a.n0] === 0);
+  assert.ok(Math.hypot(b.s.x[b.n0], b.s.y[b.n0]) > 50);
+  const nogps = await parse(makeIbt(TRACKS.oval, outLap({ omit: ['Lat', 'Lon'] }, tow(0, 900))).buffer);
+  assert.ok(!nogps.hasLatLon && nogps.origin === null && nogps.partials.length === 2);
+  assert.ok(nogps.partials.every((p) => p.s.x.every(Number.isFinite)));
+});
+
+test('a recording with no usable lap is still refused, and one with no track length needs a complete lap', async () => {
+  const little = makeIbt(TRACKS.oval, { from: -0.05 * L0, laps: 1, mutate: tow(0, 0.04 * L0) });
+  await assert.rejects(parse(little.buffer), (e) => e.code === 'nolaps' && /^No usable laps: /.test(e.message));
+  await assert.rejects(parse(little.buffer.subarray(0, little.buffer.length - 7)), (e) => e.code === 'nolaps' && /truncated and holds no usable lap/.test(e.message));
+  const unsized = makeIbt(TRACKS.oval, outLap({}, tow(0, 900))).buffer;
+  unsized.write('TrackLenXXX', unsized.indexOf('TrackLength'), 'latin1');
+  await assert.rejects(parse(unsized), (e) => e.code === 'nolaps' && /^No complete laps: /.test(e.message));
 });
 
 /* ---------- gears and downshifts ---------- */

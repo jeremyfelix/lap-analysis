@@ -691,7 +691,11 @@
     const x = ref.grid.x, y = ref.grid.y, n = ref.D.length - 1, nx = new Float64Array(n), ny = new Float64Array(n);
     let last = [0, 1];
     for (let i = 0; i < n; i++) {
-      const a = (i - 3 + n) % n, b = (i + 3) % n, tx = x[b] - x[a], ty = y[b] - y[a], len = Math.hypot(tx, ty);
+      let a = (i - 3 + n) % n, b = (i + 3) % n;
+      /* the ends of an incomplete lap */
+      if (Number.isNaN(x[a])) a = i;
+      if (Number.isNaN(x[b])) b = i;
+      const tx = x[b] - x[a], ty = y[b] - y[a], len = Math.hypot(tx, ty);
       if (len > 0.5 && len < 20) last = [-ty / len, tx / len];
       nx[i] = last[0]; ny[i] = last[1];
     }
