@@ -13,6 +13,7 @@
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{display:flex;flex-direction:column;gap:16px;max-width:1600px;margin:0 auto;padding:16px;min-width:0}
+#loaded,.content{display:flex;flex-direction:column;gap:16px;min-width:0}
 h1{margin:0;font:400 26px/1.25 Georgia,"Times New Roman",serif}
 h2{margin:0 0 8px;font-size:16px;font-weight:600}
 h3{margin:12px 0 4px;font-size:13px;font-weight:600}
@@ -48,6 +49,19 @@ summary h2{display:inline;margin:0}
 .lap input{margin:0}
 .flag{font-size:11px;border:1px solid currentColor;border-radius:4px;padding:0 4px;color:var(--warn)}
 .sessions-foot{display:flex;justify-content:flex-end;margin-top:8px}
+.session.flash{background:color-mix(in srgb,var(--s0) 18%,transparent)}
+@media(prefers-reduced-motion:no-preference){.session{transition:background-color .4s}}
+#nav{overflow-wrap:anywhere}
+.nav-by{display:flex;flex-wrap:wrap;gap:4px 12px;border:0;margin:8px 0;padding:0}.nav-by legend{padding:0;color:var(--muted);font-size:12px}
+.nav-outer{border-top:1px solid var(--line);padding:6px 0}
+.nav-inner{margin:6px 0 0 8px}
+.nav-group,.nav-session{display:block;width:100%;text-align:left}
+.nav-group{font-weight:600}.nav-group[aria-current]{border-color:var(--fg);box-shadow:inset 3px 0 0 var(--s0)}
+.nav-session{border-color:transparent;padding:3px 8px;margin-top:2px}.nav-session span{display:block}
+@media(min-width:1120px){
+#loaded:has(>#nav[open]){display:grid;grid-template-columns:260px minmax(0,1fr);align-items:start}
+#nav[open]{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto}
+}
 .traces{position:relative;min-width:0;min-height:200px;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
 .sf-svg{display:block;overflow:visible}
 .sf-plot{touch-action:pan-y;cursor:crosshair;user-select:none;-webkit-user-select:none}
@@ -78,7 +92,7 @@ table.data{border-collapse:separate;border-spacing:0;width:100%;font-variant-num
 .rename-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px}
 .rename-row{display:flex;flex-direction:column;gap:2px;font-size:12px;min-width:0}
 dt{font-weight:600;margin-top:8px}dd{margin:0}
-@media(max-width:500px){main{padding:8px;gap:10px}.card{padding:10px}h1{font-size:22px}}
+@media(max-width:500px){main{padding:8px;gap:10px}#loaded,.content{gap:10px}.card{padding:10px}h1{font-size:22px}}
 </style>
 </head>
 <body>
@@ -104,81 +118,92 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
     <div class="sessions-foot"><button type="button" id="clear-jobs">Dismiss finished</button></div>
   </section>
 
-  <div id="loaded" hidden style="display:contents">
-    <div class="toolbar">
-      <button type="button" class="import primary">Import .ibt files</button>
-      <label class="control" id="group-wrap"><span>Track and car</span><select id="group"></select></label>
-      <label class="control" id="ref-wrap"><span>Reference lap</span><select id="ref"></select></label>
-      <fieldset class="units"><legend>Speed unit</legend>
-        <label><input type="radio" name="unit" id="unit-kmh"> km/h</label>
-        <label><input type="radio" name="unit" id="unit-mph"> mph</label>
+  <div id="loaded" hidden>
+    <details class="card" id="nav">
+      <summary><h2>Imported sessions</h2></summary>
+      <fieldset class="nav-by"><legend>Group by</legend>
+        <label><input type="radio" name="nav-by" id="nav-by-track"> Track</label>
+        <label><input type="radio" name="nav-by" id="nav-by-car"> Car</label>
       </fieldset>
-    </div>
-
-    <details class="card" id="sessions-card" open>
-      <summary><h2>Sessions and laps</h2></summary>
-      <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset or slow (over 107% of the best) start unticked, as do incident laps that are off the pace.</p>
-      <div id="sessions"></div>
+      <div id="nav-tree"></div>
       <div class="sessions-foot"><button type="button" id="remove-all">Remove all</button></div>
     </details>
 
-    <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps.</p>
-
-    <section class="card" id="traces-card">
-      <h2>Lap traces</h2>
-      <div class="controls">
-        <label class="control"><span><span class="key key0"></span>Lap A</span><select id="lapA"></select></label>
-        <label class="control"><span><span class="key key1"></span>Lap B</span><select id="lapB"></select></label>
-        <label class="control"><span>Corner or segment</span><select id="zoom"></select></label>
-        <button type="button" id="reset-zoom">Reset zoom</button>
+    <div class="content">
+      <div class="toolbar">
+        <button type="button" class="import primary">Import .ibt files</button>
+        <label class="control" id="group-wrap"><span>Track and car</span><select id="group"></select></label>
+        <label class="control" id="ref-wrap"><span>Reference lap</span><select id="ref"></select></label>
+        <fieldset class="units"><legend>Speed unit</legend>
+          <label><input type="radio" name="unit" id="unit-kmh"> km/h</label>
+          <label><input type="radio" name="unit" id="unit-mph"> mph</label>
+        </fieldset>
       </div>
-      <div class="traces" id="traces"></div>
-      <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
-      <h3>Segment times, lap A against lap B</h3>
-      <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
-      <p class="note">Negative (tinted as good) means lap B was faster. Rows in the zoomed part of the traces are highlighted.</p>
-      <div id="pair-corners-wrap">
-        <h3>Corner by corner, lap A against lap B</h3>
-        <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics of laps A and B"><table class="data pair" id="pair-corners"></table></div>
-        <p class="note">Brake board is metres left to the corner when the brakes went on; see Definitions.</p>
-      </div>
-    </section>
 
-    <section class="card" id="segments-card">
-      <h2>Where the time is</h2>
-      <p class="note" id="segments-detected">Segments and corner numbers are detected from your laps.</p>
-      <div class="scroll" tabindex="0" role="region" aria-label="Segment times"><table class="data" id="segments-table"></table></div>
-      <p class="note" id="segments-note"></p>
-      <details class="rename" id="rename-segments"><summary>Rename segments</summary><div class="rename-grid" id="rename-segments-body"></div></details>
-    </section>
+      <details class="card" id="sessions-card" open>
+        <summary><h2>Sessions and laps</h2></summary>
+        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset or slow (over 107% of the best) start unticked, as do incident laps that are off the pace.</p>
+        <div id="sessions"></div>
+      </details>
 
-    <section class="card" id="corners-card">
-      <h2>Corner by corner</h2>
-      <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
-      <p class="note" id="corners-detected">Corner numbers are detected by this app, not the circuit’s official ones.</p>
-      <p class="note" id="nocorners" hidden>No corners were detected on the reference lap.</p>
-      <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics"><table class="data" id="corners-table"></table></div>
-      <p class="note" id="corners-note"></p>
-      <details class="rename" id="rename-corners"><summary>Rename corners</summary><div class="rename-grid" id="rename-corners-body"></div></details>
-    </section>
+      <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps.</p>
 
-    <details class="card" id="definitions">
-      <summary>Definitions and caveats</summary>
-      <dl>
-        <dt>Brake point</dt><dd>Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
-        <dt>Brake board</dt><dd>The brake point counted down to the corner, as on 200, 100 and 50 m boards. Zero is the reference lap’s turn-in, or the start of the bend if no turn-in was found, and is the same for every lap. Negative means braking began after that point. The recording doesn’t hold the positions of the circuit’s real boards, so those can differ by a fixed amount at each corner.</dd>
-        <dt>Brake release</dt><dd>Brake back under 5%.</dd>
-        <dt>Turn-in</dt><dd>Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
-        <dt>Throttle pickup</dt><dd>Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
-        <dt>Full throttle</dt><dd>Throttle first over 95%, held 0.25 s.</dd>
-        <dt>Flags</dt><dd>Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap.</dd>
-      </dl>
-      <p id="def-conditions"></p>
-      <p id="def-laps"></p>
-      <p>Throttle is the pedal itself where the file has it, so automatic downshift blips are left out. Matching speeds at the segment joins isn’t guaranteed, which is why the summed best is a ceiling. Steering is positive to the left.</p>
-      <p id="def-corners"></p>
-      <p class="muted small">Charts use D3 (ISC licence, © Mike Bostock); the licence text is in this file’s source.</p>
-    </details>
+      <section class="card" id="traces-card">
+        <h2>Lap traces</h2>
+        <div class="controls">
+          <label class="control"><span><span class="key key0"></span>Lap A</span><select id="lapA"></select></label>
+          <label class="control"><span><span class="key key1"></span>Lap B</span><select id="lapB"></select></label>
+          <label class="control"><span>Corner or segment</span><select id="zoom"></select></label>
+          <button type="button" id="reset-zoom">Reset zoom</button>
+        </div>
+        <div class="traces" id="traces"></div>
+        <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
+        <h3>Segment times, lap A against lap B</h3>
+        <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
+        <p class="note">Negative (tinted as good) means lap B was faster. Rows in the zoomed part of the traces are highlighted.</p>
+        <div id="pair-corners-wrap">
+          <h3>Corner by corner, lap A against lap B</h3>
+          <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics of laps A and B"><table class="data pair" id="pair-corners"></table></div>
+          <p class="note">Brake board is metres left to the corner when the brakes went on; see Definitions.</p>
+        </div>
+      </section>
+
+      <section class="card" id="segments-card">
+        <h2>Where the time is</h2>
+        <p class="note" id="segments-detected">Segments and corner numbers are detected from your laps.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Segment times"><table class="data" id="segments-table"></table></div>
+        <p class="note" id="segments-note"></p>
+        <details class="rename" id="rename-segments"><summary>Rename segments</summary><div class="rename-grid" id="rename-segments-body"></div></details>
+      </section>
+
+      <section class="card" id="corners-card">
+        <h2>Corner by corner</h2>
+        <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
+        <p class="note" id="corners-detected">Corner numbers are detected by this app, not the circuit’s official ones.</p>
+        <p class="note" id="nocorners" hidden>No corners were detected on the reference lap.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics"><table class="data" id="corners-table"></table></div>
+        <p class="note" id="corners-note"></p>
+        <details class="rename" id="rename-corners"><summary>Rename corners</summary><div class="rename-grid" id="rename-corners-body"></div></details>
+      </section>
+
+      <details class="card" id="definitions">
+        <summary>Definitions and caveats</summary>
+        <dl>
+          <dt>Brake point</dt><dd>Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
+          <dt>Brake board</dt><dd>The brake point counted down to the corner, as on 200, 100 and 50 m boards. Zero is the reference lap’s turn-in, or the start of the bend if no turn-in was found, and is the same for every lap. Negative means braking began after that point. The recording doesn’t hold the positions of the circuit’s real boards, so those can differ by a fixed amount at each corner.</dd>
+          <dt>Brake release</dt><dd>Brake back under 5%.</dd>
+          <dt>Turn-in</dt><dd>Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
+          <dt>Throttle pickup</dt><dd>Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
+          <dt>Full throttle</dt><dd>Throttle first over 95%, held 0.25 s.</dd>
+          <dt>Flags</dt><dd>Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap.</dd>
+        </dl>
+        <p id="def-conditions"></p>
+        <p id="def-laps"></p>
+        <p>Throttle is the pedal itself where the file has it, so automatic downshift blips are left out. Matching speeds at the segment joins isn’t guaranteed, which is why the summed best is a ceiling. Steering is positive to the left.</p>
+        <p id="def-corners"></p>
+        <p class="muted small">Charts use D3 (ISC licence, © Mike Bostock); the licence text is in this file’s source.</p>
+      </details>
+    </div>
   </div>
 </main>
 <div class="drop" id="drop" hidden>Drop .ibt files to import them</div>
@@ -1104,7 +1129,7 @@ THIS SOFTWARE.
   };
 
   const sessions = new Map();
-  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {} };
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, navBy: 'track', navClosed: {} };
   let store = null;
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null };
   const preps = new WeakMap(), cache = {};
@@ -1118,6 +1143,7 @@ THIS SOFTWARE.
   const speedUnit = () => (prefs.unit === 'mph' ? 'mph' : 'km/h');
   const clock = (ms, sec) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + (sec ? ':' + String(d.getSeconds()).padStart(2, '0') : ''); };
   const day = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const when = (ms) => (ms ? day(ms) + (new Date(ms).getFullYear() === new Date().getFullYear() ? '' : ' ' + new Date(ms).getFullYear()) + ' ' + clock(ms) : 'time unknown');
   const ranges = (nums) => {
     const out = []; let a = null, b = null;
     for (const n of nums) {
@@ -1132,7 +1158,11 @@ THIS SOFTWARE.
   /* ---------- grouping ---------- */
   const groupKey = (s) => [s.track.name, s.track.config, s.car.path].join('|');
   const trackKey = (s) => [s.track.name, s.track.config].join('|');
-  const groupName = (s) => (s.track.display + (s.track.config ? ', ' + s.track.config : '') + ' · ' + s.car.name);
+  const trackName = (s) => s.track.display + (s.track.config ? ', ' + s.track.config : '');
+  const groupName = (s) => trackName(s) + ' · ' + s.car.name;
+  /* the navigator's outer level: track or car */
+  const outerKey = (s) => (prefs.navBy === 'car' ? s.car.path : trackKey(s));
+  const closedKey = (s) => prefs.navBy + ':' + outerKey(s);
   function groups() {
     const m = new Map();
     for (const s of [...sessions.values()].sort((a, b) => a.start - b.start || a.fileName.localeCompare(b.fileName))) {
@@ -1154,25 +1184,40 @@ THIS SOFTWARE.
   }
 
   const savePrefs = () => store.putPrefs(prefs);
+  /* every change of the current group goes through here: it opens that group's place in the navigator */
+  function setGroup(s, keepView) {
+    const key = groupKey(s);
+    if (key === prefs.group) return false;
+    prefs.group = key;
+    delete prefs.navClosed[closedKey(s)];
+    if (!keepView) resetView();
+    return true;
+  }
+  function showGroup(s) { if (setGroup(s)) { savePrefs(); render(); } }
 
-  /* ---------- build the model for the current group ---------- */
-  function compute() {
-    const all = groups();
-    if (!all.size) { model = null; return; }
-    if (!all.has(prefs.group)) prefs.group = [...all.keys()][all.size - 1];
-    const list = all.get(prefs.group), names = sessionNames(list), first = list[0];
-    const L = list[list.length - 1].track.lengthM;
+  /* the laps of one track and car, with their flags and ticks; does not prepare the samples */
+  function lapList(list, names) {
     const laps = [];
     for (const s of list) for (const lap of s.laps) {
       laps.push({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key, short: 'Lap ' + lap.key, time: lap.official, incidents: lap.incidents });
     }
     const flags = A.flagLaps(laps.map((l) => l.lap));
-    const over = prefs.overrides;
     laps.forEach((l, i) => {
       l.flags = flags[i].flags;
-      const o = over[l.session.id] && over[l.session.id][l.lap.key];
+      const o = prefs.overrides[l.session.id] && prefs.overrides[l.session.id][l.lap.key];
       l.selected = o === undefined ? flags[i].defaultSelected : o;
     });
+    return laps;
+  }
+
+  /* ---------- build the model for the current group ---------- */
+  function compute() {
+    const all = groups();
+    if (!all.size) { model = null; return; }
+    if (!all.has(prefs.group)) setGroup([...all.values()][all.size - 1][0], true);
+    const list = all.get(prefs.group), names = sessionNames(list), first = list[0];
+    const L = list[list.length - 1].track.lengthM;
+    const laps = lapList(list, names);
     const selected = laps.filter((l) => l.selected);
     for (const l of selected) {
       let p = preps.get(l.lap);
@@ -1265,6 +1310,7 @@ THIS SOFTWARE.
     $('unit-kmh').checked = prefs.unit !== 'mph';
     $('unit-mph').checked = prefs.unit === 'mph';
     renderSessions();
+    renderNav();
     for (const id of ['traces-card', 'segments-card', 'corners-card', 'definitions']) $(id).hidden = !ok;
     $('ref-wrap').hidden = !ok;
     $('nolaps').hidden = ok;
@@ -1301,35 +1347,79 @@ THIS SOFTWARE.
 
   function renderSessions() {
     const box = $('sessions');
-    const nodes = [];
-    for (const [key, list] of model.groups) {
-      const current = key === prefs.group;
-      if (model.groups.size > 1) nodes.push(h('h3', { class: 'group-name', text: groupName(list[0]) }));
-      const names = sessionNames(list);
-      for (const s of list) {
-        const head = h('div', { class: 'session-head' },
-          h('div', { class: 'session-title' },
-            h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
-            h('span', { class: 'muted', text: s.fileName })),
-          h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
-        const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
-        const node = h('div', { class: 'session' }, head,
-          h('div', { class: 'muted small', text: condText(sessionCond(s, current ? model.selected : []), true, rubber) }));
-        if (current) {
-          node.append(h('div', { class: 'laps' }, ...model.laps.filter((l) => l.session === s).map((l) => {
-            const box = h('input', { type: 'checkbox', 'data-lap': l.id, onchange: (e) => tickLap(l, e.target.checked) });
-            box.checked = l.selected;
-            return h('label', { class: 'lap' + (l.selected ? ' on' : '') }, box,
-              h('span', { text: l.short.toLowerCase() }), h('span', { class: 'lap-time', text: lapTime(l.time) + (l.lap.timeSource === 'crossing' ? ' ~' : '') }),
-              ...l.flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })));
-          })));
-        } else node.append(h('button', { type: 'button', text: 'Show this track and car', onclick: () => { prefs.group = key; resetView(); savePrefs(); render(); } }));
-        nodes.push(node);
-      }
-    }
+    const nodes = model.list.map((s) => {
+      const head = h('div', { class: 'session-head' },
+        h('div', { class: 'session-title' },
+          h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
+          h('span', { class: 'muted', text: s.fileName })),
+        h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + model.names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
+      const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
+      return h('div', { class: 'session', 'data-session': s.id }, head,
+        h('div', { class: 'muted small', text: condText(sessionCond(s, model.selected), true, rubber) }),
+        h('div', { class: 'laps' }, ...model.laps.filter((l) => l.session === s).map((l) => {
+          const box = h('input', { type: 'checkbox', 'data-lap': l.id, onchange: (e) => tickLap(l, e.target.checked) });
+          box.checked = l.selected;
+          return h('label', { class: 'lap' + (l.selected ? ' on' : '') }, box,
+            h('span', { text: l.short.toLowerCase() }), h('span', { class: 'lap-time', text: lapTime(l.time) + (l.lap.timeSource === 'crossing' ? ' ~' : '') }),
+            ...l.flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })));
+        })));
+    });
     const focused = document.activeElement && document.activeElement.getAttribute('data-lap');
     box.replaceChildren(...nodes);
     if (focused) { const again = [...box.querySelectorAll('[data-lap]')].find((e) => e.getAttribute('data-lap') === focused); if (again) again.focus(); }
+  }
+
+  /* ---------- navigator: every imported session, by track then car or the other way round ---------- */
+  function renderNav() {
+    const byCar = prefs.navBy === 'car';
+    $('nav-by-track').checked = !byCar;
+    $('nav-by-car').checked = byCar;
+    const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+    const outer = new Map();
+    for (const [key, list] of model.groups) {
+      const s = list[0], k = outerKey(s);
+      if (!outer.has(k)) outer.set(k, { name: byCar ? s.car.name : trackName(s), first: s, inner: [] });
+      outer.get(k).inner.push({ key, list, name: byCar ? trackName(s) : s.car.name });
+    }
+    const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+    const nodes = [...outer.values()].sort(byName).map((o) => {
+      const closed = closedKey(o.first);
+      const summary = h('summary', { 'data-nav': 'outer:' + outerKey(o.first) }, h('span', { text: o.name }), ' ',
+        h('span', { class: 'muted small', text: count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session') }));
+      const node = h('details', { class: 'nav-outer', open: !prefs.navClosed[closed] }, summary,
+        ...o.inner.sort(byName).map((g) => {
+          const laps = lapList(g.list, sessionNames(g.list));
+          return h('div', { class: 'nav-inner' },
+            h('button', { type: 'button', class: 'nav-group', 'aria-current': g.key === prefs.group ? 'true' : null, 'data-nav': 'group:' + g.key, text: g.name, onclick: () => showGroup(g.list[0]) }),
+            ...[...g.list].reverse().map((s) => {
+              const times = laps.filter((l) => l.session === s && l.selected).map((l) => l.time);
+              const about = s.laps.length ? count(s.laps.length, 'lap') + ' · ' + (times.length ? 'best ' + lapTime(Math.min(...times)) : 'no laps ticked') : 'no complete laps';
+              return h('button', { type: 'button', class: 'nav-session', 'data-session': s.id, 'data-nav': 'session:' + s.id, title: s.fileName, onclick: () => revealSession(s) },
+                h('span', { text: (s.type || 'Session') + ' · ' + when(s.start) }), h('span', { class: 'muted small', text: about }));
+            }));
+        }));
+      /* remembered on the user's click only: the toggle event also fires when the page opens a node */
+      summary.onclick = () => {
+        if (node.open) prefs.navClosed[closed] = true; else delete prefs.navClosed[closed];
+        savePrefs();
+      };
+      return node;
+    });
+    const tree = $('nav-tree'), scroll = $('nav').scrollTop;
+    const focused = tree.contains(document.activeElement) && document.activeElement.getAttribute('data-nav');
+    tree.replaceChildren(...nodes);
+    if (focused) { const again = [...tree.querySelectorAll('[data-nav]')].find((e) => e.getAttribute('data-nav') === focused); if (again) again.focus({ preventScroll: true }); }
+    $('nav').scrollTop = scroll;
+  }
+
+  function revealSession(s) {
+    showGroup(s);
+    $('sessions-card').open = true;
+    const node = [...$('sessions').children].find((e) => e.getAttribute('data-session') === s.id);
+    if (!node) return;
+    node.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    node.classList.add('flash');
+    setTimeout(() => node.classList.remove('flash'), 1600);
   }
 
   function resetView() { view.a = view.b = view.turn = view.at = view.range = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
@@ -1343,8 +1433,8 @@ THIS SOFTWARE.
     sessions.delete(id);
     delete prefs.overrides[id];
     await store.removeSession(id);
-    savePrefs();
     render();
+    savePrefs();
   }
 
   function renderTraceControls() {
@@ -1744,7 +1834,7 @@ THIS SOFTWARE.
       const again = sessions.has(s.id);
       s.fileName = file.name;
       sessions.set(s.id, s);
-      prefs.group = groupKey(s);
+      setGroup(s, true);
       await store.putSession(s);
       await savePrefs();
       render();
@@ -1771,7 +1861,8 @@ THIS SOFTWARE.
     window.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; importFiles([...e.dataTransfer.files]); });
     $('clear-jobs').onclick = () => { for (const r of [...$('jobs').children]) if (r.matches('.done, .failed')) r.remove(); $('jobs-card').hidden = !$('jobs').children.length; };
 
-    $('group').onchange = (e) => { prefs.group = e.target.value; resetView(); savePrefs(); render(); };
+    $('group').onchange = (e) => showGroup(groups().get(e.target.value)[0]);
+    for (const by of ['track', 'car']) $('nav-by-' + by).onchange = () => { prefs.navBy = by; savePrefs(); renderNav(); };
     $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; view.at = null; savePrefs(); render(); };
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
     $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); };
@@ -1785,7 +1876,7 @@ THIS SOFTWARE.
       const b = e.target;
       if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = 'Remove all'; }, 4000); return; }
       clearTimeout(armed); armed = null; b.textContent = 'Remove all';
-      sessions.clear(); prefs.overrides = {}; prefs.refs = {}; prefs.group = null; resetView();
+      sessions.clear(); prefs.overrides = {}; prefs.refs = {}; prefs.group = null; prefs.navClosed = {}; resetView();
       await store.clearSessions(); await savePrefs();
       $('jobs').replaceChildren(); $('jobs-card').hidden = true;
       render();
@@ -1807,6 +1898,7 @@ THIS SOFTWARE.
     Object.assign(prefs, (await store.prefs()) || {});
     for (const s of await store.sessions()) sessions.set(s.id, s);
     wire();
+    $('nav').open = matchMedia('(min-width: 1120px)').matches;
     render();
     document.body.dataset.ready = '1';
   }

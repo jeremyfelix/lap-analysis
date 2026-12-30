@@ -64,7 +64,8 @@ with sync_playwright() as p:
     pg.set_input_files('#file', FILES[0]); imported(pg, 1)
     check('replaced' in pg.inner_text('#jobs') and pg.locator('.session').count() == 2 and pg.inner_text('#lead') == lead, 'same file again is replaced, not doubled')
 
-    # remove all, then drag and drop
+    # remove all (in the session navigator, open at this width), then drag and drop
+    check(pg.locator('#nav').get_attribute('open') is not None and pg.locator('.nav-session').count() == 2, 'navigator lists both sessions')
     pg.click('#remove-all'); pg.click('#remove-all')
     expect(pg.locator('#empty')).to_be_visible()
     pg.reload(); pg.wait_for_selector('body[data-ready]')
@@ -178,9 +179,14 @@ with sync_playwright() as p:
     check(pg.locator('#group option').count() == 4, 'group picker lists four track/car groups')
     pg.select_option('#group', label=pg.eval_on_selector('#group', 'e => [...e.options].find(o => o.text.startsWith("Sebring")).text'))
     check(pg.locator('#title').inner_text().startswith('Sebring'), 'switching group')
-    for i in range(3):
-        pg.locator('.session', has_text='_10-00-00').first.locator('.remove').click()
+    check(pg.locator('.nav-session').count() == 4, 'navigator lists every group, the card only the current one')
+    for name in ('acrossLine', 'chicane', 'flatOval'):
+        pg.select_option('#group', label=pg.eval_on_selector('#group', '(e, n) => [...e.options].find(o => o.text.startsWith(n)).text', name))
+        expect(pg.locator('.session')).to_have_count(1)
+        pg.locator('.session .remove').click()
+    expect(pg.locator('.nav-session')).to_have_count(1)
     expect(pg.locator('.session')).to_have_count(1)
+    check(pg.locator('#title').inner_text().startswith('Sebring'), 'only the Sebring session is left')
 
     # IndexedDB failing: keep working in memory and say so once
     p2 = ctx.new_page(); p2.on('pageerror', lambda e: errors.append(str(e)))
