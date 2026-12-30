@@ -4,6 +4,7 @@
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 main{display:flex;flex-direction:column;gap:16px;max-width:1600px;margin:0 auto;padding:16px;min-width:0}
+#loaded,.content{display:flex;flex-direction:column;gap:16px;min-width:0}
 h1{margin:0;font:400 26px/1.25 Georgia,"Times New Roman",serif}
 h2{margin:0 0 8px;font-size:16px;font-weight:600}
 h3{margin:12px 0 4px;font-size:13px;font-weight:600}
@@ -39,6 +40,19 @@ summary h2{display:inline;margin:0}
 .lap input{margin:0}
 .flag{font-size:11px;border:1px solid currentColor;border-radius:4px;padding:0 4px;color:var(--warn)}
 .sessions-foot{display:flex;justify-content:flex-end;margin-top:8px}
+.session.flash{background:color-mix(in srgb,var(--s0) 18%,transparent)}
+@media(prefers-reduced-motion:no-preference){.session{transition:background-color .4s}}
+#nav{overflow-wrap:anywhere}
+.nav-by{display:flex;flex-wrap:wrap;gap:4px 12px;border:0;margin:8px 0;padding:0}.nav-by legend{padding:0;color:var(--muted);font-size:12px}
+.nav-outer{border-top:1px solid var(--line);padding:6px 0}
+.nav-inner{margin:6px 0 0 8px}
+.nav-group,.nav-session{display:block;width:100%;text-align:left}
+.nav-group{font-weight:600}.nav-group[aria-current]{border-color:var(--fg);box-shadow:inset 3px 0 0 var(--s0)}
+.nav-session{border-color:transparent;padding:3px 8px;margin-top:2px}.nav-session span{display:block}
+@media(min-width:1120px){
+#loaded:has(>#nav[open]){display:grid;grid-template-columns:260px minmax(0,1fr);align-items:start}
+#nav[open]{position:sticky;top:16px;max-height:calc(100vh - 32px);overflow-y:auto}
+}
 .traces{position:relative;min-width:0;min-height:200px;display:flex;flex-wrap:wrap;gap:12px;align-items:flex-start}
 .sf-svg{display:block;overflow:visible}
 .sf-plot{touch-action:pan-y;cursor:crosshair;user-select:none;-webkit-user-select:none}
@@ -69,4 +83,4 @@ table.data{border-collapse:separate;border-spacing:0;width:100%;font-variant-num
 .rename-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px}
 .rename-row{display:flex;flex-direction:column;gap:2px;font-size:12px;min-width:0}
 dt{font-weight:600;margin-top:8px}dd{margin:0}
-@media(max-width:500px){main{padding:8px;gap:10px}.card{padding:10px}h1{font-size:22px}}
+@media(max-width:500px){main{padding:8px;gap:10px}#loaded,.content{gap:10px}.card{padding:10px}h1{font-size:22px}}

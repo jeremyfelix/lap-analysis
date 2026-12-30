@@ -19,7 +19,7 @@ function profile(layout, vmax, aLat, accel, decel) {
   return { k, v, L };
 }
 
-/* opts: laps, hz, vmax, aLat, pace (per-lap speed factor), omit [names], recordCount, startDate, track,
+/* opts: laps, hz, vmax, aLat, pace (per-lap speed factor), omit [names], recordCount, startDate, track, car, carPath,
  * mutate(row, {lap, s, L, i}) to inject pit road, stops, tows, incidents */
 function makeIbt(layout, opts = {}) {
   const hz = opts.hz || 60, laps = opts.laps || 3, decel = 18, accel = 7;
@@ -60,7 +60,7 @@ function makeIbt(layout, opts = {}) {
   const yaml = Buffer.from(['---', 'WeekendInfo:', ` TrackName: ${tr.name || 'synthetic'}`, ' TrackID: 1', ` TrackLength: ${(L / 1000).toFixed(4)} km`,
     ` TrackDisplayName: "${tr.display || 'Synthetic Ring'}"`, ` TrackDisplayShortName: "${tr.short || 'Synth'}"`, ` TrackConfigName: "${tr.config || 'Full'}"`,
     'SessionInfo:', ' Sessions:', ' - SessionNum: 0', '   SessionType: Practice', 'DriverInfo:', ' DriverCarIdx: 0', ' Drivers:', ' - CarIdx: 0',
-    `   CarScreenName: "${opts.car || 'Test Car'}"`, '   CarPath: testcar', '...', ''].join('\n'));
+    `   CarScreenName: "${opts.car || 'Test Car'}"`, `   CarPath: ${opts.carPath || 'testcar'}`, '...', ''].join('\n'));
   const varOff = 144, infoOff = varOff + vars.length * 144, bufOff = infoOff + yaml.length;
   const out = Buffer.alloc(bufOff + rows.length * bufLen);
   [2, 1, hz, 0, yaml.length, infoOff, vars.length, varOff, 1, bufLen].forEach((n, j) => out.writeInt32LE(n, j * 4));

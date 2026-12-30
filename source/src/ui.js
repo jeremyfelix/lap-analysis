@@ -14,7 +14,7 @@
   };
 
   const sessions = new Map();
-  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {} };
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, navBy: 'track', navClosed: {} };
   let store = null;
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null };
   const preps = new WeakMap(), cache = {};
@@ -28,6 +28,7 @@
   const speedUnit = () => (prefs.unit === 'mph' ? 'mph' : 'km/h');
   const clock = (ms, sec) => { const d = new Date(ms); return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0') + (sec ? ':' + String(d.getSeconds()).padStart(2, '0') : ''); };
   const day = (ms) => new Date(ms).toLocaleDateString('en-GB', { day: 'numeric', month: 'short' });
+  const when = (ms) => (ms ? day(ms) + (new Date(ms).getFullYear() === new Date().getFullYear() ? '' : ' ' + new Date(ms).getFullYear()) + ' ' + clock(ms) : 'time unknown');
   const ranges = (nums) => {
     const out = []; let a = null, b = null;
     for (const n of nums) {
@@ -42,7 +43,11 @@
   /* ---------- grouping ---------- */
   const groupKey = (s) => [s.track.name, s.track.config, s.car.path].join('|');
   const trackKey = (s) => [s.track.name, s.track.config].join('|');
-  const groupName = (s) => (s.track.display + (s.track.config ? ', ' + s.track.config : '') + ' · ' + s.car.name);
+  const trackName = (s) => s.track.display + (s.track.config ? ', ' + s.track.config : '');
+  const groupName = (s) => trackName(s) + ' · ' + s.car.name;
+  /* the navigator's outer level: track or car */
+  const outerKey = (s) => (prefs.navBy === 'car' ? s.car.path : trackKey(s));
+  const closedKey = (s) => prefs.navBy + ':' + outerKey(s);
   function groups() {
     const m = new Map();
     for (const s of [...sessions.values()].sort((a, b) => a.start - b.start || a.fileName.localeCompare(b.fileName))) {
@@ -64,25 +69,40 @@
   }
 
   const savePrefs = () => store.putPrefs(prefs);
+  /* every change of the current group goes through here: it opens that group's place in the navigator */
+  function setGroup(s, keepView) {
+    const key = groupKey(s);
+    if (key === prefs.group) return false;
+    prefs.group = key;
+    delete prefs.navClosed[closedKey(s)];
+    if (!keepView) resetView();
+    return true;
+  }
+  function showGroup(s) { if (setGroup(s)) { savePrefs(); render(); } }
 
-  /* ---------- build the model for the current group ---------- */
-  function compute() {
-    const all = groups();
-    if (!all.size) { model = null; return; }
-    if (!all.has(prefs.group)) prefs.group = [...all.keys()][all.size - 1];
-    const list = all.get(prefs.group), names = sessionNames(list), first = list[0];
-    const L = list[list.length - 1].track.lengthM;
+  /* the laps of one track and car, with their flags and ticks; does not prepare the samples */
+  function lapList(list, names) {
     const laps = [];
     for (const s of list) for (const lap of s.laps) {
       laps.push({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key, short: 'Lap ' + lap.key, time: lap.official, incidents: lap.incidents });
     }
     const flags = A.flagLaps(laps.map((l) => l.lap));
-    const over = prefs.overrides;
     laps.forEach((l, i) => {
       l.flags = flags[i].flags;
-      const o = over[l.session.id] && over[l.session.id][l.lap.key];
+      const o = prefs.overrides[l.session.id] && prefs.overrides[l.session.id][l.lap.key];
       l.selected = o === undefined ? flags[i].defaultSelected : o;
     });
+    return laps;
+  }
+
+  /* ---------- build the model for the current group ---------- */
+  function compute() {
+    const all = groups();
+    if (!all.size) { model = null; return; }
+    if (!all.has(prefs.group)) setGroup([...all.values()][all.size - 1][0], true);
+    const list = all.get(prefs.group), names = sessionNames(list), first = list[0];
+    const L = list[list.length - 1].track.lengthM;
+    const laps = lapList(list, names);
     const selected = laps.filter((l) => l.selected);
     for (const l of selected) {
       let p = preps.get(l.lap);
@@ -175,6 +195,7 @@
     $('unit-kmh').checked = prefs.unit !== 'mph';
     $('unit-mph').checked = prefs.unit === 'mph';
     renderSessions();
+    renderNav();
     for (const id of ['traces-card', 'segments-card', 'corners-card', 'definitions']) $(id).hidden = !ok;
     $('ref-wrap').hidden = !ok;
     $('nolaps').hidden = ok;
@@ -211,35 +232,79 @@
 
   function renderSessions() {
     const box = $('sessions');
-    const nodes = [];
-    for (const [key, list] of model.groups) {
-      const current = key === prefs.group;
-      if (model.groups.size > 1) nodes.push(h('h3', { class: 'group-name', text: groupName(list[0]) }));
-      const names = sessionNames(list);
-      for (const s of list) {
-        const head = h('div', { class: 'session-head' },
-          h('div', { class: 'session-title' },
-            h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
-            h('span', { class: 'muted', text: s.fileName })),
-          h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
-        const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
-        const node = h('div', { class: 'session' }, head,
-          h('div', { class: 'muted small', text: condText(sessionCond(s, current ? model.selected : []), true, rubber) }));
-        if (current) {
-          node.append(h('div', { class: 'laps' }, ...model.laps.filter((l) => l.session === s).map((l) => {
-            const box = h('input', { type: 'checkbox', 'data-lap': l.id, onchange: (e) => tickLap(l, e.target.checked) });
-            box.checked = l.selected;
-            return h('label', { class: 'lap' + (l.selected ? ' on' : '') }, box,
-              h('span', { text: l.short.toLowerCase() }), h('span', { class: 'lap-time', text: lapTime(l.time) + (l.lap.timeSource === 'crossing' ? ' ~' : '') }),
-              ...l.flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })));
-          })));
-        } else node.append(h('button', { type: 'button', text: 'Show this track and car', onclick: () => { prefs.group = key; resetView(); savePrefs(); render(); } }));
-        nodes.push(node);
-      }
-    }
+    const nodes = model.list.map((s) => {
+      const head = h('div', { class: 'session-head' },
+        h('div', { class: 'session-title' },
+          h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
+          h('span', { class: 'muted', text: s.fileName })),
+        h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + model.names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
+      const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
+      return h('div', { class: 'session', 'data-session': s.id }, head,
+        h('div', { class: 'muted small', text: condText(sessionCond(s, model.selected), true, rubber) }),
+        h('div', { class: 'laps' }, ...model.laps.filter((l) => l.session === s).map((l) => {
+          const box = h('input', { type: 'checkbox', 'data-lap': l.id, onchange: (e) => tickLap(l, e.target.checked) });
+          box.checked = l.selected;
+          return h('label', { class: 'lap' + (l.selected ? ' on' : '') }, box,
+            h('span', { text: l.short.toLowerCase() }), h('span', { class: 'lap-time', text: lapTime(l.time) + (l.lap.timeSource === 'crossing' ? ' ~' : '') }),
+            ...l.flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })));
+        })));
+    });
     const focused = document.activeElement && document.activeElement.getAttribute('data-lap');
     box.replaceChildren(...nodes);
     if (focused) { const again = [...box.querySelectorAll('[data-lap]')].find((e) => e.getAttribute('data-lap') === focused); if (again) again.focus(); }
+  }
+
+  /* ---------- navigator: every imported session, by track then car or the other way round ---------- */
+  function renderNav() {
+    const byCar = prefs.navBy === 'car';
+    $('nav-by-track').checked = !byCar;
+    $('nav-by-car').checked = byCar;
+    const byName = (a, b) => a.name.localeCompare(b.name, undefined, { numeric: true });
+    const outer = new Map();
+    for (const [key, list] of model.groups) {
+      const s = list[0], k = outerKey(s);
+      if (!outer.has(k)) outer.set(k, { name: byCar ? s.car.name : trackName(s), first: s, inner: [] });
+      outer.get(k).inner.push({ key, list, name: byCar ? trackName(s) : s.car.name });
+    }
+    const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+    const nodes = [...outer.values()].sort(byName).map((o) => {
+      const closed = closedKey(o.first);
+      const summary = h('summary', { 'data-nav': 'outer:' + outerKey(o.first) }, h('span', { text: o.name }), ' ',
+        h('span', { class: 'muted small', text: count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session') }));
+      const node = h('details', { class: 'nav-outer', open: !prefs.navClosed[closed] }, summary,
+        ...o.inner.sort(byName).map((g) => {
+          const laps = lapList(g.list, sessionNames(g.list));
+          return h('div', { class: 'nav-inner' },
+            h('button', { type: 'button', class: 'nav-group', 'aria-current': g.key === prefs.group ? 'true' : null, 'data-nav': 'group:' + g.key, text: g.name, onclick: () => showGroup(g.list[0]) }),
+            ...[...g.list].reverse().map((s) => {
+              const times = laps.filter((l) => l.session === s && l.selected).map((l) => l.time);
+              const about = s.laps.length ? count(s.laps.length, 'lap') + ' · ' + (times.length ? 'best ' + lapTime(Math.min(...times)) : 'no laps ticked') : 'no complete laps';
+              return h('button', { type: 'button', class: 'nav-session', 'data-session': s.id, 'data-nav': 'session:' + s.id, title: s.fileName, onclick: () => revealSession(s) },
+                h('span', { text: (s.type || 'Session') + ' · ' + when(s.start) }), h('span', { class: 'muted small', text: about }));
+            }));
+        }));
+      /* remembered on the user's click only: the toggle event also fires when the page opens a node */
+      summary.onclick = () => {
+        if (node.open) prefs.navClosed[closed] = true; else delete prefs.navClosed[closed];
+        savePrefs();
+      };
+      return node;
+    });
+    const tree = $('nav-tree'), scroll = $('nav').scrollTop;
+    const focused = tree.contains(document.activeElement) && document.activeElement.getAttribute('data-nav');
+    tree.replaceChildren(...nodes);
+    if (focused) { const again = [...tree.querySelectorAll('[data-nav]')].find((e) => e.getAttribute('data-nav') === focused); if (again) again.focus({ preventScroll: true }); }
+    $('nav').scrollTop = scroll;
+  }
+
+  function revealSession(s) {
+    showGroup(s);
+    $('sessions-card').open = true;
+    const node = [...$('sessions').children].find((e) => e.getAttribute('data-session') === s.id);
+    if (!node) return;
+    node.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+    node.classList.add('flash');
+    setTimeout(() => node.classList.remove('flash'), 1600);
   }
 
   function resetView() { view.a = view.b = view.turn = view.at = view.range = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
@@ -253,8 +318,8 @@
     sessions.delete(id);
     delete prefs.overrides[id];
     await store.removeSession(id);
-    savePrefs();
     render();
+    savePrefs();
   }
 
   function renderTraceControls() {
@@ -654,7 +719,7 @@
       const again = sessions.has(s.id);
       s.fileName = file.name;
       sessions.set(s.id, s);
-      prefs.group = groupKey(s);
+      setGroup(s, true);
       await store.putSession(s);
       await savePrefs();
       render();
@@ -681,7 +746,8 @@
     window.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; importFiles([...e.dataTransfer.files]); });
     $('clear-jobs').onclick = () => { for (const r of [...$('jobs').children]) if (r.matches('.done, .failed')) r.remove(); $('jobs-card').hidden = !$('jobs').children.length; };
 
-    $('group').onchange = (e) => { prefs.group = e.target.value; resetView(); savePrefs(); render(); };
+    $('group').onchange = (e) => showGroup(groups().get(e.target.value)[0]);
+    for (const by of ['track', 'car']) $('nav-by-' + by).onchange = () => { prefs.navBy = by; savePrefs(); renderNav(); };
     $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; view.at = null; savePrefs(); render(); };
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
     $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); };
@@ -695,7 +761,7 @@
       const b = e.target;
       if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = 'Remove all'; }, 4000); return; }
       clearTimeout(armed); armed = null; b.textContent = 'Remove all';
-      sessions.clear(); prefs.overrides = {}; prefs.refs = {}; prefs.group = null; resetView();
+      sessions.clear(); prefs.overrides = {}; prefs.refs = {}; prefs.group = null; prefs.navClosed = {}; resetView();
       await store.clearSessions(); await savePrefs();
       $('jobs').replaceChildren(); $('jobs-card').hidden = true;
       render();
@@ -717,6 +783,7 @@
     Object.assign(prefs, (await store.prefs()) || {});
     for (const s of await store.sessions()) sessions.set(s.id, s);
     wire();
+    $('nav').open = matchMedia('(min-width: 1120px)').matches;
     render();
     document.body.dataset.ready = '1';
   }

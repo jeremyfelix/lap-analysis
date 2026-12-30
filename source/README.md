@@ -10,6 +10,9 @@ Offline lap telemetry for iRacing `.ibt` files. One HTML file; nothing is sent a
 ## Import
 Use the button or drop `.ibt` files on the window. iRacing writes them to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it.
 
+## Sessions
+Imported sessions, at the top or left of the page, lists everything you have imported, grouped by track then car, or by car then track. Choose a track and car to analyse it, or a session to jump to its laps. Each session shows its number of complete laps and the fastest ticked one. Remove all, at the bottom of the list, deletes every session.
+
 ## Where data lives
 In the browser's IndexedDB (database `lap-analysis`) on this computer: the samples of complete laps and your choices, not the raw files. Clearing site data erases it.
 - Chrome, Edge, Brave: all `file://` pages share one storage area, so moving the app keeps your data. Each browser and each profile has its own. The launcher uses the profile named `Default`. Other local HTML files opened in that profile could read it.
@@ -21,6 +24,7 @@ From the `source` folder (output goes to `source/dist`):
     node build.mjs
     node --test test/*.test.js   # parser and analysis (the Sebring comparison needs the sample files; see IBT_DIR, IBT_TRUTH)
     python3 test/browser.py  # needs Playwright for Python and the sample files
+    python3 test/navigator.py  # session navigator; needs Playwright for Python, uses synthetic files
 
 ## Limits
 - Only complete laps, from one start/finish crossing to the next.
