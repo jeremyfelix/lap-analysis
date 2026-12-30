@@ -14,9 +14,9 @@
   };
 
   const sessions = new Map();
-  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {} };
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {}, mapColor: 'time', raceLength: '', raceUnit: 'laps', spareLaps: '1' };
   let store = null;
-  const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null };
+  const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null, consist: null, fuel: null };
   const preps = new WeakMap(), cache = {};
   let model = null;
 
@@ -74,6 +74,7 @@
     const key = groupKey(s);
     if (key === prefs.group) return false;
     prefs.group = key;
+    view.consist = view.fuel = null;
     delete prefs.navClosed[closedKey(s)];
     if (!keepView) resetView();
     return true;
@@ -197,15 +198,17 @@
     $('incidents').checked = prefs.incidents;
     renderSessions();
     renderNav();
-    for (const id of ['traces-card', 'segments-card', 'corners-card', 'definitions']) $(id).hidden = !ok;
+    for (const id of ['traces-card', 'segments-card', 'corners-card', 'consistency-card', 'definitions']) $(id).hidden = !ok;
     $('ref-wrap').hidden = !ok;
     $('nolaps').hidden = ok;
     renderHeader();
+    renderFuel();
     if (!ok) return;
     fillSelect($('ref'), model.selected.map(lapOption), model.result.refId);
     renderTraceControls();
     renderSegments();
     renderCorners();
+    renderConsistency();
     renderDefinitions();
     drawTraces();
     renderPair();
@@ -308,7 +311,7 @@
     setTimeout(() => node.classList.remove('flash'), 1600);
   }
 
-  function resetView() { view.a = view.b = view.turn = view.at = view.range = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
+  function resetView() { view.a = view.b = view.turn = view.at = view.range = view.consist = view.fuel = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
   function tickLap(l, on) {
     const o = prefs.overrides[l.session.id] || (prefs.overrides[l.session.id] = {});
     o[l.lap.key] = on;
@@ -333,6 +336,7 @@
     r.turns.forEach((t) => items.push(['turn:' + t.name, t.label, model.profile ? 'Corners' : 'Detected corners']));
     if (!items.some((x) => x[0] === view.zoom)) view.zoom = 'all';
     fillSelect($('zoom'), items, view.zoom);
+    $('mapColor').value = prefs.mapColor;
     $('reset-zoom').disabled = view.zoom === 'all';
   }
 
@@ -355,6 +359,82 @@
   }
 
   const COLORS = ['var(--s0)', 'var(--s1)'];
+
+  /* ---------- map colouring ---------- */
+  const mix = (a, pct, b) => 'color-mix(in srgb, var(' + a + ') ' + Math.round(pct) + '%, var(' + b + '))';
+  const swatch = (color, cls) => { const i = h('i', { class: cls }); i.style.background = color; return i; };
+  const item = (color, text, cls) => h('span', null, swatch(color, cls), text);
+  /* a colour key for every grid point, the keys in drawing order, and the legend; null draws the plain map */
+  function mapPaint(a, b, legend) {
+    const mode = prefs.mapColor;
+    if (mode === 'time') {
+      if (a.id === b.id) { legend.append(h('span', { text: 'A and B are the same lap, so there is no time difference to colour.' })); return null; }
+      const rate = A.gainRate(a.prep, b.prep);
+      const sorted = Array.from(rate, Math.abs).sort((x, y) => x - y);
+      /* the floor keeps two near-identical laps from lighting up */
+      const max = Math.max(0.1, sorted[Math.floor(0.95 * (sorted.length - 1))]);
+      /* levels -4..4; positive: A gaining */
+      const level = Array.from(rate, (v) => Math.max(-4, Math.min(4, Math.round(v / max * 4))));
+      const color = (n) => (n ? mix(n > 0 ? '--s0' : '--s1', Math.abs(n) * 25, '--axis') : 'var(--axis)');
+      const ramp = h('span', { class: 'ramp', 'aria-hidden': 'true' }, ...[-4, -3, -2, -1, 0, 1, 2, 3, 4].map((n) => swatch(color(n))));
+      legend.append(h('span', { class: 'scale' }, 'B gaining', ramp, 'A gaining'), h('span', { text: 'Full colour at ' + max.toFixed(2) + ' s per 100 m or more.' }));
+      return { key: (i) => level[i], order: [0, -1, 1, -2, 2, -3, 3, -4, 4], color };
+    }
+    const lap = mode.endsWith('A') ? a : b, g = lap.prep.grid, which = mode.endsWith('A') ? 'A' : 'B';
+    if (mode.startsWith('speed')) {
+      const [lo, hi] = d3.extent(g.speed), span = hi - lo || 1, kv = speedFactor();
+      const color = (n) => mix('--seq1', n * 12.5, '--seq0');
+      legend.append(h('span', { text: 'Lap ' + which + ' speed:' }), h('span', { class: 'scale' }, String(Math.round(lo * kv)),
+        h('span', { class: 'ramp', 'aria-hidden': 'true' }, ...d3.range(9).map((n) => swatch(color(n)))), Math.round(hi * kv) + ' ' + speedUnit()));
+      return { key: (i) => Math.round((g.speed[i] - lo) / span * 8), order: d3.range(9), color };
+    }
+    if (mode.startsWith('pedals')) {
+      const color = (k) => ({ brake: 'var(--bad)', thr: 'var(--ok)', mid: 'var(--axis)' }[k]);
+      legend.append(h('span', { text: 'Lap ' + which + ':' }), item(color('brake'), 'brake over 5% (thicker)', 'brake'), item(color('thr'), 'throttle 95% or more'), item(color('mid'), 'neither'));
+      return { key: (i) => (g.brk[i] > 5 ? 'brake' : g.thr[i] >= 95 ? 'thr' : 'mid'), order: ['mid', 'thr', 'brake'], color };
+    }
+    return null;
+  }
+
+  /* ---------- the two racing lines over the zoomed range, equal scale both ways, north up ---------- */
+  function drawLineMap(box, a, b, shift, i0, i1, W, maxH) {
+    const laps = [[a, { x: 0, y: 0 }], [b, shift]].map(([l, s]) => ({ l, x: (i) => l.prep.grid.x[i] + s.x, y: (i) => l.prep.grid.y[i] + s.y }));
+    const ids = d3.range(i0, i1 + 1);
+    const ex = d3.extent(laps.flatMap((q) => d3.extent(ids, q.x))), ey = d3.extent(laps.flatMap((q) => d3.extent(ids, q.y)));
+    const k = Math.min((W - 30) / (ex[1] - ex[0] || 1), (maxH - 56) / (ey[1] - ey[0] || 1));
+    /* only as tall as the shape needs */
+    const H = Math.round(Math.max(110, (ey[1] - ey[0]) * k + 56));
+    const mx = (v) => W / 2 + (v - (ex[0] + ex[1]) / 2) * k, my = (v) => (H - 24) / 2 - (v - (ey[0] + ey[1]) / 2) * k;
+    const svg = box.append('svg').attr('class', 'sf-svg sf-line').attr('width', W).attr('height', H).attr('role', 'img')
+      .attr('aria-label', 'Racing lines of lap A, ' + a.name + ', and lap B, ' + b.name + ', over the zoomed part, north up');
+    /* screen position and unit direction of travel at a distance */
+    const at = (q, d) => {
+      const i = Math.max(0, Math.min(q.l.prep.D.length - 2, Math.floor(d))), f = Math.max(0, Math.min(1, d - i));
+      const u = Math.max(0, i - 3), v = Math.min(q.l.prep.D.length - 1, i + 4), tx = q.x(v) - q.x(u), ty = q.y(u) - q.y(v), n = Math.hypot(tx, ty) || 1;
+      return { x: mx(q.x(i) + (q.x(i + 1) - q.x(i)) * f), y: my(q.y(i) + (q.y(i + 1) - q.y(i)) * f), tx: tx / n, ty: ty / n };
+    };
+    laps.forEach((q, j) => {
+      svg.append('path').attr('class', 'lap-line').attr('d', d3.line().x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(ids)).style('stroke', COLORS[j]);
+      /* a tick to one side where the brakes went on: A left of travel, B right */
+      for (const d of A.brakeOnsets(q.l.prep, q.l.session.fs, i0, i1)) {
+        const p = at(q, d), side = j ? -1 : 1;
+        svg.append('line').attr('class', 'tick').attr('x1', p.x).attr('y1', p.y).attr('x2', p.x + side * 9 * p.ty).attr('y2', p.y - side * 9 * p.tx).style('stroke', COLORS[j]);
+      }
+    });
+    const s = at(laps[0], i0);
+    svg.append('path').attr('class', 'start').style('fill', 'var(--fg)')
+      .attr('d', 'M' + (s.x + 7 * s.tx) + ' ' + (s.y + 7 * s.ty) + 'L' + (s.x - 4 * s.tx - 5 * s.ty) + ' ' + (s.y - 4 * s.ty + 5 * s.tx) + 'L' + (s.x - 4 * s.tx + 5 * s.ty) + ' ' + (s.y - 4 * s.ty - 5 * s.tx) + 'Z');
+    let len = 1;
+    for (const v of [2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) if (v * k <= W * 0.35) len = v;
+    svg.append('path').attr('class', 'bar').attr('d', 'M8 ' + (H - 12) + 'v6h' + len * k + 'v-6');
+    svg.append('text').attr('x', 14 + len * k).attr('y', H - 5).text(len + ' m');
+    const marks = laps.map((q, j) => svg.append('circle').attr('class', 'marker').attr('r', 4.5).style('fill', COLORS[j]).style('display', 'none'));
+    return {
+      show: (i) => laps.forEach((q, j) => marks[j].attr('cx', mx(q.x(i))).attr('cy', my(q.y(i))).style('display', null)),
+      hide: () => marks.forEach((m) => m.style('display', 'none'))
+    };
+  }
+
   let hideCross = null;
   function drawTraces() {
     const el = $('traces');
@@ -391,23 +471,48 @@
     const k = Math.min((mapW - 28) / (ext[1] - ext[0] || 1), (mapH - 34) / (eyt[1] - eyt[0] || 1));
     const mx = (v) => mapW / 2 + (v - (ext[0] + ext[1]) / 2) * k;
     const my = (v) => mapH / 2 - (v - (eyt[0] + eyt[1]) / 2) * k;
-    const map = d3.select(el).append('svg').attr('class', 'sf-svg sf-map').attr('width', mapW).attr('height', mapH).attr('role', 'img')
+    const column = d3.select(el).append('div').attr('class', 'sf-mapcol').style('width', mapW + 'px');
+    const map = column.append('svg').attr('class', 'sf-svg sf-map').attr('width', mapW).attr('height', mapH).attr('role', 'img')
       .attr('aria-label', 'Track map' + (model.ref.session.hasLatLon ? ', north up' : '') + (zoomed ? ', with the zoomed part highlighted' : ''));
     const path = (ids) => d3.line().x((i) => mx(X[i])).y((i) => my(Y[i]))(ids);
     const every = d3.range(0, d.length, 4); every.push(d.length - 1);
-    map.append('path').attr('d', path(every)).attr('class', 'map-track');
-    if (zoomed) map.append('path').attr('d', path(idx)).attr('class', 'map-zoom');
+    const legend = h('div', { class: 'legend' });
+    const paint = mapPaint(A0, B0, legend);
+    if (!paint) map.append('path').attr('d', path(every)).attr('class', 'map-track');
+    /* under colour the highlight is a wide outline, so it doesn't hide it */
+    if (zoomed) map.append('path').attr('d', path(idx)).attr('class', paint ? 'map-zoom under' : 'map-zoom');
+    if (paint) {
+      /* one path per colour, each run of points that share it being one piece */
+      const parts = new Map(), at = (i) => mx(X[i]).toFixed(1) + ' ' + my(Y[i]).toFixed(1);
+      let last = null;
+      for (let i = 0; i < d.length - 1; i += 2) {
+        const j = Math.min(d.length - 1, i + 2), key = paint.key(Math.min(d.length - 1, i + 1));
+        parts.set(key, (parts.get(key) || '') + (key === last ? '' : 'M' + at(i)) + 'L' + at(j));
+        last = key;
+      }
+      for (const key of paint.order) if (parts.has(key)) map.append('path').attr('class', 'map-paint' + (key === 'brake' ? ' brake' : '')).attr('d', parts.get(key)).style('stroke', paint.color(key));
+    }
     map.append('circle').attr('cx', mx(X[0])).attr('cy', my(Y[0])).attr('r', 3).style('fill', 'var(--fg)');
     const sfRight = mx(X[0]) < mapW - 34;
     map.append('text').attr('x', mx(X[0]) + (sfRight ? 7 : -7)).attr('y', my(Y[0]) + 16).attr('text-anchor', sfRight ? 'start' : 'end').text('S/F');
     const dot = map.append('circle').attr('r', 6).attr('class', 'map-dot').style('display', 'none');
+    if (legend.childNodes.length) column.node().append(legend);
+
+    /* racing lines: GPS positions only, in lap A's frame */
+    let shift = null, why = '';
+    if (!A0.session.hasLatLon || !B0.session.hasLatLon) why = 'The recording has no GPS position, so the racing lines can’t be compared.';
+    else if (!(shift = A.originShift(B0.session, A0.session))) why = 'Import these sessions again to compare lines across sessions: they were imported before the app kept their position.';
+    const offset = shift && A.lineOffset(P, Q, shift);
+    const lines = shift && zoomed ? drawLineMap(column, A0, B0, shift, i0, i1, mapW, wide ? mapW : 240) : null;
+    $('line-note').textContent = why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). Track edges aren’t in the files, so none are drawn.'
+      : 'Zoom to a corner or segment to compare the two racing lines.');
 
     /* stacked panels */
     const m = { l: 38, r: 8 };
     const x = d3.scaleLinear([x0, x1], [m.l, W - m.r]);
     const holder = d3.select(el).append('div').style('position', 'relative').style('width', W + 'px');
     const svg = holder.append('svg').attr('class', 'sf-svg sf-plot').attr('width', W).attr('role', 'group').attr('tabindex', 0)
-      .attr('aria-label', 'Time delta, speed, throttle, brake and steering over distance for ' + A0.name + ' and ' + B0.name + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
+      .attr('aria-label', 'Time delta, speed, throttle, brake, steering' + (offset ? ' and line offset' : '') + ' over distance for ' + A0.name + ' and ' + B0.name + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
     svg.append('defs').append('clipPath').attr('id', 'clip').append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', 2000);
 
     /* corner labels, in as many rows as needed */
@@ -438,6 +543,10 @@
       { title: 'Brake (%)', h: 66, dom: [0, 104], ticks: 2, key: 'brk', scale: 1 }
     ];
     if (hasSteer) panels.push({ title: 'Steering (°), + = left', h: 90, zero: true, ticks: 3, key: 'steer', scale: 1 });
+    if (offset) {
+      const v = idx.map((i) => offset[i]), max = Math.max(1, d3.max(v, Math.abs)) * 1.08;
+      panels.push({ title: 'Line B − A (m), + = B further left', h: 80, dom: [-max, max], zero: true, ticks: 3, series: [[v, 'var(--fg)']] });
+    }
     let top = head;
     for (const p of panels) {
       const series = p.series || [[vals(P, p.key, p.scale), COLORS[0]], [vals(Q, p.key, p.scale), COLORS[1]]];
@@ -472,13 +581,14 @@
     const cross = svg.append('line').attr('y1', head).attr('y2', top - 8).attr('class', 'cross').style('display', 'none');
     const tip = holder.append('div').attr('class', 'sf-tip').style('display', 'none');
     let current = null;
-    const hide = () => { current = null; view.at = null; cross.style('display', 'none'); tip.style('display', 'none'); dot.style('display', 'none'); };
+    const hide = () => { current = null; view.at = null; cross.style('display', 'none'); tip.style('display', 'none'); dot.style('display', 'none'); if (lines) lines.hide(); };
     const show = (i, py) => {
       i = Math.max(i0, Math.min(i1, i));
       current = i; view.at = i;
       const px = x(d[i]);
       cross.attr('x1', px).attr('x2', px).style('display', null);
       dot.attr('cx', mx(X[i])).attr('cy', my(Y[i])).style('display', null);
+      if (lines) lines.show(i);
       tip.style('display', null).text('');
       tip.append('div').text(Math.round(d[i]) + ' m · delta ' + signed(delta(i), 2) + ' s');
       const table = tip.append('table');
@@ -489,6 +599,7 @@
         if (!P.grid[key] || !Q.grid[key]) continue;
         line([name, ...[P, Q].map((q) => (key === 'gear' && q.grid[key][i] <= 0 ? (q.grid[key][i] < 0 ? 'R' : 'N') : (q.grid[key][i] * scale).toFixed(dp)))], 'td');
       }
+      if (offset) tip.append('div').text('Line B − A ' + signed(offset[i], 1) + ' m');
       const w = tip.node().offsetWidth, th = tip.node().offsetHeight;
       let left = px + 14;
       if (left + w > W) left = px - 14 - w;
@@ -659,6 +770,169 @@
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
   }
 
+  /* ---------- consistency ---------- */
+  const CONSIST_COLS = [['board', 'Brake point', false], ['turn_in_m', 'Turn-in', false], ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup', false], ['exit_speed_kmh', 'Exit speed', true]];
+  function renderConsistency() {
+    const r = model.result;
+    const used = model.list.map((s) => ({ s, laps: model.selected.filter((l) => l.session === s) })).filter((u) => u.laps.length);
+    /* mixing sessions mixes conditions, so start with the one that has the most laps */
+    const most = used.reduce((a, b) => (b.laps.length >= a.laps.length ? b : a));
+    if (view.consist !== null && view.consist !== 'all' && !used.some((u) => u.s.id === view.consist)) view.consist = null;
+    const pick = view.consist === null ? most.s.id : view.consist;
+    const count = (n) => n + (n === 1 ? ' lap' : ' laps');
+    fillSelect($('consist-laps'), [['all', 'All ticked laps (' + model.selected.length + ')'], ...used.map((u) => [u.s.id, (u.s.type || 'Session') + ', ' + model.names.get(u.s.id) + ' (' + count(u.laps.length) + ')'])], pick);
+    const laps = pick === 'all' ? model.selected : used.find((u) => u.s.id === pick).laps;
+    const few = laps.length < 3;
+    $('consist-few').hidden = !few;
+    $('consist-body').hidden = few;
+    if (few) { $('consist-segments').replaceChildren(); $('consist-corners').replaceChildren(); $('consist-lead').textContent = ''; return; }
+    const c = A.consistency(r, laps.map((l) => l.id), model.L);
+
+    let worst = 0;
+    c.segments.forEach((s, i) => { if (s.loss > c.segments[worst].loss) worst = i; });
+    $('consist-lead').textContent = c.segments[worst].loss < 0.005 ? 'Every segment’s typical time matches its best.'
+      : 'The largest typical loss is in ' + r.segments[worst].shown + ': ' + c.segments[worst].loss.toFixed(2) + ' s between the typical pass and the best.';
+    const scale = Math.max(0.2, c.segments[worst].loss);
+    const sum = (k) => c.segments.reduce((a, s) => a + s[k], 0);
+    $('consist-segments').replaceChildren(
+      h('thead', null, h('tr', null, ...['Segment', 'Best (s)', 'Typical (s)', 'Typical loss (s)', 'Spread ± (s)'].map((t) => h('th', { scope: 'col', text: t })))),
+      h('tbody', null, ...c.segments.map((s, i) => {
+        const loss = h('td', { text: s.loss.toFixed(2) });
+        if (s.loss >= 0.005) loss.style.backgroundColor = 'color-mix(in srgb, var(--bad) ' + Math.round(s.loss / scale * 32) + '%, transparent)';
+        return h('tr', null, h('th', { scope: 'row', text: r.segments[i].shown }), h('td', { text: s.best.toFixed(3) }), h('td', { text: s.median.toFixed(3) }), loss, h('td', { text: num(s.sd, 3) }));
+      }),
+      h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Total' }), h('td', { text: sum('best').toFixed(3) }), h('td', { text: sum('median').toFixed(3) }), h('td', { text: sum('loss').toFixed(2) }), h('td'))));
+
+    $('consist-corners-wrap').hidden = !r.turns.length;
+    $('consist-corners').replaceChildren(
+      h('thead', null, h('tr', null, h('th', { scope: 'col', text: model.profile ? 'Turn' : 'Detected corner' }), ...CONSIST_COLS.map(([, name, sp]) => h('th', { scope: 'col', text: name + ' ± (' + (sp ? speedUnit() : 'm') + ')' })))),
+      h('tbody', null, ...r.turns.map((t, i) => h('tr', null, h('th', { scope: 'row', text: t.label }), ...CONSIST_COLS.map(([key, , sp]) => {
+        const v = c.corners[i][key], part = v.n < laps.length;
+        return h('td', { text: num(v.sd === null ? null : v.sd * (sp ? speedFactor() : 1), 1) + (part ? ' *' : ''), title: part ? 'Found on ' + v.n + ' of ' + laps.length + ' laps' : null });
+      })))));
+  }
+
+  /* ---------- fuel and stints: every complete lap of one session, whatever is ticked ---------- */
+  let fuel = null, hideFuel = null;
+  function renderFuel() {
+    const list = model.list.filter((s) => s.laps.length);
+    $('fuel-card').hidden = !list.length;
+    if (!list.length) return;
+    if (view.fuel !== null && !list.some((s) => s.id === view.fuel)) view.fuel = null;
+    const lapA = model.result && model.selected.find((l) => l.id === view.a);
+    const s = list.find((x) => x.id === view.fuel) || (lapA && lapA.session) || list[list.length - 1];
+    fillSelect($('fuel-session'), list.map((x) => [x.id, (x.type || 'Session') + ', ' + model.names.get(x.id)]), s.id);
+    const laps = model.laps.filter((l) => l.session === s);
+    const stints = A.stints(s.laps), use = A.fuelUse(s.laps);
+    const pace = new Set(stints.flatMap((t) => t.pace));
+    const times = (pace.size ? [...pace] : s.laps.filter((l) => !l.flags.pit && !l.flags.stop && !l.flags.reset)).map((l) => l.official);
+    fuel = { s, laps, stints, use, pace, lapTime: A.median(times) };
+    $('fuel-none').hidden = !!use;
+    const keys = (g) => ranges(g.map((l) => l.num));
+    $('stint-table').replaceChildren(
+      h('thead', null, h('tr', null, ...['Stint', 'Laps', 'Fuel at start (L)', 'Fuel per lap (L)', 'Typical lap', 'Trend (s/lap)'].map((t) => h('th', { scope: 'col', text: t })))),
+      h('tbody', null, ...stints.map((t, i) => h('tr', null, h('th', { scope: 'row', text: String(i + 1) }), h('td', { text: keys(t.laps) }),
+        h('td', { text: num(t.fuelStart, 1) }), h('td', { text: num(t.perLap, 2) }), h('td', { text: t.typical === null ? '—' : lapTime(t.typical) }),
+        h('td', { text: t.trend === null ? '—' : signed(t.trend, 3) })))));
+    for (const [id, key] of [['race-length', 'raceLength'], ['race-unit', 'raceUnit'], ['race-spare', 'spareLaps']]) if (document.activeElement !== $(id)) $(id).value = prefs[key];
+    renderRace();
+    drawFuel();
+  }
+
+  function renderRace() {
+    const out = $('race-out'), { use, lapTime: typical } = fuel;
+    const length = prefs.raceLength.trim() === '' ? NaN : Number(prefs.raceLength);
+    const spare = prefs.spareLaps.trim() === '' ? NaN : Number(prefs.spareLaps);
+    const timed = prefs.raceUnit === 'minutes';
+    const say = (text) => { out.textContent = text; };
+    if (!use) return say('This session records no fuel use, so no fuel figure can be given.');
+    /* a number box holding something that isn't a number reads as empty */
+    if (!(length > 0)) return say('Enter a race length above zero.');
+    if (!(spare >= 0)) return say('Enter spare laps: zero or more.');
+    const plan = (perLap) => A.fuelPlan({ laps: timed ? undefined : length, minutes: timed ? length : undefined, lapTime: typical, perLap, margin: spare });
+    const mean = plan(use.mean), high = plan(use.max);
+    if (!mean) return say('No usable lap time in this session, so enter the race length in laps.');
+    say('Fuel needed: ' + mean.litres.toFixed(1) + ' L at average use (' + use.mean.toFixed(2) + ' L a lap), ' + high.litres.toFixed(1) + ' L at the highest use of a lap (' + use.max.toFixed(2) + ' L). '
+      + 'Assumes ' + mean.laps + ' race lap' + (mean.laps === 1 ? '' : 's') + (timed ? ' at ' + lapTime(typical) + ' a lap, finishing the lap in progress when time runs out,' : (typical === null ? '' : ' at about ' + lapTime(typical) + ' a lap,'))
+      + ' plus ' + spare + ' spare. The app doesn’t know the car’s tank size, so check that this fits.');
+  }
+
+  function drawFuel() {
+    const el = $('fuel-chart');
+    if (!fuel || !el.clientWidth) return;
+    const { laps, stints, use, pace } = fuel, W = el.clientWidth, m = { l: 52, r: 10 };
+    el.replaceChildren();
+    const x = d3.scaleLinear(d3.extent(laps, (l) => l.lap.num), [m.l + 8, W - m.r - 8]);
+    if (x.domain()[0] === x.domain()[1]) x.domain([x.domain()[0] - 1, x.domain()[0] + 1]);
+    const svg = d3.select(el).append('svg').attr('class', 'sf-svg sf-fuel').attr('width', W).attr('role', 'group').attr('tabindex', 0)
+      .attr('aria-label', 'Lap time' + (use ? ' and fuel used' : '') + ' by lap number. Arrow keys step through the laps.');
+    const good = (l) => !l.flags.pit && !l.flags.stop && !l.flags.reset && l.cond.fuelUsed > 0.001;
+    const clock10 = (v) => { const t = Math.round(v * 10); return Math.floor(t / 600) + ':' + ((t % 600) / 10).toFixed(1).padStart(4, '0'); };
+    const panels = [{ title: 'Lap time', h: 120, get: (l) => l.official, fit: (l) => pace.has(l), full: (l) => pace.has(l), format: clock10, least: 0.5 }];
+    if (use) panels.push({ title: 'Fuel used (L)', h: 80, get: (l) => (l.cond.fuelUsed > 0.001 ? l.cond.fuelUsed : null), fit: good, full: (l) => pace.has(l), format: (v) => v.toFixed(2), least: 0.1 });
+    let top = 0;
+    for (const p of panels) {
+      const fit = laps.map((l) => l.lap).filter(p.fit);
+      /* fit the laps that are on the pace, so one slow lap doesn't flatten the rest; others stop at the edge */
+      let [lo, hi] = d3.extent((fit.length ? fit : laps.map((l) => l.lap)).map(p.get).filter((v) => v !== null));
+      const pad = Math.max((hi - lo) * 0.15, p.least / 2);
+      lo -= pad; hi += pad;
+      const y = d3.scaleLinear([lo, hi], [top + 24 + p.h, top + 24]);
+      svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      for (const v of y.ticks(4)) {
+        svg.append('line').attr('class', 'grid').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v));
+        svg.append('text').attr('x', m.l - 5).attr('y', y(v) + 4).attr('text-anchor', 'end').text(p.format(v));
+      }
+      const py = (v) => y(Math.max(lo, Math.min(hi, v)));
+      for (const t of stints) {
+        const line = t.laps.filter((l) => p.fit(l) && p.get(l) !== null);
+        if (line.length > 1) svg.append('path').attr('class', 'stint').attr('d', d3.line().x((l) => x(l.num)).y((l) => py(p.get(l)))(line));
+      }
+      for (const { lap } of laps) {
+        const v = p.get(lap);
+        if (v === null) continue;
+        const px = x(lap.num), at = py(v);
+        if (v > hi || v < lo) svg.append('path').attr('class', 'pt hollow off').attr('d', 'M' + px + ' ' + (at + (v > hi ? -6 : 6)) + 'l5 ' + (v > hi ? 9 : -9) + 'h-10z');
+        else svg.append('circle').attr('class', 'pt' + (p.full(lap) ? '' : ' hollow')).attr('cx', px).attr('cy', at).attr('r', 4);
+      }
+      top += 24 + p.h + 8;
+    }
+    const step = Math.max(1, Math.ceil((x.domain()[1] - x.domain()[0]) / Math.max(2, Math.floor((W - m.l) / 40))));
+    for (let v = x.domain()[0]; v <= x.domain()[1]; v += step) svg.append('text').attr('x', x(v)).attr('y', top + 6).attr('text-anchor', 'middle').text(v);
+    svg.append('text').attr('x', W - m.r).attr('y', top + 22).attr('text-anchor', 'end').text('Lap');
+    const H = top + 28;
+    svg.attr('height', H);
+
+    const cross = svg.append('line').attr('class', 'cross').attr('y1', 20).attr('y2', top - 6).style('display', 'none');
+    const tip = d3.select(el).append('div').attr('class', 'sf-fuel-tip').style('display', 'none');
+    let current = null;
+    const hide = () => { current = null; cross.style('display', 'none'); tip.style('display', 'none'); };
+    const show = (i) => {
+      current = Math.max(0, Math.min(laps.length - 1, i));
+      const l = laps[current], lap = l.lap, px = x(lap.num), c = lap.cond;
+      cross.attr('x1', px).attr('x2', px).style('display', null);
+      tip.style('display', null).text('');
+      for (const text of ['Lap ' + lap.key + ' · ' + lapTime(lap.official), 'Fuel used ' + (c.fuelUsed === null ? 'not recorded' : c.fuelUsed.toFixed(2) + ' L'),
+        'Fuel at start ' + (c.fuelStart === null ? 'not recorded' : c.fuelStart.toFixed(1) + ' L'), 'Flags: ' + (l.flags.join(', ') || 'none')]) tip.append('div').text(text);
+      const w = tip.node().offsetWidth;
+      tip.style('left', Math.max(0, Math.min(W - w, px + 12 + w > W ? px - 12 - w : px + 12)) + 'px').style('top', '24px');
+    };
+    const move = (ev) => {
+      const px = d3.pointer(ev, svg.node())[0];
+      show(d3.minIndex(laps, (l) => Math.abs(x(l.lap.num) - px)));
+    };
+    svg.on('pointerdown', move).on('pointermove', move).on('pointerleave', (ev) => { if (ev.pointerType === 'mouse') hide(); }).on('blur', hide)
+      .on('focus', () => { if (current === null) show(0); })
+      .on('keydown', (ev) => {
+        const to = { ArrowLeft: (current || 0) - 1, ArrowRight: current === null ? 0 : current + 1, Home: 0, End: laps.length - 1 }[ev.key];
+        if (ev.key === 'Escape') return hide();
+        if (to === undefined) return;
+        ev.preventDefault();
+        show(to);
+      });
+    hideFuel = hide;
+  }
+
   function renderDefinitions() {
     const used = model.list.filter((s) => model.selected.some((l) => l.session === s));
     $('def-conditions').textContent = used.map((s) => model.names.get(s.id) + ': ' + (condText(sessionCond(s, model.selected), false, s.rubber ? 'rubber ' + s.rubber : '') || 'conditions not recorded') + '.').join(' ');
@@ -751,12 +1025,17 @@
     for (const by of ['track', 'car']) $('nav-by-' + by).onchange = () => { prefs.navBy = by; savePrefs(); renderNav(); };
     $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; view.at = null; savePrefs(); render(); };
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
-    $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); };
-    $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); renderPair(); };
+    $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); renderFuel(); };
+    $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); renderPair(); renderFuel(); };
     $('incidents').onchange = (e) => { prefs.incidents = e.target.checked; savePrefs(); render(); };
     $('zoom').onchange = (e) => setZoom(e.target.value, view.range);
     $('reset-zoom').onclick = () => setZoom('all');
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };
+    $('mapColor').onchange = (e) => { prefs.mapColor = e.target.value; savePrefs(); drawTraces(); };
+    $('consist-laps').onchange = (e) => { view.consist = e.target.value; renderConsistency(); };
+    $('fuel-session').onchange = (e) => { view.fuel = e.target.value; renderFuel(); };
+    const race = (id, key, type) => { $(id)[type] = (e) => { prefs[key] = e.target.value; savePrefs(); renderRace(); }; };
+    race('race-length', 'raceLength', 'oninput'); race('race-spare', 'spareLaps', 'oninput'); race('race-unit', 'raceUnit', 'onchange');
 
     let armed = null;
     $('remove-all').onclick = async (e) => {
@@ -769,7 +1048,11 @@
       render();
     };
 
-    document.addEventListener('pointerdown', (ev) => { if (hideCross && !(ev.target.closest && ev.target.closest('.sf-plot'))) hideCross(); });
+    document.addEventListener('pointerdown', (ev) => {
+      const inside = (sel) => ev.target.closest && ev.target.closest(sel);
+      if (hideCross && !inside('.sf-plot')) hideCross();
+      if (hideFuel && !inside('.sf-fuel')) hideFuel();
+    });
     let width = 0, frame = 0;
     new ResizeObserver(() => {
       const w = $('traces').clientWidth;
@@ -778,6 +1061,13 @@
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(drawTraces);
     }).observe($('traces'));
+    let fuelWidth = 0;
+    new ResizeObserver(() => {
+      const w = $('fuel-chart').clientWidth;
+      if (!w || w === fuelWidth) return;
+      fuelWidth = w;
+      requestAnimationFrame(drawFuel);
+    }).observe($('fuel-chart'));
   }
 
   async function start() {

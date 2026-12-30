@@ -13,6 +13,11 @@ Use the button or drop `.ibt` files on the window. iRacing writes them to `Docum
 ## Sessions
 Imported sessions, at the top or left of the page, lists everything you have imported, grouped by track then car, or by car then track. Choose a track and car to analyse it, or a session to jump to its laps. Each session shows its number of complete laps and the fastest ticked one. Laps with incidents start unticked; tick Include laps with incidents to start those within 3% of the best ticked. Laps you tick or untick by hand stay that way. Remove all, at the bottom of the list, deletes every session.
 
+## Views
+- Lap traces: with GPS position, a panel shows how far to the side lap B ran from lap A, and zooming to a corner or segment draws both racing lines with brake-point ticks. Map colour paints the track map by time gained, speed or pedals.
+- Consistency: typical time, typical loss and spread for each segment, and the spread of the main figures at each corner. Needs at least three ticked laps.
+- Fuel and stints: lap time and fuel used over a session, a table of stints and a race fuel calculator. It uses every complete lap, ticked or not.
+
 ## Where data lives
 In the browser's IndexedDB (database `lap-analysis`) on this computer: the samples of complete laps and your choices, not the raw files. Clearing site data erases it.
 - Chrome, Edge, Brave: all `file://` pages share one storage area, so moving the app keeps your data. Each browser and each profile has its own. The launcher uses the profile named `Default`. Other local HTML files opened in that profile could read it.
@@ -25,11 +30,15 @@ From the `source` folder (output goes to `source/dist`):
     node --test test/*.test.js   # parser and analysis (the Sebring comparison needs the sample files; see IBT_DIR, IBT_TRUTH)
     python3 test/browser.py  # needs Playwright for Python and the sample files
     python3 test/navigator.py  # session navigator; needs Playwright for Python, uses synthetic files
+    python3 test/views.py  # racing lines, map colour, consistency and fuel; same needs
 
 ## Limits
 - Only complete laps, from one start/finish crossing to the next.
 - Corners and segments are detected (numbered C1…) except at Sebring International, which has a built-in turn table. Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
 - The brake board counts down to the reference lap's turn-in. The files don't hold the circuit's real board positions, so those can differ by a fixed amount at each corner.
 - Laps are compared only within the same track, configuration and car.
+- The files don't hold the track edges, so racing lines are compared with each other only, and are no better than the GPS position.
+- Comparing lines across sessions imported before the app kept their position needs those files imported again.
+- The app doesn't read the car's tank size.
 - Sector splits are at the start/finish line, so a corner that straddles it is split between the first and last segment.
 - Drag-to-zoom needs a mouse or pen; on touch use the corner and segment list.

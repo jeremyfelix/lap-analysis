@@ -530,7 +530,131 @@
     };
   }
 
-  const Analysis = { interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  /* ---------- racing line ---------- */
+  /* metres of Q to the left of P at each grid point; shift puts Q's coordinates in P's frame */
+  function lineOffset(P, Q, shift) {
+    const { x, y } = P.grid, n = P.D.length, out = new Float64Array(n);
+    /* left normal of P's tangent over +-3 m, one-sided at the ends; null where the car barely moved */
+    const normal = (i) => {
+      const a = Math.max(0, i - 3), b = Math.min(n - 1, i + 3), tx = x[b] - x[a], ty = y[b] - y[a], len = Math.hypot(tx, ty);
+      return len > 0.5 ? [-ty / len, tx / len] : null;
+    };
+    let last = null;
+    for (let i = 0; i < n && !last; i++) last = normal(i);
+    if (!last) return out;
+    for (let i = 0; i < n; i++) {
+      last = normal(i) || last;
+      out[i] = (Q.grid.x[i] + shift.x - x[i]) * last[0] + (Q.grid.y[i] + shift.y - y[i]) * last[1];
+    }
+    return out;
+  }
+  /* metres to add to one session's coordinates to express them in another's; null if that can't be known */
+  function originShift(from, to) {
+    if (from.id === to.id) return { x: 0, y: 0 };
+    const a = from.origin, b = to.origin;
+    if (!a || !b) return null;
+    const R = 6371000, rad = Math.PI / 180;
+    return { x: (a.lon - b.lon) * rad * R * Math.cos(b.lat * rad), y: (a.lat - b.lat) * rad * R };
+  }
+  /* distances in [from, to] where a brake application of 0.1 s or more began */
+  function brakeOnsets(P, fs, from, to) {
+    return P.brakeRuns().filter(([a, b]) => b - a >= samples(0.1, fs)).map(([a]) => P.raw.d[a]).filter((d) => d >= from && d <= to);
+  }
+  /* how fast Q is losing time to P, in s per 100 m over about +-half metres; negative where Q gains */
+  function gainRate(P, Q, half) {
+    const w = half || 15, D = P.D, n = D.length, out = new Float64Array(n);
+    for (let i = 0; i < n; i++) {
+      const a = Math.max(0, i - w), b = Math.min(n - 1, i + w);
+      out[i] = b > a ? 100 * ((Q.grid.t[b] - P.grid.t[b]) - (Q.grid.t[a] - P.grid.t[a])) / (D[b] - D[a]) : 0;
+    }
+    return out;
+  }
+
+  /* ---------- consistency over several laps ---------- */
+  function median(v) {
+    if (!v.length) return null;
+    const s = v.slice().sort((a, b) => a - b), m = s.length >> 1;
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+  function sampleSd(v) {
+    if (v.length < 3) return null;
+    const mean = v.reduce((a, b) => a + b, 0) / v.length;
+    return Math.sqrt(v.reduce((a, b) => a + (b - mean) ** 2, 0) / (v.length - 1));
+  }
+  const spread = (v) => ({ n: v.length, median: median(v), sd: sampleSd(v) });
+  function consistency(result, ids, L) {
+    const segments = result.segments.map((s, i) => {
+      const v = ids.map((id) => result.perLap[id].segments[i].time);
+      const best = v.length ? Math.min(...v) : null, st = spread(v);
+      return Object.assign(st, { best, loss: v.length ? st.median - best : null });
+    });
+    const corners = result.turns.map((t) => {
+      const of = (get) => ids.map((id) => get(result.perLap[id].turns[t.name])).filter((v) => v !== null);
+      /* a distance that may be either side of the line: measure it from the apex, then put it back */
+      const along = (key) => {
+        const st = spread(of((m) => (m[key] === null ? null : (((m[key] - t.apex) % L) + L * 1.5) % L - L / 2)));
+        if (st.n) st.median = (((t.apex + st.median) % L) + L) % L;
+        return st;
+      };
+      return {
+        board: spread(of((m) => brakeBoard(t, m, L))), turn_in_m: along('turn_in_m'), min_speed_kmh: spread(of((m) => m.min_speed_kmh)),
+        throttle_pickup_m: along('throttle_pickup_m'), exit_speed_kmh: spread(of((m) => m.exit_speed_kmh))
+      };
+    });
+    return { segments, corners };
+  }
+
+  /* ---------- stints and fuel ---------- */
+  const offTrack = (l) => l.flags.pit || l.flags.stop || l.flags.reset;
+  const fuelValid = (l) => !offTrack(l) && l.cond.fuelUsed !== null && l.cond.fuelUsed > 0.001;
+  /* Theil-Sen: the median of the slopes between every pair of points */
+  function slope(points) {
+    const v = [];
+    for (let i = 0; i < points.length; i++) for (let j = i + 1; j < points.length; j++) v.push((points[j][1] - points[i][1]) / (points[j][0] - points[i][0]));
+    return median(v);
+  }
+  /* the laps of one session, in order */
+  function stints(laps) {
+    const clean = (l) => !offTrack(l) && !l.incidents.length;
+    const limit = Math.min(...laps.filter(clean).map((l) => l.official)) * PACE_SLOW;
+    const groups = [];
+    let cur = null, prev = null;
+    for (const l of laps) {
+      if (l.flags.pit || l.flags.reset) { cur = null; continue; }
+      const c = l.cond, p = prev && prev.cond;
+      const refuelled = !!cur && c.fuelStart !== null && p.fuelStart !== null && c.fuelStart > p.fuelStart - p.fuelUsed + 0.3;
+      if (!cur || l.num !== prev.num + 1 || refuelled) groups.push((cur = []));
+      cur.push(l); prev = l;
+    }
+    return groups.map((g) => {
+      const use = fuelUse(g), pace = g.filter((l) => clean(l) && l.official <= limit);
+      return {
+        laps: g, fuelStart: g[0].cond.fuelStart, perLap: use && use.mean, pace,
+        typical: median(pace.map((l) => l.official)),
+        trend: pace.length < 5 ? null : slope(pace.map((l) => [g.indexOf(l), l.official]))
+      };
+    });
+  }
+  function fuelUse(laps) {
+    const v = laps.filter(fuelValid).map((l) => l.cond.fuelUsed);
+    return v.length ? { n: v.length, mean: v.reduce((a, b) => a + b, 0) / v.length, min: Math.min(...v), max: Math.max(...v) } : null;
+  }
+  /* race length in laps, or in minutes with a lap time: the lap in progress at the end has to be finished */
+  function fuelPlan({ laps, minutes, lapTime, perLap, margin }) {
+    const pos = (v) => Number.isFinite(v) && v > 0, spare = margin === undefined ? 0 : margin;
+    if (!pos(perLap) || !(Number.isFinite(spare) && spare >= 0)) return null;
+    let n;
+    if (minutes !== undefined && minutes !== null) {
+      if (!pos(minutes) || !pos(lapTime)) return null;
+      n = Math.ceil(minutes * 60 / lapTime - 1e-9);
+    } else {
+      if (!pos(laps)) return null;
+      n = Math.ceil(laps);
+    }
+    return { laps: n, litres: (n + spare) * perLap };
+  }
+
+  const Analysis = { lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);

@@ -185,3 +185,137 @@ test('brake board across the start/finish line, after the zero point, and withou
   assert.equal(A.brakeBoard(over, { brake_onset_m: 25 }, 1000), -15);
   assert.equal(A.brakeBoard(over, { brake_onset_m: null }, 1000), null);
 });
+
+/* ---------- racing line ---------- */
+const prepped = async (layout, opts) => {
+  const s = await parse(makeIbt(layout, opts).buffer);
+  return { s, P: A.prepare(s.laps[1], s.track.lengthM) };
+};
+
+test('a lap run to the side is offset by that much, left positive, through the corners too', async () => {
+  for (const side of [2, -3]) {
+    const a = await prepped(TRACKS.chicane, { startDate: 1798000000, offset: 0 }), b = await prepped(TRACKS.chicane, { startDate: 1798100000, offset: side, pace: [0.95] });
+    assert.ok(Math.abs(b.s.origin.lat - a.s.origin.lat) + Math.abs(b.s.origin.lon - a.s.origin.lon) > 1e-6, 'each session has its own origin');
+    const off = A.lineOffset(a.P, b.P, A.originShift(b.s, a.s));
+    assert.equal(off.length, a.P.D.length);
+    off.forEach((v, i) => assert.ok(Math.abs(v - side) < 0.15, side + ' m, got ' + v + ' at ' + i));
+  }
+});
+
+test('a stopped car and the ends of the lap give no NaN', () => {
+  const fake = (xs, dy) => ({ D: xs.map((_, i) => i), grid: { x: Float64Array.from(xs), y: Float64Array.from(xs, () => dy) } });
+  /* parked for the first and a middle stretch, then heading east: left is north */
+  const xs = [...Array(10).fill(0), 1, 2, 3, 4, 5, 6, 7, 8, ...Array(12).fill(8), 9, 10, 11, 12];
+  const off = A.lineOffset(fake(xs, 0), fake(xs, 1.5), { x: 0, y: 0 });
+  off.forEach((v) => assert.equal(v, 1.5));
+});
+
+test('moving coordinates from one session origin to another', () => {
+  const s = (id, origin) => ({ id, origin });
+  const to = s('a', { lat: 45, lon: 7 });
+  /* 0.001 degrees of latitude is 111.19 m; of longitude at 45 degrees, 78.63 m */
+  const d = A.originShift(s('b', { lat: 45.001, lon: 7.001 }), to);
+  assert.ok(Math.abs(d.y - 111.19) < 0.01 && Math.abs(d.x - 78.63) < 0.01, JSON.stringify(d));
+  assert.deepEqual(A.originShift(s('a'), s('a')), { x: 0, y: 0 });
+  assert.equal(A.originShift(s('b'), to), null);
+  assert.equal(A.originShift(to, s('b', null)), null);
+});
+
+test('a file without position has no origin', async () => {
+  assert.equal((await parse(makeIbt(TRACKS.oval, { omit: ['Lat', 'Lon'] }).buffer)).origin, null);
+});
+
+test('gain rate is positive where the second lap loses time', () => {
+  const D = Array.from({ length: 401 }, (_, i) => i);
+  const lap = (f) => ({ D, grid: { t: Float64Array.from(D, f) } });
+  /* a second lost evenly between 100 and 200 m, half a second won back between 300 and 350 m */
+  const r = A.gainRate(lap((d) => d / 50), lap((d) => d / 50 + Math.max(0, Math.min(1, (d - 100) / 100)) - Math.max(0, Math.min(0.5, (d - 300) / 100))));
+  assert.ok(Math.abs(r[150] - 1) < 1e-9 && Math.abs(r[325] + 1) < 1e-9 && Math.abs(r[50]) < 1e-9 && Math.abs(r[0]) < 1e-9 && Math.abs(r[400]) < 1e-9, [r[150], r[325], r[400]].join());
+});
+
+/* ---------- consistency ---------- */
+test('consistency: medians, sample spread, nulls and distances either side of the line', () => {
+  const corner = (turn_in_m, pickup, exit, onset) => ({ turn_in_m, throttle_pickup_m: pickup, min_speed_kmh: 100, exit_speed_kmh: exit, brake_onset_m: onset });
+  const lap = (time, c) => ({ segments: [{ time }], turns: { C1: c } });
+  const result = {
+    segments: [{}], turns: [{ name: 'C1', apex: 2, board: { m: 990 } }],
+    perLap: { a: lap(10, corner(985, 995, 150, 890)), b: lap(11, corner(995, 5, null, 880)), c: lap(14, corner(5, 15, 160, 870)), d: lap(11, corner(null, null, null, null)) }
+  };
+  const r = A.consistency(result, ['a', 'b', 'c', 'd'], 1000);
+  assert.deepEqual([r.segments[0].n, r.segments[0].best, r.segments[0].median, r.segments[0].loss], [4, 10, 11, 1]);
+  assert.ok(Math.abs(r.segments[0].sd - Math.sqrt(3)) < 1e-12);
+  const c = r.corners[0];
+  for (const [key, mid] of [['turn_in_m', 995], ['throttle_pickup_m', 5], ['board', 110]]) {
+    assert.deepEqual([c[key].n, c[key].median], [3, mid], key);
+    assert.ok(Math.abs(c[key].sd - 10) < 1e-9, key + ' ' + c[key].sd);
+  }
+  assert.deepEqual(c.min_speed_kmh, { n: 4, median: 100, sd: 0 });
+  assert.deepEqual(c.exit_speed_kmh, { n: 2, median: 155, sd: null });
+  assert.equal(A.consistency(result, ['a', 'b'], 1000).segments[0].sd, null);
+});
+
+test('consistency at a corner that straddles the start/finish line', async () => {
+  const x = await analyse(TRACKS.acrossLine);
+  const i = x.r.turns.findIndex((t) => t.wraps);
+  const c = A.consistency(x.r, x.laps.map((l) => l.id), x.L).corners[i];
+  for (const key of ['turn_in_m', 'throttle_pickup_m']) {
+    const v = c[key];
+    assert.ok(v.n === 3 && v.sd < 30 && v.median >= 0 && v.median < x.L && Math.min(v.median, x.L - v.median) < 200, key + ' ' + JSON.stringify(v));
+  }
+});
+
+/* ---------- stints and fuel ---------- */
+const lapOf = (num, official, fuelStart, extra) => Object.assign({ num, official, flags: {}, incidents: [], cond: { fuelStart, fuelUsed: fuelStart === null ? null : 2 } }, extra);
+
+test('stints are broken by pit, reset, refuelling and missing laps', () => {
+  const laps = [lapOf(1, 100, 40), lapOf(2, 100, 38), lapOf(3, 130, 36, { flags: { pit: true } }), lapOf(4, 100, 34), lapOf(5, 100, 32),
+    lapOf(6, 100, 50), lapOf(7, 101, 48), lapOf(8, 110, 46, { flags: { reset: true } }), lapOf(9, 100, 44), lapOf(11, 100, 42), lapOf(12, 100, 40)];
+  const s = A.stints(laps);
+  assert.deepEqual(s.map((t) => t.laps.map((l) => l.num)), [[1, 2], [4, 5], [6, 7], [9], [11, 12]]);
+  assert.deepEqual(s.map((t) => t.fuelStart), [40, 34, 50, 44, 42]);
+  assert.ok(s.every((t) => t.perLap === 2 && t.trend === null));
+});
+
+test('stint trend is the median slope over pace laps only', () => {
+  const times = [100, 100.1, 100.2, 100.3, 103];
+  const laps = times.map((t, i) => lapOf(i + 1, t, 40 - 2 * i));
+  const [s] = A.stints(laps);
+  assert.ok(Math.abs(s.trend - 0.1) < 1e-9, 'one poor lap does not move it: ' + s.trend);
+  assert.equal(s.typical, 100.2);
+  /* a lap with an incident and one over 107% are not pace laps, but keep their place in the stint */
+  const more = [...laps, lapOf(6, 90, 30, { incidents: [{ d: 1 }] }), lapOf(7, 120, 28), lapOf(8, 100.7, 26)];
+  const [t] = A.stints(more);
+  assert.deepEqual(t.pace.map((l) => l.num), [1, 2, 3, 4, 5, 8]);
+  assert.ok(Math.abs(t.trend - 0.1) < 1e-9, String(t.trend));
+  assert.equal(A.stints(laps.slice(0, 4))[0].trend, null);
+});
+
+test('fuel use leaves out pit, stop, reset and laps that used nothing', () => {
+  const laps = [lapOf(1, 100, 40), lapOf(2, 100, 38, { cond: { fuelStart: 38, fuelUsed: 2.4 } }), lapOf(3, 100, 35, { flags: { stop: true }, cond: { fuelStart: 35, fuelUsed: 9 } }),
+    lapOf(4, 100, 30, { cond: { fuelStart: 30, fuelUsed: -20 } })];
+  assert.deepEqual(A.fuelUse(laps), { n: 2, mean: 2.2, min: 2, max: 2.4 });
+  assert.equal(A.fuelUse([lapOf(1, 100, null)]), null);
+});
+
+test('race fuel by laps or minutes', () => {
+  assert.deepEqual(A.fuelPlan({ laps: 10, perLap: 2.5, margin: 1 }), { laps: 10, litres: 27.5 });
+  /* 20 minutes at 1:30 is 13.3 laps: the fourteenth has to be finished */
+  assert.deepEqual(A.fuelPlan({ minutes: 20, lapTime: 90, perLap: 2, margin: 0 }), { laps: 14, litres: 28 });
+  assert.deepEqual(A.fuelPlan({ minutes: 30, lapTime: 90, perLap: 2 }), { laps: 20, litres: 40 });
+  for (const bad of [{ laps: 0, perLap: 2 }, { laps: NaN, perLap: 2 }, { laps: 5, perLap: 0 }, { laps: 5 }, { minutes: 10, perLap: 2 }, { minutes: -1, lapTime: 90, perLap: 2 }, { laps: 5, perLap: 2, margin: -1 }, { perLap: 2 }]) {
+    assert.equal(A.fuelPlan(bad), null, JSON.stringify(bad));
+  }
+});
+
+test('stints from a file: refuelling, and no fuel channel', async () => {
+  const s = await parse(makeIbt(TRACKS.oval, { laps: 6, mutate(row, { lap }) { if (lap >= 3) row.FuelLevel += 20; } }).buffer);
+  const st = A.stints(s.laps);
+  assert.deepEqual(st.map((t) => t.laps.length), [3, 3]);
+  /* the car burns 1 L every 2 km */
+  assert.ok(Math.abs(st[0].perLap - s.track.lengthM / 2000) < 0.01, String(st[0].perLap));
+  const none = await parse(makeIbt(TRACKS.oval, { laps: 6, omit: ['FuelLevel'] }).buffer);
+  assert.equal(A.fuelUse(none.laps), null);
+  const [t] = A.stints(none.laps);
+  assert.deepEqual([t.laps.length, t.fuelStart, t.perLap], [6, null, null]);
+  assert.ok(t.trend !== null && t.typical > 0);
+});

@@ -70,9 +70,15 @@
           <label class="control"><span><span class="key key0"></span>Lap A</span><select id="lapA"></select></label>
           <label class="control"><span><span class="key key1"></span>Lap B</span><select id="lapB"></select></label>
           <label class="control"><span>Corner or segment</span><select id="zoom"></select></label>
+          <label class="control"><span>Map colour</span><select id="mapColor">
+            <option value="plain">Plain</option><option value="time">Time, B against A</option>
+            <option value="speedA">Speed, lap A</option><option value="speedB">Speed, lap B</option>
+            <option value="pedalsA">Pedals, lap A</option><option value="pedalsB">Pedals, lap B</option>
+          </select></label>
           <button type="button" id="reset-zoom">Reset zoom</button>
         </div>
         <div class="traces" id="traces"></div>
+        <p class="note" id="line-note"></p>
         <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
         <h3>Segment times, lap A against lap B</h3>
         <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
@@ -102,6 +108,40 @@
         <details class="rename" id="rename-corners"><summary>Rename corners</summary><div class="rename-grid" id="rename-corners-body"></div></details>
       </section>
 
+      <section class="card" id="consistency-card">
+        <h2>Consistency</h2>
+        <label class="control turn"><span>Laps</span><select id="consist-laps"></select></label>
+        <p class="note" id="consist-few" hidden>At least three ticked laps are needed to measure consistency.</p>
+        <div id="consist-body">
+          <p id="consist-lead"></p>
+          <div class="scroll" tabindex="0" role="region" aria-label="Consistency by segment"><table class="data" id="consist-segments"></table></div>
+          <p class="note">Typical is the middle (median) time. Typical loss is typical minus best. Spread is the standard deviation: smaller is steadier.</p>
+          <div id="consist-corners-wrap">
+            <h3>Spread at each corner</h3>
+            <div class="scroll" tabindex="0" role="region" aria-label="Consistency by corner"><table class="data" id="consist-corners"></table></div>
+            <p class="note">Standard deviation between laps. * means the value was found on fewer laps than were measured. — means fewer than three.</p>
+          </div>
+        </div>
+      </section>
+
+      <section class="card" id="fuel-card">
+        <h2>Fuel and stints</h2>
+        <label class="control turn"><span>Session</span><select id="fuel-session"></select></label>
+        <p class="note">Uses every complete lap of the session, ticked or not.</p>
+        <p class="note" id="fuel-none" hidden>This file records no fuel use.</p>
+        <div id="fuel-chart"></div>
+        <p class="note">Filled dots are pace laps. Hollow circles are laps left out of the pace figures (pit, stop, reset, incident or over 107%). A hollow triangle is a lap off the scale. Lines join the laps of one stint.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Stints"><table class="data" id="stint-table"></table></div>
+        <p class="note">Trend is how lap time changes per lap over a stint of at least five pace laps. It is the net of fuel burning off, tyres wearing and the driver and track changing, so it isn’t tyre wear by itself.</p>
+        <h3>Race fuel</h3>
+        <div class="controls">
+          <label class="control"><span>Race length</span><input type="number" id="race-length" min="0" step="any" inputmode="decimal"></label>
+          <label class="control"><span>Length unit</span><select id="race-unit"><option value="laps">Laps</option><option value="minutes">Minutes</option></select></label>
+          <label class="control"><span>Spare laps</span><input type="number" id="race-spare" min="0" step="any" inputmode="decimal"></label>
+        </div>
+        <p id="race-out" aria-live="polite"></p>
+      </section>
+
       <details class="card" id="definitions">
         <summary>Definitions and caveats</summary>
         <dl>
@@ -111,6 +151,14 @@
           <dt>Turn-in</dt><dd>Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
           <dt>Throttle pickup</dt><dd>Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
           <dt>Full throttle</dt><dd>Throttle first over 95%, held 0.25 s.</dd>
+          <dt>Line B − A</dt><dd>How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position; the files hold no track edges.</dd>
+          <dt>Map colour, time</dt><dd>How fast the gap between A and B is changing, in seconds per 100 m, over about 15 m either side.</dd>
+          <dt>Typical and typical loss</dt><dd>The median segment time over the measured laps, and how far it is from the best of them.</dd>
+          <dt>Spread</dt><dd>Sample standard deviation between laps. Blank under three values.</dd>
+          <dt>Stint</dt><dd>Consecutive laps without a pit visit, reset, gap in lap numbers or added fuel.</dd>
+          <dt>Pace lap</dt><dd>No pit, stop, reset or incident, and within 107% of the session’s best such lap.</dd>
+          <dt>Trend</dt><dd>The median slope between every pair of pace laps in a stint (Theil–Sen).</dd>
+          <dt>Race fuel</dt><dd>Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
           <dt>Flags</dt><dd>Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap.</dd>
         </dl>
         <p id="def-conditions"></p>
