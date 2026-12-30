@@ -8,13 +8,19 @@ Offline lap telemetry for iRacing `.ibt` files. One HTML file; nothing is sent a
 - Windows and Linux: open `lap-analysis.html` in Chrome, Edge or Firefox.
 
 ## Import
-Use the button or drop `.ibt` files on the window. iRacing writes them to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it.
+Use the button or drop files on the window. iRacing writes `.ibt` files to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it, however it was compressed.
+
+A recording with no complete lap is imported too, if it holds an incomplete lap covering at least a tenth of the track and its header gives the track length. While no session of a track and car has a complete lap, only Sessions and laps and Lap traces are shown, comparing the incomplete laps (lap A starts as the one covering most, lap B as the next); there is no reference lap, corners, segments, consistency or fuel view. A recording with a complete lap of that track and car brings everything back.
+
+Compressed files can be imported as they are: `.zip` (stored, deflate or zstd; zip64), `.gz`, `.zst`, and `.tar`, `.tar.gz` or `.tar.zst`. A file is recognised by its first bytes, not its name. An archive with several `.ibt` files, in any folders, gets a line for each, and a bad one doesn't stop the rest; other entries are ignored. Everything is unpacked on this computer, one recording at a time, and sizes and checksums are checked where the file has them.
+
+Not supported: `.7z`, `.rar`, `.xz` and `.bz2`; encrypted zips; archives inside archives; zstd with a dictionary or a window over 128 MB (`--long`); more than 2 GB from one recording. Unpacking `.zip` and `.gz` needs a browser with `DecompressionStream` (current Chrome, Edge, Firefox and Safari have it), and browsers can't open a `.gz` made by joining several together.
 
 ## Sessions
 Imported sessions, at the top or left of the page, lists everything you have imported, grouped by track then car, or by car then track. Choose a track and car to analyse it, or a session to jump to its laps. Each session shows its number of complete laps and the fastest ticked one. Laps with incidents start unticked; tick Include laps with incidents to start those within 3% of the best ticked. Laps you tick or untick by hand stay that way. Remove all, at the bottom of the list, deletes every session.
 
 ## Views
-- Lap traces: with GPS position, a panel shows how far to the side lap B ran from lap A, and zooming to a corner or segment draws both racing lines with brake-point ticks. Map colour paints the track map by time gained, speed or pedals.
+- Lap traces: with GPS position, a panel shows how far to the side lap B ran from lap A, and zooming to a corner or segment draws both racing lines with brake-point ticks and the measured track edges. Enlarge, or a tap on that map, shows the lines over the whole lap full screen: pinch, drag, wheel or the buttons to zoom and pan, step between corners, and slide along the lap to read both laps and each one's distance to the edges. Map colour paints the track map by time gained, speed or pedals.
 - Gear and downshifts: the traces show the gear, and under Corner by corner a table lists where each lap made its downshifts into the chosen corner, how fast, with how much steering and brake, and an estimate of the cornering load. A downshift is marked Turning + braking when the estimated load was at least 50% of what these laps reach in bends and the brake was over 5%. The estimate comes from speed and the line driven (without GPS, from the yaw rate, which misreads a sliding car), and the mark is a sign of risk, not proof of cause.
 - Consistency: typical time, typical loss and spread for each segment, and the spread of the main figures at each corner. Needs at least three ticked laps.
 - Fuel and stints: lap time and fuel used over a session, a table of stints and a race fuel calculator. It uses every complete lap, ticked or not.
@@ -32,14 +38,17 @@ From the `source` folder (output goes to `source/dist`):
     python3 test/browser.py  # needs Playwright for Python and the sample files
     python3 test/navigator.py  # session navigator; needs Playwright for Python, uses synthetic files
     python3 test/views.py  # racing lines, map colour, consistency and fuel; same needs
+    python3 test/compressed.py  # zip, gz, zst and tar import; same needs
+    python3 test/incomplete.py  # recordings with no complete lap; same needs
 
 ## Limits
 - Lap times, ticks, the reference lap, segments, consistency and fuel use complete laps only, from one start/finish crossing to the next.
-- Incomplete laps (out of the pits, ended by a tow or the end of the recording) covering at least a tenth of the track can be chosen as lap A or B under Lap traces, and are compared over what they cover. Sessions imported before this was added need importing again. A file with no complete lap is still refused.
+- With incomplete laps only, the track map and track edges are measured along the lap that covers most, so both stop where it does, and the traces are zoomed by dragging with a mouse or pen (or + and − on a keyboard); on touch, use Enlarge.
+- Incomplete laps (out of the pits, ended by a tow or the end of the recording) covering at least a tenth of the track can be chosen as lap A or B under Lap traces, and are compared over what they cover. Sessions imported before this was added need importing again. A file with neither a complete nor a usable incomplete lap is refused, as is one with no complete lap and no track length in its header.
 - Corners and segments are detected (numbered C1…) except at Sebring International, which has a built-in turn table. Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
 - The brake board counts down to the reference lap's turn-in. The files don't hold the circuit's real board positions, so those can differ by a fixed amount at each corner.
 - Laps are compared only within the same track, configuration and car.
-- The files don't hold the track edges, so racing lines are compared with each other only, and are no better than the GPS position.
+- The files hold no map of the circuit. Track edges are measured from where your laps ran over the painted line or put a wheel on a kerb, so they exist only where a lap did that, and are left out elsewhere. To fill the gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it; incomplete laps and other cars count. On the track this was checked on, an edge from one lap and from the others usually agreed to about 0.3 m. Neither edges nor lines are better than the GPS position. Sessions imported before this was added need importing again.
 - Comparing lines across sessions imported before the app kept their position needs those files imported again.
 - The app doesn't read the car's tank size.
 - Sector splits are at the start/finish line, so a corner that straddles it is split between the first and last segment.

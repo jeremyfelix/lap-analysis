@@ -6,7 +6,8 @@
   const TYPES = [[1, 'Uint8'], [1, 'Uint8'], [4, 'Int32'], [4, 'Uint32'], [4, 'Float32'], [8, 'Float64']];
   const CHANNELS = ['SessionTime', 'SessionTick', 'SessionNum', 'Lap', 'LapDistPct', 'Speed', 'ThrottleRaw', 'Throttle', 'Brake',
     'SteeringWheelAngle', 'Gear', 'YawRate', 'Yaw', 'Lat', 'Lon', 'FuelLevel', 'TrackTemp', 'TrackTempCrew', 'AirTemp',
-    'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface'];
+    'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface',
+    'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch'];
 
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
@@ -154,7 +155,13 @@
     const T = ch.SessionTime, V = ch.Speed, m = b - a + 1;
     const s = { t: new Float64Array(m), d: new Float64Array(m), speed: new Float32Array(m), thr: new Float32Array(m), brk: new Float32Array(m),
       steer: ch.SteeringWheelAngle ? new Float32Array(m) : null, gear: ch.Gear ? new Int8Array(m) : null, yaw: new Float32Array(m),
-      x: new Float64Array(m), y: new Float64Array(m) };
+      x: new Float64Array(m), y: new Float64Array(m), mat: null, kerb: null };
+    /* what is under the car, for the track edges: the material, plus 64 while off track; -1 pit or not in the world */
+    const material = ch.PlayerTrackSurfaceMaterial, surf = ch.PlayerTrackSurface;
+    const rumble = ['LF', 'LR', 'RF', 'RR'].map((w) => ch['Tire' + w + '_RumblePitch']);
+    if (material && surf) s.mat = new Int8Array(m);
+    /* wheels on a kerb: 1 left, 2 right */
+    if (rumble.every(Boolean)) s.kerb = new Uint8Array(m);
     const thr = ch.ThrottleRaw || ch.Throttle;
     let run = -Infinity;
     for (let k = 0; k < m; k++) {
@@ -164,6 +171,8 @@
       s.speed[k] = V[i]; s.thr[k] = thr[i]; s.brk[k] = ch.Brake[i];
       if (s.steer) s.steer[k] = ch.SteeringWheelAngle[i];
       if (s.gear) s.gear[k] = ch.Gear[i];
+      if (s.mat) s.mat[k] = surf[i] < 0 || surf[i] === 1 || surf[i] === 2 || onPit(ch, i) ? -1 : Math.max(0, Math.min(63, material[i])) + (surf[i] === 0 ? 64 : 0);
+      if (s.kerb) s.kerb[k] = (rumble[0][i] > 0 || rumble[1][i] > 0 ? 1 : 0) + (rumble[2][i] > 0 || rumble[3][i] > 0 ? 2 : 0);
       if (ch.YawRate) s.yaw[k] = ch.YawRate[i];
       else if (ch.Yaw && i > 0) {
         let dy = ch.Yaw[i] - ch.Yaw[i - 1]; dy -= 2 * Math.PI * Math.round(dy / (2 * Math.PI));
@@ -255,7 +264,7 @@
   }
 
   /* Incomplete laps: unbroken running that belongs to no complete lap, covering a tenth of the track or more. */
-  function extractPieces(ch, n, L, link, laps, origin) {
+  function extractPieces(ch, n, L, link, laps, originAt) {
     const P = ch.LapDistPct, V = ch.Speed, surf = ch.PlayerTrackSurface;
     const used = new Uint8Array(n);
     for (const l of laps) used.fill(1, l.i0, l.i1 + 1);
@@ -283,7 +292,7 @@
       const from = fromLine ? 0 : d[0], to = toLine ? L : max;
       if (to - from < 0.1 * L) continue;
       const a = fromLine ? padBefore(ch, link, i0 - 1, L) : i0, b = toLine ? padAfter(ch, n, link, i1 + 1, L) : i1;
-      const s = readSamples(ch, a, b, fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0], (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), origin);
+      const s = readSamples(ch, a, b, fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0], (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), originAt(i0));
       const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : laps.filter((l) => l.i1 < i0).length + 1;
       out.push(Object.assign({ num, partial: true, from, to, official: null }, summarise(ch, L, i0, i1, false), { n0: i0 - a, n1: i1 - a, s }));
     }
@@ -300,6 +309,7 @@
     const info = sessionInfo(hd.yaml, ch.SessionNum ? ch.SessionNum[n - 1] : 0);
     const fs = hd.tickRate;
     let L = info.track.lengthM;
+    const stated = !!L;
     if (!L) {
       /* no track length in the header: integrate speed between wraps of LapDistPct */
       let prev = -1, dist = 0; const found = [];
@@ -312,13 +322,19 @@
       L = info.track.lengthM = Math.round(found[found.length >> 1]);
     }
     const { laps, link } = extractLaps(ch, n, fs, L);
-    if (!laps.length) {
-      const short = hd.recordCount > n || (blob.size - hd.bufOff) % hd.bufLen;
-      throw new IbtError((short ? 'The file is truncated and holds no complete lap' : 'No complete laps') + ': it never goes from one start/finish crossing to the next.', 'nolaps');
-    }
-    const origin = ch.Lat && ch.Lon && (ch.Lat[laps[0].i0] || ch.Lon[laps[0].i0]) ? { lat: ch.Lat[laps[0].i0], lon: ch.Lon[laps[0].i0] } : null;
-    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, origin));
-    const partials = extractPieces(ch, n, L, link, laps, origin);
+    const short = () => hd.recordCount > n || (blob.size - hd.bufOff) % hd.bufLen;
+    const refuse = (what, why) => { throw new IbtError((short() ? 'The file is truncated and holds no ' + what.truncated : what.whole) + ': ' + why, 'nolaps'); };
+    /* without a complete lap the track length can't be checked against the running, so it must be in the header */
+    if (!laps.length && !stated) refuse({ truncated: 'complete lap', whole: 'No complete laps' }, 'it never goes from one start/finish crossing to the next.');
+    /* GPS positions are measured from where the first lap starts, or the first piece when there is no lap */
+    let origin = null, placed = false;
+    const originAt = (i) => {
+      if (!placed) { placed = true; const k = laps.length ? laps[0].i0 : i; origin = ch.Lat && ch.Lon && (ch.Lat[k] || ch.Lon[k]) ? { lat: ch.Lat[k], lon: ch.Lon[k] } : null; }
+      return origin;
+    };
+    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0)));
+    const partials = extractPieces(ch, n, L, link, laps, originAt);
+    if (!out.length && !partials.length) refuse({ truncated: 'usable lap', whole: 'No usable laps' }, 'it never covers a tenth of the track in one unbroken run.');
     const seen = {};
     for (const l of [...out, ...partials]) { seen[l.num] = (seen[l.num] || 0) + 1; l.key = seen[l.num] > 1 ? l.num + '.' + seen[l.num] : String(l.num); }
 
@@ -335,7 +351,34 @@
     };
   }
 
-  const IBT = { parse, readHeader, sessionInfo, fileNameStart, IbtError, PAD_M };
+  /* every recording in a file, plain or compressed, reported one at a time through emit:
+   * {type: 'item', i, name}, {type: 'progress', i, f}, then {type: 'session', i, session} or {type: 'fail', i, message} */
+  async function importAll(file, fileName, emit, transfer) {
+    const Unpack = root.Unpack || require('./unpack.js');
+    const message = (e) => (e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + ((e && e.message) || e) + ').');
+    let i = 0;
+    for await (const item of Unpack.recordings(file, fileName)) {
+      const name = Unpack.baseName(item.name) || fileName;
+      emit({ type: 'item', i, name: item.name });
+      try {
+        let last = 0, from = 0, share = 1;
+        const progress = (f) => { const at = from + share * f; if (at - last > 0.02 || at === 1) { last = at; emit({ type: 'progress', i, f: at }); } };
+        const data = await item.open((f) => progress(f * 0.5));
+        /* unpacking took the first half of the bar */
+        if (data !== file) { from = 0.5; share = 0.5; }
+        const session = await parse(data, { name, onProgress: progress });
+        session.fileName = name;
+        const buffers = [];
+        if (transfer) for (const l of [...session.laps, ...session.partials]) for (const a of Object.values(l.s)) if (a) buffers.push(a.buffer);
+        emit({ type: 'session', i, session }, buffers);
+      } catch (e) {
+        emit({ type: 'fail', i, message: message(e) });
+      }
+      i++;
+    }
+  }
+
+  const IBT = { importAll, parse, readHeader, sessionInfo, fileNameStart, IbtError, PAD_M };
   root.IBT = IBT;
   if (typeof module !== 'undefined' && module.exports) module.exports = IBT;
 
@@ -344,13 +387,10 @@
     root.onmessage = async (ev) => {
       const { job, file, name } = ev.data;
       try {
-        let last = 0;
-        const session = await parse(file, { name, onProgress: (f) => { if (f - last > 0.02 || f === 1) { last = f; root.postMessage({ job, progress: f }); } } });
-        const buffers = [];
-        for (const l of [...session.laps, ...session.partials]) for (const a of Object.values(l.s)) if (a) buffers.push(a.buffer);
-        root.postMessage({ job, session }, buffers);
+        await importAll(file, name, (m, buffers) => root.postMessage(Object.assign({ job }, m), buffers || []), true);
+        root.postMessage({ job, type: 'done' });
       } catch (e) {
-        root.postMessage({ job, error: e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + (e && e.message || e) + ').' });
+        root.postMessage({ job, type: 'error', message: e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + (e && e.message || e) + ').' });
       }
     };
   }

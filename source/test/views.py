@@ -26,6 +26,10 @@ FILES = {
     # gear 3 into the last bend of each lap, 2 once on the straight before it; on lap 4 the change comes late, while braking and turning
     'gears': dict(startDate=START + 21600, laps=4, pace=[0.985, 0.975, 0.98, 0.99], outlap=True, tow=[3, .97], incident=2, gears=2, carPath='gears', car='Gear Car'),
     'nogear': dict(startDate=START + 25200, laps=3, omit=['Gear'], carPath='nogear', car='No Gear Car'),
+    # for the track edges: white lines 6 m either side; one file of racing laps, one lap along each line
+    'edge-mid': dict(startDate=START + 28800, laps=3, pace=[0.98, 0.975, 0.97], surface={}, carPath='edge', car='Edge Car'),
+    'edge-left': dict(startDate=START + 32400, laps=1, side=6, surface={}, carPath='edge', car='Edge Car'),
+    'edge-right': dict(startDate=START + 36000, laps=1, side=-6, surface={}, carPath='edge', car='Edge Car'),
     'nofuel': dict(startDate=START + 10800, laps=3, omit=['FuelLevel'], carPath='dry', car='Dry Car'),
 }
 MAKE = """const fs = require('fs'), { makeIbt, TRACKS } = require(process.argv[1]);
@@ -52,6 +56,7 @@ DB = """([store, code, arg]) => new Promise((ok) => { const r = indexedDB.open('
   if (code === 'prefs') s.get('prefs').onsuccess = (e) => { out = e.target.result; };
   if (code === 'old-prefs') s.put({ unit: 'kmh', group: null, overrides: {}, refs: {}, names: {} }, 'prefs');
   if (code === 'no-partials') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { delete x.partials; s.put(x); } };
+  if (code === 'no-surface') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { for (const l of [...x.laps, ...x.partials]) { delete l.s.mat; delete l.s.kerb; } s.put(x); } };
   if (code === 'no-origin') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { delete x.origin; s.put(x); } };
   t.oncomplete = () => { r.result.close(); ok(out); }; }; })"""
 
@@ -392,7 +397,127 @@ with sync_playwright() as p:
     check(text('#shift-summary') == 'These recordings have no gear data.' and pg.locator('#shift-scroll').is_hidden(), text('#shift-summary'))
     check('Gear' not in pg.eval_on_selector('.sf-plot', 'e => e.textContent'), 'nor in the plot')
 
-    ctx.close(); shutil.rmtree(work)
+    ctx.close()
+
+    # track edges and the enlarged map, on a desktop and on a phone
+    for label, size, touch, scheme in (('desktop', (1200, 900), False, 'light'), ('phone', (390, 844), True, 'dark')):
+        browser = p.chromium.launch(**({'executable_path': os.environ['CHROMIUM']} if os.environ.get('CHROMIUM') else {}))
+        ctx = browser.new_context(viewport=dict(width=size[0], height=size[1]), color_scheme=scheme, has_touch=touch, is_mobile=touch, timezone_id='UTC')
+        pg = ctx.new_page()
+        pg.on('console', lambda m: m.type in ('error', 'warning') and errors.append(m.text))
+        pg.on('pageerror', lambda e: errors.append(str(e)))
+        ctx.on('request', lambda r: requests.append(r.url))
+        press = lambda sel: pg.tap(sel) if touch else pg.click(sel)
+        opened = lambda: pg.evaluate("document.getElementById('mapview').open")
+        bar = lambda: pg.eval_on_selector_all('.sf-big text', 'e => parseFloat(e.map(x => x.textContent).find(t => / m$/.test(t)))')
+        scale = lambda: pg.eval_on_selector('.sf-big > g', 'e => +e.getAttribute("transform").match(/scale\\(([\\d.e+-]+)/)[1]')
+        head = lambda: text('#mv-read p')
+        load(); add('edge-mid')
+        pick('#zoom', 'C1')
+        check(pg.locator('.sf-line .edge').count() == 2 and pg.eval_on_selector_all('.sf-line .edge', 'e => e.every(x => !x.getAttribute("d"))'), f'{label}: nothing met, nothing drawn')
+        check('No lap has touched' in line_note() and 'left white line' in line_note(), 'note says how to fill them')
+        add('edge-left', 'edge-right'); pick('#lapA', '18:00 lap 1'); pick('#lapB', '18:00 lap 2'); pick('#zoom', 'C1')
+        check(pg.eval_on_selector_all('.sf-line .edge', 'e => e.every(x => x.getAttribute("d").length > 100 && !x.getAttribute("d").includes("NaN"))'), 'both edges drawn from laps of the other sessions')
+        check('plain bands are track edges' in line_note() and 'aren’t in the files' not in line_note(), 'note')
+        check(pg.eval_on_selector('.sf-line', 'e => [...e.querySelectorAll("path")].findIndex(x => x.classList.contains("edge")) < [...e.querySelectorAll("path")].findIndex(x => x.classList.contains("lap-line"))'), 'under the lap lines')
+        pg.locator('.sf-mapcol').screenshot(path=SHOTS / f'edges-{label}.png')
+
+        # opening and closing
+        pg.click('#reset-zoom')
+        check(pg.locator('.map-enlarge[data-from=overview]').count() == 1 and pg.locator('.sf-line').count() == 0, 'whole lap: a button by the track map')
+        press('.map-enlarge'); pg.wait_for_timeout(100)
+        check(opened() and pg.locator('.sf-big .lap-line').count() == 2 and pg.locator('.sf-big .edge').count() == 2, 'whole lap enlarged, with edges')
+        check(pg.locator('.sf-big text.corner').count() == 5 and 'S/F' in pg.eval_on_selector('.sf-big', 'e => e.textContent') and pg.locator('.sf-big .tick').count() >= 4, 'corners, start line, brake ticks')
+        pg.keyboard.press('Escape'); pg.wait_for_timeout(100)
+        check(not opened() and pg.evaluate("document.activeElement.dataset.from") == 'overview', 'escape closes, focus returns')
+        check(pg.locator('#mv-map svg').count() == 0 and 'viewport-fit' not in pg.get_attribute('meta[name=viewport]', 'content'), 'and leaves the page as it was')
+        pick('#zoom', 'C1'); press('.sf-line'); pg.wait_for_timeout(100)
+        check(opened(), 'tapping the line map opens it')
+        press('#mv-close'); check(not opened(), 'close button')
+        press('.map-enlarge'); pg.wait_for_timeout(100)
+        check('viewport-fit=cover' in pg.get_attribute('meta[name=viewport]', 'content') and pg.evaluate("getComputedStyle(document.documentElement).overflow") == 'hidden', 'safe areas on, page held still')
+        small = pg.eval_on_selector_all('#mapview button, #mapview select, #mv-at', 'e => e.filter(x => x.getBoundingClientRect().height < 44).length')
+        check(small == 0 and pg.eval_on_selector('.sf-big', 'e => getComputedStyle(e).touchAction') == 'none', 'touch targets')
+
+        # zoom: the scale changes, strokes and markers don't
+        stroke = lambda: pg.eval_on_selector('.sf-big .lap-line', 'e => [getComputedStyle(e).strokeWidth, getComputedStyle(e).vectorEffect].join()') + pg.eval_on_selector('.sf-big .marker', 'e => e.getAttribute("r")')
+        tick = lambda: pg.eval_on_selector('.sf-big .tick', 'e => Math.round(Math.hypot(e.x2.baseVal.value - e.x1.baseVal.value, e.y2.baseVal.value - e.y1.baseVal.value))')
+        k0, b0, s0, t0 = scale(), bar(), stroke(), tick()
+        press('#mv-in'); press('#mv-in')
+        check(scale() > 2 * k0 and bar() < b0, f'+ zooms in and the scale bar follows: {b0} m to {bar()} m')
+        for _ in range(12): press('#mv-in')
+        check(scale() >= 40 and stroke() == s0 and tick() == t0 == 11, f'{scale():.0f} px a metre, strokes and ticks unchanged')
+        press('#mv-out'); check(scale() < 40, '- zooms out')
+        press('#mv-fit'); check(scale() < k0 and chosen('#mv-corner') == 'Whole lap', f'Fit shows the whole lap: {scale():.2f} px a metre, opened on C1 at {k0:.2f}')
+        box = pg.locator('#mv-map').bounding_box()
+        cx, cy = box['x'] + box['width'] / 2, box['y'] + box['height'] / 2
+        before = scale()
+        if touch:
+            cdp = ctx.new_cdp_session(pg)
+            def fingers(kind, gap, x=cx):
+                cdp.send('Input.dispatchTouchEvent', dict(type=kind, touchPoints=[] if kind == 'touchEnd' else [dict(x=x - gap, y=cy, id=1), dict(x=x + gap, y=cy, id=2)]))
+            fingers('touchStart', 30)
+            for g in (50, 70, 90): fingers('touchMove', g)
+            fingers('touchEnd', 0); pg.wait_for_timeout(200)
+            check(scale() > 1.5 * before and pg.evaluate('scrollY') >= 0 and stroke() == s0, f'pinch zooms: {before:.2f} to {scale():.2f}')
+        else:
+            pg.mouse.move(cx, cy); pg.mouse.wheel(0, -600); pg.wait_for_timeout(200)
+            check(scale() > 1.5 * before and stroke() == s0, f'wheel zooms: {before:.2f} to {scale():.2f}')
+        at = pg.eval_on_selector('.sf-big > g', 'e => e.getAttribute("transform")')
+        if touch:
+            one = lambda kind, d: cdp.send('Input.dispatchTouchEvent', dict(type=kind, touchPoints=[] if kind == 'touchEnd' else [dict(x=cx + d, y=cy + d, id=3)]))
+            one('touchStart', 0)
+            for d in (60, 400, 1500, 3000): one('touchMove', d)
+            one('touchEnd', 0); pg.wait_for_timeout(600)
+        else:
+            pg.mouse.move(cx, cy); pg.mouse.down(); pg.mouse.move(cx + 3000, cy + 3000, steps=4); pg.mouse.up()
+        moved = pg.eval_on_selector('.sf-big > g', 'e => e.getAttribute("transform")')
+        inside = pg.eval_on_selector('.sf-big .lap-line', 'e => { const a = e.getBoundingClientRect(), b = e.closest("svg").getBoundingClientRect(); return a.right > b.left && a.left < b.right && a.bottom > b.top && a.top < b.bottom; }')
+        check(at != moved and inside, 'drag pans, but the track cannot be lost')
+
+        # corners, slider, readout, tapping
+        press('#mv-fit')
+        press('#mv-next'); check(chosen('#mv-corner') == 'C1', 'next corner')
+        c1 = head(); press('#mv-next'); check(chosen('#mv-corner') == 'C2' and head() != c1, 'and on')
+        press('#mv-prev'); check(chosen('#mv-corner') == 'C1', 'back')
+        pg.select_option('#mv-corner', label='C3'); check(chosen('#mv-corner') == 'C3', 'corner select')
+        pg.locator('#mv-at').evaluate("e => { e.value = 1200; e.dispatchEvent(new Event('input')) }")
+        check(head().startswith('1200 m · delta ') and 'line B − A' in head(), head())
+        read = {r[0]: r[1:] for r in rows('#mv-read table') if r}
+        check({'km/h', 'Throttle %', 'Brake %', 'Gear', 'Steer °', 'Left edge m', 'Right edge m'} <= set(read), f'readout {list(read)}')
+        check(all(abs(float(v) - 6) < .4 for k in ('Left edge m', 'Right edge m') for v in read[k]), f'6 m to each edge from the middle: {read["Left edge m"]} {read["Right edge m"]}')
+        dot = pg.eval_on_selector('.sf-big .marker', 'e => [e.cx.baseVal.value, e.cy.baseVal.value, e.ownerSVGElement.width.baseVal.value, e.ownerSVGElement.height.baseVal.value]')
+        check(0 <= dot[0] <= dot[2] and 0 <= dot[1] <= dot[3], 'the view follows the marker')
+        press('#mv-fit')
+        xy = pg.evaluate("() => { const p = document.querySelector('.sf-big .lap-line'), q = p.getPointAtLength(p.getTotalLength() / 3).matrixTransform(p.getScreenCTM()); return [q.x, q.y]; }")
+        was = head()
+        pg.touchscreen.tap(*xy) if touch else pg.mouse.click(*xy)
+        pg.wait_for_timeout(100)
+        check(head() != was, f'tapping near a line moves the marker: {head()}')
+        check(overflow() <= 0, 'no page overflow')
+        pg.screenshot(path=SHOTS / f'big-{label}.png')
+        if touch:
+            pg.set_viewport_size(dict(width=844, height=390)); pg.wait_for_timeout(300)
+            m, a = pg.locator('#mv-map').bounding_box(), pg.locator('#mv-read').bounding_box()
+            check(m['width'] > 450 and a['x'] >= m['x'] + m['width'] and pg.locator('#mv-at').is_visible(), f'landscape: map beside the controls {m["width"]:.0f}')
+            check(pg.eval_on_selector('.sf-big', 'e => e.width.baseVal.value') == round(m['width']), 'refitted')
+            pg.screenshot(path=SHOTS / 'big-landscape.png')
+            pg.set_viewport_size(dict(width=390, height=844)); pg.wait_for_timeout(300)
+        pg.locator('#mv-at').evaluate("e => { e.value = 520; e.dispatchEvent(new Event('input')) }")
+        chosen_at = head().split(' m')[0]
+        press('#mv-close'); pg.wait_for_timeout(200)
+        check(pg.locator('.sf-tip').is_visible() and text('.sf-tip').startswith(chosen_at + ' m'), f'the crosshair is left at {chosen_at} m')
+
+        # recordings stored before the surface was read
+        db('sessions', 'no-surface'); load(); pick('#zoom', 'C1')
+        check(pg.locator('.sf-line .edge').count() == 0 and 'Import the files again' in line_note(), line_note()[-120:])
+        press('.map-enlarge'); pg.wait_for_timeout(100)
+        check(pg.locator('.sf-big .edge').count() == 0 and 'Left edge m' not in text('#mv-read'), 'enlarged map still works')
+        press('#mv-close')
+        browser.close()
+    local = [u for u in requests if not u.startswith(('file:', 'blob:', 'data:'))]
+    check(not local and not errors, f'no requests or console errors {errors}')
+    shutil.rmtree(work)
     outside = [u for u in requests if not u.startswith(('file:', 'blob:', 'data:'))]
     check(not outside, f'no non-local requests ({len(requests)} local)')
     check(not errors, f'no console errors or warnings {errors}')

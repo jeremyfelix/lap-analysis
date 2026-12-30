@@ -19,12 +19,12 @@
   </header>
   <noscript><p>This page needs JavaScript.</p></noscript>
   <p class="warn" id="storage-warn" role="alert" hidden>This browser would not let the app store data. Everything works, but imported sessions will be gone when you close the window.</p>
-  <input type="file" id="file" accept=".ibt" multiple hidden>
+  <input type="file" id="file" accept=".ibt,.zip,.gz,.zst,.tgz,.tar" multiple hidden>
 
   <section class="card empty" id="empty" hidden>
     <h2>Import your telemetry</h2>
-    <p>Choose iRacing <code>.ibt</code> files, or drop them anywhere on this window. They are read on this computer and never uploaded.</p>
-    <p><button type="button" class="import primary">Import .ibt files</button></p>
+    <p>Choose iRacing <code>.ibt</code> files, plain or compressed (.zip, .gz, .zst, .tar), or drop them anywhere on this window. They are read on this computer and never uploaded.</p>
+    <p><button type="button" class="import primary">Import telemetry (.ibt, or zipped)</button></p>
     <p class="muted small">iRacing writes them to Documents/iRacing/telemetry when telemetry logging is on (Alt+L in the car).</p>
   </section>
 
@@ -46,7 +46,7 @@
 
     <div class="content">
       <div class="toolbar">
-        <button type="button" class="import primary">Import .ibt files</button>
+        <button type="button" class="import primary">Import telemetry (.ibt, or zipped)</button>
         <label class="control" id="group-wrap"><span>Track and car</span><select id="group"></select></label>
         <label class="control" id="ref-wrap"><span>Reference lap</span><select id="ref"></select></label>
         <fieldset class="units"><legend>Speed unit</legend>
@@ -64,6 +64,8 @@
 
       <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps. Laps with incidents start unticked.</p>
 
+      <p class="card" id="bare" hidden>No complete laps for this track and car yet. The traces can compare the incomplete ones; import a recording with a complete lap to get corners, segments and best times.</p>
+
       <section class="card" id="traces-card">
         <h2>Lap traces</h2>
         <div class="controls">
@@ -80,9 +82,11 @@
         <div class="traces" id="traces"></div>
         <p class="note" id="line-note"></p>
         <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
+        <div id="pair-segments-wrap">
         <h3>Segment times, lap A against lap B</h3>
         <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
         <p class="note">Negative (tinted as good) means lap B was faster. Rows in the zoomed part of the traces are highlighted.</p>
+        </div>
         <div id="pair-corners-wrap">
           <h3>Corner by corner, lap A against lap B</h3>
           <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics of laps A and B"><table class="data pair" id="pair-corners"></table></div>
@@ -158,7 +162,8 @@
           <dt>Turn-in</dt><dd>Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
           <dt>Throttle pickup</dt><dd>Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
           <dt>Full throttle</dt><dd>Throttle first over 95%, held 0.25 s.</dd>
-          <dt>Line B − A</dt><dd>How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position; the files hold no track edges.</dd>
+          <dt>Line B − A</dt><dd>How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position.</dd>
+          <dt>Track edges</dt><dd>The files hold no map of the circuit, so the edges are measured from your own driving: where the middle of the car ran along a painted line, and where the wheels of one side touched a kerb. A kerb contact is corrected by how far it typically differs from the paint where both were measured. Every lap of the track counts, in any car, ticked or not; slides, the pit road and stretches driven backwards or across the track don’t. Gaps of up to 20 m are joined; longer ones are left empty. Position is from GPS, and the edge from one lap usually agrees with the edge from the others to about 0.3 m; that is agreement, not a survey. Sessions imported before this was added need importing again.</dd>
           <dt>Map colour, time</dt><dd>How fast the gap between A and B is changing, in seconds per 100 m, over about 15 m either side.</dd>
           <dt>Typical and typical loss</dt><dd>The median segment time over the measured laps, and how far it is from the best of them.</dd>
           <dt>Spread</dt><dd>Sample standard deviation between laps. Blank under three values.</dd>
@@ -166,7 +171,8 @@
           <dt>Pace lap</dt><dd>No pit, stop, reset or incident, and within 107% of the session’s best such lap.</dd>
           <dt>Trend</dt><dd>The median slope between every pair of pace laps in a stint (Theil–Sen).</dd>
           <dt>Race fuel</dt><dd>Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
-          <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them.</dd>
+          <dt>Compressed files</dt><dd>.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
+          <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
           <dt>Slides</dt><dd>Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
           <dt>Downshift</dt><dd>A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
           <dt>Cornering (estimated)</dt><dd>Speed times how fast the direction of travel turns, in g, over 0.15 s either side. It is an estimate of the sideways load, from GPS position. Without GPS it comes from the yaw rate, which misreads a sliding car.</dd>
@@ -177,15 +183,41 @@
         <p id="def-laps"></p>
         <p>Throttle is the pedal itself where the file has it, so automatic downshift blips are left out. Matching speeds at the segment joins isn’t guaranteed, which is why the summed best is a ceiling. Steering is positive to the left.</p>
         <p id="def-corners"></p>
-        <p class="muted small">Charts use D3 (ISC licence, © Mike Bostock); the licence text is in this file’s source.</p>
+        <p class="muted small">Charts use D3 (ISC licence, © Mike Bostock) and zstd files are unpacked with fzstd (MIT licence, © Arjun Barrett); the licence texts are in this file’s source.</p>
       </details>
     </div>
   </div>
 </main>
-<div class="drop" id="drop" hidden>Drop .ibt files to import them</div>
+<div class="drop" id="drop" hidden>Drop .ibt or zipped files to import them</div>
+<dialog id="mapview" aria-label="Racing lines, enlarged">
+  <div class="mv-top">
+    <span class="mv-title">Racing lines <span class="key key0"></span>A <span class="key key1"></span>B</span>
+    <button type="button" id="mv-close">Close</button>
+  </div>
+  <div class="mv-tools">
+    <button type="button" id="mv-prev" aria-label="Previous corner">‹</button>
+    <select id="mv-corner" aria-label="Corner"></select>
+    <button type="button" id="mv-next" aria-label="Next corner">›</button>
+    <button type="button" id="mv-out" aria-label="Zoom out">−</button>
+    <button type="button" id="mv-in" aria-label="Zoom in">+</button>
+    <button type="button" id="mv-fit" aria-label="Fit the whole lap">Fit</button>
+  </div>
+  <div id="mv-map"></div>
+  <div class="mv-side">
+    <input type="range" id="mv-at" aria-label="Distance along the lap">
+    <div id="mv-read"></div>
+  </div>
+</dialog>
 <script>
 /*{{D3_LICENSE}}*/
 /*{{D3}}*/
+</script>
+<script id="fzstd-src">
+/*{{FZSTD_LICENSE}}*/
+/*{{FZSTD}}*/
+</script>
+<script id="unpack-src">
+/*{{UNPACK}}*/
 </script>
 <script id="ibt-src">
 /*{{IBT}}*/
@@ -195,6 +227,9 @@
 </script>
 <script>
 /*{{STORE}}*/
+</script>
+<script>
+/*{{MAPVIEW}}*/
 </script>
 <script>
 /*{{UI}}*/
