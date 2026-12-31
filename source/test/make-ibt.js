@@ -9,6 +9,8 @@ const VARS = [
 const ACCEL = [['LatAccel', 4], ['LongAccel', 4]];
 /* only with opts.surface */
 const SURFACE = [['PlayerTrackSurfaceMaterial', 2], ['TireLF_RumblePitch', 4], ['TireLR_RumblePitch', 4], ['TireRF_RumblePitch', 4], ['TireRR_RumblePitch', 4]];
+/* only with opts.slip */
+const SLIP = [['LFspeed', 4], ['RFspeed', 4], ['LRspeed', 4], ['RRspeed', 4], ['VelocityX', 4], ['VelocityY', 4]];
 const SIZE = { 1: 1, 2: 4, 4: 4, 5: 8 };
 const arc = (deg, r) => [Math.abs(deg) * Math.PI / 180 * Math.abs(r), Math.sign(deg) * r];
 
@@ -38,11 +40,12 @@ function centreline(k) {
  * come from the layout itself (closing error spread round the lap), so every lap and file follows the same road.
  * surface: {half: metres from the layout to each white line, paint: false for none, kerbs: metres wide (0 for none),
  * wheel: how far from the middle of the car a kerb is felt}; adds what is under the car and which wheels are on a kerb.
- * accel: adds LatAccel and LongAccel matching the motion */
+ * accel: adds LatAccel and LongAccel matching the motion
+ * slip: adds wheel speeds and VelocityX/Y for a car that neither locks, spins nor slides; mutate can make it do so */
 function makeIbt(layout, opts = {}) {
   const hz = opts.hz || 60, laps = opts.laps || 3, decel = 18, accel = 7;
   const { k, v, L } = profile(layout, opts.vmax || 65, opts.aLat || 18, accel, decel);
-  const omit = new Set(opts.omit || []), vars = VARS.concat(opts.surface ? SURFACE : [], opts.accel ? ACCEL : []).filter(([n]) => !omit.has(n));
+  const omit = new Set(opts.omit || []), vars = VARS.concat(opts.surface ? SURFACE : [], opts.accel ? ACCEL : [], opts.slip ? SLIP : []).filter(([n]) => !omit.has(n));
   const rows = [];
   const road = opts.offset === undefined && !opts.surface ? null : centreline(k);
   let s = opts.from === undefined ? -150 : opts.from, t = 100, x = 0, y = 0, heading = 0, last = -1, lineT = null, pendingAt = null, pending = null, i = 0;
@@ -63,6 +66,11 @@ function makeIbt(layout, opts = {}) {
     };
     /* accelerometer readings for the motion above: m/s², left and speeding up positive */
     if (opts.accel) { row.LatAccel = speed * speed * c; row.LongAccel = a * pace * pace; }
+    /* wheels 0.75 m either side of the middle roll at these speeds, and the rear axle 1.2 m back doesn't move sideways */
+    if (opts.slip) {
+      row.VelocityX = speed; row.VelocityY = 1.2 * row.YawRate;
+      row.LFspeed = row.LRspeed = speed - 0.75 * row.YawRate; row.RFspeed = row.RRspeed = speed + 0.75 * row.YawRate;
+    }
     if (road) {
       const o = (typeof opts.offset === 'function' ? opts.offset(at, lapNo) : opts.offset) || 0, p = road[m], q = road[m + 1];
       const h = p.h + (q.h - p.h) * f, px = p.x + (q.x - p.x) * f - Math.sin(h) * o, py = p.y + (q.y - p.y) * f + Math.cos(h) * o;

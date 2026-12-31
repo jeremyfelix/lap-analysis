@@ -7,8 +7,8 @@
 <meta name="referrer" content="no-referrer">
 <title>Lap analysis</title>
 <style>
-:root{color-scheme:light dark;--fg:#1a1a19;--muted:#66655f;--bg:#faf9f5;--panel:#fff;--line:#e3e1d9;--ok:#2e7d32;--warn:#8a5200;--bad:#c62828;--grid:#e8e6df;--axis:#c9c7bf;--s0:#2a78d6;--s1:#eb6834;--s2:#1baf7a;--c2:#4a3aa7;--c3:#1baf7a;--c4:#b0126e;--seq0:#b7a8ee;--seq1:#2c1a78}
-@media(prefers-color-scheme:dark){:root{--fg:#f0efe9;--muted:#a5a39b;--bg:#1f1e1d;--panel:#2a2a28;--line:#44433f;--ok:#66bb6a;--warn:#ffb74d;--bad:#ef5350;--grid:#3a3936;--axis:#55544f;--s0:#5a9ff0;--s1:#f08050;--s2:#35c592;--c2:#7a4fd0;--c3:#1baf7a;--c4:#d03a8c;--seq0:#5a4a9c;--seq1:#ddd4ff}}
+:root{color-scheme:light dark;--fg:#1a1a19;--muted:#66655f;--bg:#faf9f5;--panel:#fff;--line:#e3e1d9;--ok:#2e7d32;--warn:#8a5200;--bad:#c62828;--grid:#e8e6df;--axis:#c9c7bf;--s0:#2a78d6;--s1:#eb6834;--s2:#1baf7a;--c2:#4a3aa7;--c3:#1baf7a;--c4:#b0126e;--seq0:#b7a8ee;--seq1:#2c1a78;--lock-f:#c4123c;--lock-r:#8b2fc9;--spin:#00796b;--slide:#8f6b00}
+@media(prefers-color-scheme:dark){:root{--fg:#f0efe9;--muted:#a5a39b;--bg:#1f1e1d;--panel:#2a2a28;--line:#44433f;--ok:#66bb6a;--warn:#ffb74d;--bad:#ef5350;--grid:#3a3936;--axis:#55544f;--s0:#5a9ff0;--s1:#f08050;--s2:#35c592;--c2:#7a4fd0;--c3:#1baf7a;--c4:#d03a8c;--seq0:#5a4a9c;--seq1:#ddd4ff;--lock-f:#ff5d73;--lock-r:#c98bff;--spin:#2fd6c0;--slide:#f2c230}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -19,7 +19,7 @@ h2{margin:0 0 8px;font-size:16px;font-weight:600}
 h3{margin:12px 0 4px;font-size:13px;font-weight:600}
 .lead{margin:4px 0 0}.lead b{font-weight:600;font-variant-numeric:tabular-nums}
 .note{margin:8px 0 0;color:var(--muted);font-size:12px}
-#line-note:empty,#g-note:empty,#how-map:empty,#how-g:empty{display:none}
+#line-note:empty,#g-note:empty,#slip-why:empty,#slip-lead:empty,#slip-summary:empty,#slip-note:empty,#how-map:empty,#how-g:empty{display:none}
 .how{margin-top:8px}.how summary{font-weight:400;font-size:12px}
 .muted{color:var(--muted)}.small{font-size:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
@@ -84,6 +84,15 @@ details[open]>summary .when-closed{display:none}
 .sf-gg .gg-dots{fill:none;stroke-width:3px;stroke-linecap:round;stroke-opacity:.55}.sf-gg .gg-limit{fill:none;stroke:var(--fg);stroke-width:1.5px;stroke-dasharray:6 4}.sf-gg .marker{stroke:var(--fg);stroke-width:2px}
 #gg .gg-table{width:auto;min-width:min(100%,440px);margin:0 auto}
 #corner-grip:empty{display:none}
+.slip-run{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:.8;stroke-width:7px}.slip-run.slide{stroke-width:12px;stroke-opacity:.6}.slip-run.spin{stroke-width:10px}.slip-run.rear-lock{stroke-width:9px}
+.sf-big .slip-run{vector-effect:non-scaling-stroke}
+.sf-svg text.slip-letter{font-weight:700;font-size:11px;stroke:var(--panel);stroke-width:3px;paint-order:stroke}
+.sf-svg.sf-big text.slip-letter{stroke:var(--bg)}
+.sf-svg .slip-bg{fill:var(--grid);fill-opacity:.45}.sf-svg text.slip-row{font-size:9px}.sf-svg text.slip-lap{fill:var(--fg);font-weight:600}
+.slip-now{white-space:normal;max-width:340px}.slip-item{white-space:nowrap}.slip-item i{display:inline-block;width:8px;height:8px;margin-right:3px}.data .slip-item{white-space:normal}.data .slip-item i{vertical-align:baseline}
+.slip-legend{display:flex;flex-wrap:wrap;gap:2px 10px;font-size:12px;color:var(--muted)}#mv-slips{font-size:11px}.slip-letter-key{font-weight:700}.mv-events{height:3em;overflow:auto}.mv-events p{margin:0}
+#slips p{margin:4px 0}.slip-table{width:auto;min-width:min(100%,560px)}.slip-table th,.slip-table td{vertical-align:top}.slip-table thead th{white-space:normal}.data.slip-table th,.data.slip-table td{padding-left:4px;padding-right:4px}.slip-sub{display:block}.data td.slip-none{text-align:left;color:var(--muted)}
+.slip-turn{padding:2px 8px;min-width:44px;min-height:32px;text-align:left}.slip-turn[aria-current]{border-color:var(--fg);font-weight:600}
 .extras{display:flex;flex-wrap:wrap;gap:8px;align-items:flex-end;margin-top:8px}#lap-chips{display:flex;flex-wrap:wrap;gap:6px;list-style:none;margin:0;padding:0;flex-basis:100%}#lap-chips:empty{display:none}
 .chip{display:flex;gap:6px;align-items:center;border:1px solid var(--line);border-radius:999px;padding:0 4px 0 10px}.chip button{min-width:28px;min-height:28px;border:0;background:none;color:inherit;font-size:16px;cursor:pointer}
 .line-key line{stroke-width:3px}
@@ -249,9 +258,11 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
           <label><input type="checkbox" id="show-g"> G-forces</label>
           <label><input type="checkbox" id="show-grip"> Grip</label>
           <label><input type="checkbox" id="show-line"> Line</label>
+          <label><input type="checkbox" id="show-slip"> Locks and slides</label>
         </fieldset>
         <p class="note stale-why" id="stale-note" hidden></p>
         <div class="traces" id="traces"></div>
+        <p class="note" id="slip-why"></p>
         <p class="note" id="line-note"></p>
         <p class="note" id="g-note"></p>
         <div id="gg-wrap" hidden><h3>G-G: lateral against longitudinal g</h3><div id="gg"></div></div>
@@ -293,6 +304,15 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
         </fieldset>
         <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics"><table class="data" id="corners-table"></table></div>
         <p class="note" id="corners-note"></p>
+        <div id="slips">
+          <h3>Locks and slides</h3>
+          <p id="slip-lead"></p>
+          <p class="note" id="slip-summary"></p>
+          <div class="scroll" id="slip-over-scroll" tabindex="0" role="region" aria-label="Locks and slides by corner"><table class="data slip-table" id="slip-over"></table></div>
+          <h3 id="slip-title"></h3>
+          <div class="scroll" id="slip-laps-scroll" tabindex="0" role="region" aria-label="Locks and slides on each lap"><table class="data slip-table" id="slip-laps"></table></div>
+          <p class="note" id="slip-note"></p>
+        </div>
         <div id="shifts">
           <h3 id="shift-title">Downshifts</h3>
           <p id="shift-summary"></p>
@@ -360,14 +380,18 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
           <dt>Compressed files</dt><dd>.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
           <dt>Import again</dt><dd>The app keeps what it read from a file, not the file. A session imported by an older version lacks whatever later versions began to read, and is marked “Import again” until its file is imported once more. Ticked laps, names, the reference lap and laps A and B stay as they are. A file that holds less of the recording than the stored copy doesn’t replace it. A session that is up to date but has no such data came from a file without it.</dd>
           <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
-          <dt>Slides</dt><dd>Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
+          <dt>Corner detection through a slide</dt><dd>Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
           <dt>Downshift</dt><dd>A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
           <dt>Cornering at a downshift</dt><dd>The lateral g the car measured at the moment of the shift, either way. A lap without G-force readings shows none and is never flagged or counted as clean.</dd>
           <dt>Turning and braking downshift</dt><dd>Turning means that reading is at least 50% of the 95th percentile reached in bends on the complete laps of this track and car; braking means over 5% brake. It is a sign of risk at the moment of the shift, not proof of what caused a spin.</dd>
           <dt>More than two laps</dt><dd>Up to three more laps can be added to the traces as C, D and E, dashed, each keeping its letter while it stays. Deltas and line offsets are then each lap against A. Quickest 5 adds the three quickest ticked laps that aren’t A or B. The coloured map, the tables, the brake ticks and the G-G figures stay with A and B.</dd>
           <dt>G-forces</dt><dd>The car’s own accelerometer readings, smoothed by a centred 0.15 s average: lateral (+ to the left) and longitudinal (+ speeding up). Gravity is in them, so slopes and banking count. They are never estimated: a lap without them shows nothing.</dd>
           <dt>Grip limit</dt><dd>Not the tyre’s true limit, only what this car has shown on this track: by speed, the 98th percentile of lateral g and of braking g over all complete laps, ticked or not, leaving out kerbs, running off, slides, the pits, incidents and speeds under 40 km/h. It never falls as speed rises, because a speed with few quick corners shows only what was asked for. Braking includes aerodynamic drag.</dd>
-          <dt>Grip used</dt><dd>Lateral and braking g as shares of the limit at that speed, combined as the root of the sum of squares. Off the brakes only the lateral share counts, as the engine limits how hard the car can speed up. The trace and averages count only braking (over 5%) or cornering at 30% of the limit or more. In the corner tables it is the average from the brake onset (or turn-in) to throttle pickup (or minimum speed). Over 100% happens: the limit is a high percentile, not the maximum. Peak lateral g is the highest reading, kerbs and bumps included, so it can pass the limit. More grip used doesn’t always mean a quicker corner.</dd>
+          <dt>Grip used</dt><dd>Lateral and braking g as shares of the limit at that speed, combined as the root of the sum of squares. Off the brakes only the lateral share counts, as the engine limits how hard the car can speed up. The trace and averages count only braking (over 5%) or cornering at 30% of the limit or more. In the corner tables it is the average from the brake onset (or turn-in) to throttle pickup (or minimum speed). Over 100% happens: the limit is a high percentile, not the maximum. It isn’t a slide by itself: it means more G than this car has usually shown at that speed, and locks, wheelspin and slides are found separately, from the wheel speeds. Peak lateral g is the highest reading, kerbs and bumps included, so it can pass the limit. More grip used doesn’t always mean a quicker corner.</dd>
+          <dt>Locking</dt><dd>With the brake over 5%, a wheel turning more than 15% slower than the car is rolling at that wheel; over 50% slower it has nearly stopped turning. In a bend the inside wheels have less far to go and the outside ones further, so each wheel is compared with the car’s forward speed less, or plus, its turning rate times 0.75 m, half a typical track width. Front and rear are counted apart.</dd>
+          <dt>Wheelspin</dt><dd>With the throttle over 20% and the brake at 5% or less, a wheel turning more than 10% faster than the car is rolling there, after the same correction.</dd>
+          <dt>Slide</dt><dd>The car pointing more than 8° away from the way its rear axle (taken as 1.2 m behind the middle) is travelling, at 40 km/h or more. From 90° it is called spun. Understeer and the direction of a slide are not detected.</dd>
+          <dt>Locks, wheelspin and slides</dt><dd>Each lasts 0.1 s or more; gaps of up to 0.1 s are joined. Nothing is counted off the track or in the pits. Locks and wheelspin need 30 km/h or more and are left out while the car is over 20° sideways, as wheel speeds mean nothing in a spin. The thresholds are fixed judgement values, the same for every car, not measured limits of its tyres. An event belongs to the lap it starts in and to the first corner whose exit comes after it starts. A recording without the wheel speeds shows none, which is not the same as none happening.</dd>
           <dt>Flags</dt><dd>Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap.</dd>
         </dl>
         <p id="def-conditions"></p>
@@ -396,6 +420,7 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
   <div id="mv-map"></div>
   <div class="mv-side">
     <input type="range" id="mv-at" aria-label="Distance along the lap">
+    <div class="slip-legend" id="mv-slips"></div>
     <div id="mv-read"></div>
   </div>
 </dialog>
@@ -902,15 +927,17 @@ SOFTWARE.*/
   const CHANNELS = ['SessionTime', 'SessionTick', 'SessionNum', 'Lap', 'LapDistPct', 'Speed', 'ThrottleRaw', 'Throttle', 'Brake',
     'SteeringWheelAngle', 'Gear', 'YawRate', 'Yaw', 'Lat', 'Lon', 'FuelLevel', 'TrackTemp', 'TrackTempCrew', 'AirTemp',
     'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface',
-    'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch', 'LatAccel', 'LongAccel'];
+    'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch', 'LatAccel', 'LongAccel',
+    'LFspeed', 'RFspeed', 'LRspeed', 'RRspeed', 'VelocityX', 'VelocityY'];
 
   /* Raise DATA_VERSION whenever the parser stores something new in a session, say here what it added, and name it in
    * missingData (analysis.js). Sessions stored with a lower number, or none, are marked in the app to be imported again.
    *   none: lap samples; added over time without a number: position (lines across sessions), incomplete laps,
    *         the surface under the car (track edges)
    *   1: the number itself
-   *   2: G-forces (LatAccel, LongAccel) */
-  const DATA_VERSION = 2;
+   *   2: G-forces (LatAccel, LongAccel)
+   *   3: wheel speeds and the car's velocity in its own frame, for locks and slides */
+  const DATA_VERSION = 3;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -1057,7 +1084,11 @@ SOFTWARE.*/
     const T = ch.SessionTime, V = ch.Speed, m = b - a + 1;
     const s = { t: new Float64Array(m), d: new Float64Array(m), speed: new Float32Array(m), thr: new Float32Array(m), brk: new Float32Array(m),
       steer: ch.SteeringWheelAngle ? new Float32Array(m) : null, gear: ch.Gear ? new Int8Array(m) : null, yaw: new Float32Array(m),
-      x: new Float64Array(m), y: new Float64Array(m), mat: null, kerb: null, gLat: null, gLon: null };
+      x: new Float64Array(m), y: new Float64Array(m), mat: null, kerb: null, gLat: null, gLon: null, wheels: null, vx: null, vy: null };
+    /* wheel speeds LF, RF, LR, RR and velocity forwards and sideways, in cm/s: fine enough, and small to store */
+    const wheels = ['LF', 'RF', 'LR', 'RR'].map((w) => ch[w + 'speed']);
+    if (wheels.every(Boolean)) s.wheels = wheels.map(() => new Int16Array(m));
+    if (ch.VelocityX && ch.VelocityY) { s.vx = new Int16Array(m); s.vy = new Int16Array(m); }
     /* accelerometer readings in g, gravity's share on slopes and banking included: left and speeding up are positive */
     if (ch.LatAccel && ch.LongAccel) { s.gLat = new Float32Array(m); s.gLon = new Float32Array(m); }
     /* what is under the car, for the track edges: the material, plus 64 while off track; -1 pit or not in the world */
@@ -1076,6 +1107,8 @@ SOFTWARE.*/
       if (s.steer) s.steer[k] = ch.SteeringWheelAngle[i];
       if (s.gLat) { s.gLat[k] = ch.LatAccel[i] / 9.80665; s.gLon[k] = ch.LongAccel[i] / 9.80665; }
       if (s.gear) s.gear[k] = ch.Gear[i];
+      if (s.wheels) for (let w = 0; w < 4; w++) s.wheels[w][k] = cms(wheels[w][i]);
+      if (s.vx) { s.vx[k] = cms(ch.VelocityX[i]); s.vy[k] = cms(ch.VelocityY[i]); }
       if (s.mat) s.mat[k] = surf[i] < 0 || surf[i] === 1 || surf[i] === 2 || onPit(ch, i) ? -1 : Math.max(0, Math.min(63, material[i])) + (surf[i] === 0 ? 64 : 0);
       if (s.kerb) s.kerb[k] = (rumble[0][i] > 0 || rumble[1][i] > 0 ? 1 : 0) + (rumble[2][i] > 0 || rumble[3][i] > 0 ? 2 : 0);
       if (ch.YawRate) s.yaw[k] = ch.YawRate[i];
@@ -1100,6 +1133,7 @@ SOFTWARE.*/
     return s;
   }
 
+  const cms = (v) => Math.max(-32768, Math.min(32767, Math.round(v * 100)));
   const onPit = (ch, i) => (ch.OnPitRoad ? !!ch.OnPitRoad[i] : !!ch.PlayerTrackSurface && (ch.PlayerTrackSurface[i] === 1 || ch.PlayerTrackSurface[i] === 2));
   function crossingTime(ch, i) {
     const a = 1 - ch.LapDistPct[i], b = ch.LapDistPct[i + 1], T = ch.SessionTime;
@@ -1274,7 +1308,7 @@ SOFTWARE.*/
         const session = await parse(data, { name, onProgress: progress });
         session.fileName = name;
         const buffers = [];
-        if (transfer) for (const l of [...session.laps, ...session.partials]) for (const a of Object.values(l.s)) if (a) buffers.push(a.buffer);
+        if (transfer) for (const l of [...session.laps, ...session.partials]) for (const a of Object.values(l.s).flat()) if (a) buffers.push(a.buffer);
         emit({ type: 'session', i, session }, buffers);
       } catch (e) {
         emit({ type: 'fail', i, message: message(e) });
@@ -2588,6 +2622,115 @@ SOFTWARE.*/
     return worst;
   }
 
+  /* ---------- locks, wheelspin and slides ---------- */
+  /* Judgement values, the same for every car */
+  const SLIP = {
+    half: 0.75, /* m, half a typical track width: the inside wheels roll less far in a bend, the outside ones further */
+    rear: 1.2, /* m from the middle of the car back to the rear axle, where the body angle is read */
+    lock: -0.15, stopped: -0.5, spin: 0.1, /* wheel speed against rolling speed, as a share: locking, nearly stopped, spinning */
+    brake: 5, throttle: 20, /* %, pedal needed to call it a lock or wheelspin */
+    angle: 8, angleSpeed: 40, /* degrees and km/h for a slide */
+    wheelSpeed: 30, vx: 5, spun: 20, /* km/h, m/s forwards and degrees: outside these, wheel speeds say nothing */
+    min: 0.1, join: 0.1 /* s: the shortest event, and the longest gap inside one */
+  };
+  const WHEELS = ['LF', 'RF', 'LR', 'RR'], SLIP_KINDS = ['front lock', 'rear lock', 'spin', 'slide'];
+  /* a lap's events in order of where they start: {kind, from, to, at (m, at the worst), seconds, wheels (most time first),
+   * each (seconds per wheel), worst (slip as a share, or degrees for a slide)}. An event belongs to the lap it starts in.
+   * Null without wheel speeds and velocity: that is not the same as none */
+  const slipCache = new WeakMap();
+  function slipEvents(lap) {
+    const s = lap.s;
+    if (!s.wheels || !s.vx || !s.vy) return null;
+    let out = slipCache.get(s);
+    if (out) return out;
+    const m = s.d.length, dt = m > 1 ? (s.t[m - 1] - s.t[0]) / (m - 1) : 0;
+    /* per kind: how bad each sample is, 0 where it isn't happening, and which wheels (bits) */
+    const bad = SLIP_KINDS.map(() => new Float64Array(m)), who = SLIP_KINDS.map(() => new Uint8Array(m));
+    for (let i = 0; i < m; i++) {
+      /* off track (64 and up), in the pits or out of the world (-1) */
+      if (s.mat && (s.mat[i] < 0 || s.mat[i] >= 64)) continue;
+      const speed = s.speed[i] * 3.6, vx = s.vx[i] / 100, yaw = s.yaw[i], brake = s.brk[i] * 100;
+      const angle = Math.abs(Math.atan2(s.vy[i] / 100 - yaw * SLIP.rear, vx)) * 180 / Math.PI;
+      if (angle > SLIP.angle && speed >= SLIP.angleSpeed) bad[3][i] = angle;
+      if (speed < SLIP.wheelSpeed || !(vx > SLIP.vx) || !(angle < SLIP.spun)) continue;
+      const braking = brake > SLIP.brake, driving = !braking && s.thr[i] * 100 > SLIP.throttle;
+      if (!braking && !driving) continue;
+      for (let w = 0; w < 4; w++) {
+        const rolling = vx + (w % 2 ? 1 : -1) * yaw * SLIP.half;
+        if (!(rolling > 0)) continue;
+        const slip = s.wheels[w][i] / 100 / rolling - 1;
+        const k = braking && slip < SLIP.lock ? w >> 1 : driving && slip > SLIP.spin ? 2 : -1;
+        if (k < 0) continue;
+        who[k][i] |= 1 << w;
+        bad[k][i] = Math.max(bad[k][i], Math.abs(slip));
+      }
+    }
+    out = [];
+    SLIP_KINDS.forEach((kind, k) => {
+      const joined = [];
+      for (const [a, b] of runs((i) => bad[k][i] > 0, 0, m)) {
+        const p = joined[joined.length - 1];
+        if (p && s.t[a] - s.t[p[1] - 1] - dt <= SLIP.join + 1e-6) p[1] = b; else joined.push([a, b]);
+      }
+      for (const [a, b] of joined) {
+        const seconds = s.t[b - 1] - s.t[a] + dt;
+        if (seconds < SLIP.min - 1e-6 || a < lap.n0 || a > lap.n1) continue;
+        let at = a;
+        const each = [0, 0, 0, 0];
+        for (let i = a; i < b; i++) {
+          if (bad[k][i] > bad[k][at]) at = i;
+          for (let w = 0; w < 4; w++) if (who[k][i] & (1 << w)) each[w] += dt;
+        }
+        out.push({ kind, from: s.d[a], to: s.d[b - 1], at: s.d[at], seconds, each,
+          wheels: [0, 1, 2, 3].filter((w) => each[w]).sort((p, q) => each[q] - each[p]).map((w) => WHEELS[w]),
+          worst: kind.endsWith('lock') ? -bad[k][at] : bad[k][at] });
+      }
+    });
+    out.sort((p, q) => p.from - q.from);
+    slipCache.set(s, out);
+    return out;
+  }
+  const mostWheel = (each) => { const top = Math.max(...each); return top > 0 ? WHEELS[each.indexOf(top)] : null; };
+  /* one lap's events by corner, each under the first whose exit comes after its start: per turn null, or per kind
+   * {seconds, each, wheel, worst} */
+  function slipCorners(events, turns, L) {
+    const out = turns.map(() => null);
+    for (const e of events) {
+      const i = cornerAfter(e.from, turns, L);
+      if (i < 0) continue;
+      const corner = out[i] || (out[i] = {});
+      const c = corner[e.kind] || (corner[e.kind] = { seconds: 0, each: [0, 0, 0, 0], wheel: null, worst: 0 });
+      c.seconds += e.seconds;
+      e.each.forEach((v, w) => { c.each[w] += v; });
+      c.wheel = mostWheel(c.each);
+      if (Math.abs(e.worst) > Math.abs(c.worst)) c.worst = e.worst;
+    }
+    return out;
+  }
+  /* over several laps' slipCorners: per turn null, or per kind {laps (how many had it), seconds, wheel (most time)} */
+  function slipOverview(perLap, turns) {
+    return turns.map((t, i) => {
+      let any = null;
+      for (const lap of perLap) for (const [kind, c] of Object.entries(lap[i] || {})) {
+        any = any || {};
+        const o = any[kind] || (any[kind] = { laps: 0, seconds: 0, each: [0, 0, 0, 0], wheel: null });
+        o.laps++; o.seconds += c.seconds;
+        c.each.forEach((v, w) => { o.each[w] += v; });
+        o.wheel = mostWheel(o.each);
+      }
+      return any;
+    });
+  }
+  /* the corner with the most front locking, if it happened on at least 3 laps and a third of them: {turn (index), laps,
+   * seconds, wheel, inside (the wheel is the front one on the inside of that bend)} */
+  function slipLead(overview, turns, laps) {
+    let best = -1;
+    overview.forEach((o, i) => { if (o && o['front lock'] && (best < 0 || o['front lock'].seconds > overview[best]['front lock'].seconds)) best = i; });
+    const f = best < 0 ? null : overview[best]['front lock'];
+    if (!f || f.laps < 3 || f.laps * 3 < laps) return null;
+    return { turn: best, laps: f.laps, seconds: f.seconds, wheel: f.wheel, inside: f.wheel === turns[best].dir + 'F' };
+  }
+
   /* ---------- the same recording again ---------- */
   /* how much of a recording a session holds: its complete laps, then the samples of its laps and incomplete laps */
   function holds(session, partials) {
@@ -2609,11 +2752,13 @@ SOFTWARE.*/
     if (laps.length && !laps.some((l) => l.s.mat)) out.push('track edges');
     if (s.hasLatLon && !s.origin) out.push('line comparison across sessions');
     if (!s.partials) out.push('incomplete laps');
+    /* before the G-forces: at the end of the list, its own "and" would run into the sentence's */
+    if (laps.length && !laps.some((l) => l.s.wheels && l.s.vx)) out.push('locks and slides');
     if (laps.length && !laps.some((l) => l.s.gLat)) out.push(...(laps.some((l) => l.s.gear) ? ['G-forces', 'downshift checks'] : ['G-forces']));
     return out;
   }
 
-  const Analysis = { GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
@@ -2676,8 +2821,8 @@ SOFTWARE.*/
   const MAX_SCALE = 60;
   let open = null;
 
-  /* cfg: laps [{color, dash, letter, main, x, y, brakes}], edges [[x, y], [x, y]] or null, corners [{label, dir, at, range}], n grid points,
-   * range and at to start with, read(i) -> {head, rows: [[label, a, b]]} or, a row per lap, {head, header, rows, keys: [[colour, dashed]]}, names, done(i or null) */
+  /* cfg: laps [{color, dash, letter, main, x, y, brakes, slips: [{from, to, at, kind, letter, color, title}]}], slipLegend (nodes) or null, edges [[x, y], [x, y]] or null, corners [{label, dir, at, range}], n grid points,
+   * range and at to start with, read(i) -> {head, events: [text], rows: [[label, a, b]]} or, a row per lap, {head, header, rows, keys: [[colour, dashed]]}, names, done(i or null) */
   function show(cfg) {
     const dlg = $('mapview'), box = $('mv-map'), slider = $('mv-at'), corner = $('mv-corner');
     const meta = document.querySelector('meta[name=viewport]'), was = meta.content;
@@ -2691,6 +2836,8 @@ SOFTWARE.*/
       .attr('aria-label', 'Racing lines of ' + cfg.names.join(' and ') + (cfg.edges ? ' with the measured track edges' : '') + ', north up');
     const world = svg.append('g'), over = svg.append('g');
     const line = (x, y) => d3.line().defined((i) => !Number.isNaN(x[i])).x((i) => x[i]).y((i) => Y(y[i]))(ids);
+    /* made now, so that the bands for locks and slides lie under the edges as well as the lines */
+    const bands = world.append('g');
     for (const [x, y] of cfg.edges || []) world.append('path').attr('class', 'edge').attr('d', line(x, y));
     const extra = cfg.laps.length > 2;
     $('mv-keys').replaceChildren(...cfg.laps.flatMap((q) => {
@@ -2699,6 +2846,14 @@ SOFTWARE.*/
       key.style.background = q.dash ? 'repeating-linear-gradient(90deg,' + q.color + ' 0 4px,transparent 4px 6px)' : q.color;
       return [key, q.letter + ' '];
     }));
+    /* what locked, spun or slid: a band under the lap's own line, widest first */
+    const widest = ['slide', 'spin', 'rear-lock', 'front-lock'];
+    const slips = cfg.laps.flatMap((q, j) => q.slips.map((e) => ({ q, j, e }))).sort((u, v) => widest.indexOf(u.e.kind) - widest.indexOf(v.e.kind));
+    for (const { q, e } of slips) {
+      const a = Math.max(0, Math.min(cfg.n - 2, Math.floor(e.from))), b = Math.min(cfg.n - 1, Math.max(a + 1, Math.ceil(e.to)));
+      bands.append('path').attr('class', 'slip-run ' + e.kind).style('stroke', e.color)
+        .attr('d', d3.line().defined((i) => !Number.isNaN(q.x[i])).x((i) => q.x[i]).y((i) => Y(q.y[i]))(d3.range(a, b + 1))).append('title').text(e.title);
+    }
     for (const q of cfg.laps.slice(2).concat(cfg.laps.slice(0, 2))) {
       world.append('path').attr('class', extra ? 'lap-line ' + (q.main ? 'main' : 'extra') : 'lap-line').attr('d', line(q.x, q.y)).style('stroke', q.color).style('stroke-dasharray', q.dash);
     }
@@ -2721,6 +2876,21 @@ SOFTWARE.*/
         pin(el, q.x[i], q.y[i], (px, py) => el.attr('x1', px).attr('y1', py).attr('x2', px + side * 11 * ty).attr('y2', py - side * 11 * tx));
       }
     });
+    /* their letters, A left of travel and B right, further out where one is there already */
+    let taken = [];
+    for (const { q, j, e } of slips) {
+      const i = Math.max(0, Math.min(cfg.n - 1, Math.round(e.at)));
+      if (!has(q, i)) continue;
+      const [tx, ty] = dir(q, i), side = j ? -1 : 1, el = over.append('text').attr('class', 'slip-letter').attr('text-anchor', 'middle').style('fill', e.color).text(e.letter);
+      pin(el, q.x[i], q.y[i], (px, py) => {
+        let out = 14, x, y;
+        do { x = px + side * out * ty; y = py - side * out * tx; out += 11; } while (out < 70 && taken.some(([u, v]) => Math.hypot(u - x, v - y) < 11));
+        taken.push([x, y]);
+        el.attr('x', x).attr('y', y + 4);
+      });
+    }
+    $('mv-slips').replaceChildren(...(cfg.slipLegend || []));
+    $('mv-slips').hidden = !cfg.slipLegend;
     const first = cfg.laps.find((q) => has(q, 0));
     if (first) {
       const [tx, ty] = dir(first, 0), bar = over.append('line').attr('class', 'sf-line-at'), text = over.append('text').attr('text-anchor', 'middle').text('S/F');
@@ -2756,6 +2926,7 @@ SOFTWARE.*/
     const fitScale = (e) => Math.min((w - 80) / (e[2] - e[0] || 1), (h - 72) / (e[3] - e[1] || 1));
     function redraw() {
       world.attr('transform', t);
+      taken = [];
       for (const f of fixed) f.place(t.applyX(f.x), t.applyY(f.y));
       let len = 1;
       for (const v of [2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) if (v * t.k <= w * 0.35) len = v;
@@ -2804,7 +2975,11 @@ SOFTWARE.*/
       }
       const head = document.createElement('p');
       head.textContent = r.head;
-      read.replaceChildren(head, table);
+      /* a fixed two lines, so the map doesn't change size as events come and go */
+      const events = document.createElement('div');
+      events.className = 'mv-events';
+      events.append(...r.events.map((text) => { const p = document.createElement('p'); p.textContent = text; return p; }));
+      read.replaceChildren(head, ...(cfg.slipLegend ? [events] : []), table);
       const q = cfg.laps.find((l) => has(l, at));
       if (follow && q) {
         const px = t.applyX(q.x[at]), py = t.applyY(Y(q.y[at]));
@@ -3057,9 +3232,31 @@ SOFTWARE.*/
     if (!c.turns.has(t)) { const m = metricsOf(l).turns[t.name]; c.turns.set(t, m ? A.cornerGrip(l.prep, t, m, c.limits) : null); }
     return c.turns.get(t);
   }
+  const SHOW = ['gear', 'steer', 'g', 'grip', 'line', 'slip'];
   const showing = (key) => !(prefs.show && prefs.show[key] === false);
   /* why a lap has no g-forces */
   const noG = (l) => (stale(l.session) ? 'import this session again to see G-forces.' : 'this recording has no G-force data.');
+
+  /* ---------- locks, wheelspin and slides ---------- */
+  /* kind: letter, colour, heading. The letter or the row tells them apart without colour */
+  const SLIPS = { 'front lock': ['F', 'var(--lock-f)', 'Front lock'], 'rear lock': ['R', 'var(--lock-r)', 'Rear lock'], spin: ['W', 'var(--spin)', 'Wheelspin'], slide: ['S', 'var(--slide)', 'Slide'] };
+  const slideText = (deg) => (deg >= 90 ? 'Spun round, ' : 'Slide ') + Math.round(deg) + '°';
+  function slipText(e) {
+    const who = e.wheels.join('+'), pct = Math.round(Math.abs(e.worst) * 100);
+    if (e.kind === 'slide') return slideText(e.worst);
+    if (e.kind === 'spin') return 'Wheelspin ' + who + ' ' + pct + '%';
+    return who + ' locking, ' + pct + '% slow' + (e.worst < A.SLIP.stopped ? ', nearly stopped turning' : '');
+  }
+  const noSlip = (l) => (stale(l.session) ? 'import this session again to see locks and slides.' : 'this recording has no wheel speed data, so locks and slides can’t be marked.');
+  const slipKey = (kind, text) => h('span', { class: 'slip-item' }, swatch(SLIPS[kind][1]), h('span', { class: 'slip-letter-key', text: SLIPS[kind][0] }), ' ' + (text || SLIPS[kind][2].toLowerCase()));
+  const slipLegend = () => A.SLIP_KINDS.map((k) => slipKey(k));
+  /* the events at a distance, give or take `near` metres, one line per lap. sets carry .slip */
+  function slipsAt(sets, d, near) {
+    return sets.map((s) => {
+      const on = (s.slip || []).filter((e) => d >= e.from - near && d <= Math.max(e.to, e.from + near) + near);
+      return on.length ? LETTERS[s.k] + ': ' + on.map(slipText).join(' · ') : null;
+    }).filter(Boolean);
+  }
 
   /* downshifts of a stored lap, worked out once */
   const shiftCache = new WeakMap();
@@ -3335,7 +3532,7 @@ SOFTWARE.*/
   }
 
   function renderTraceControls() {
-    for (const key of ['gear', 'steer', 'g', 'grip', 'line']) $('show-' + key).checked = showing(key);
+    for (const key of SHOW) $('show-' + key).checked = showing(key);
     const options = model.selected.map(lapOption).concat(model.partials.map((l) => [l.id, l.name + ' · ' + coverage(l), model.names.get(l.session.id) + ' · Incomplete laps', metres(l)]));
     for (const [id, value] of [['lapA', view.a], ['lapB', view.b]]) {
       fillSelect($(id), options, value);
@@ -3543,13 +3740,20 @@ SOFTWARE.*/
       const counted = model.bare || [A0, s.l].every((l) => !l.partial || l.lap.from === 0);
       s.delta = (i) => (counted ? R.grid.t[i] - P.grid.t[i] - from : NaN);
       s.g = gripOf(s.l).lap;
+      s.slip = showing('slip') ? A.slipEvents(s.l.lap) : null;
     }
+    const marked = sets.slice(0, 2).some((s) => s.slip);
+    laps.forEach((q, j) => {
+      q.slips = j > 1 ? [] : (sets[j].slip || []).map((e) => ({ from: e.from, to: e.to, at: e.at, kind: e.kind.replace(' ', '-'), letter: SLIPS[e.kind][0], color: SLIPS[e.kind][1], title: LETTERS[sets[j].k] + ': ' + slipText(e) }));
+    });
     const fromLine = [A0, B0].every((l) => !l.partial || l.lap.from === 0);
     /* with no complete lap anywhere the gap starts, as on the traces, at the first metre both cover */
     let k0 = 0;
     while (k0 < P.D.length - 1 && Number.isNaN(Q.grid.t[k0] - P.grid.t[k0])) k0++;
     const since = !fromLine && model.bare ? k0 : null, base = since === null ? 0 : Q.grid.t[k0] - P.grid.t[k0];
-    const read = (i) => {
+    /* 2 m either side: the slider moves a metre at a time and events can be shorter */
+    const read = (i) => Object.assign(readAt(i), { events: slipsAt(sets.slice(0, 2), P.D[i], 2) });
+    const readAt = (i) => {
       if (extra) {
         const cols = lapColumns(sets, true, () => true);
         if (edges && edges.E) cols.push(['L m', (s, n) => num(sides[sets.indexOf(s)](n)[0], 1)], ['R m', (s, n) => num(sides[sets.indexOf(s)](n)[1], 1)]);
@@ -3561,7 +3765,7 @@ SOFTWARE.*/
       const rows = [[speedUnit(), ...cell('speed', 1, kv)], ['Throttle %', ...cell('thr', 0, 1)], ['Brake %', ...cell('brk', 0, 1)]];
       if (P.grid.gearStep && Q.grid.gearStep) rows.push(['Gear', ...gear()]);
       if (P.grid.steer && Q.grid.steer) rows.push(['Steer °', ...cell('steer', 0, 1)]);
-      rows.push(...gRows(sets.map((s) => s.g), i, true, true));
+      rows.push(...gRows(sets.map((s) => s.g), i, true, true).map(([name, cells]) => [name, ...cells]));
       const e = sides.map((f) => f(i));
       if (edges && edges.E) rows.push(['Left edge m', ...e.map((v) => num(v[0], 1))], ['Right edge m', ...e.map((v) => num(v[1], 1))]);
       const delta = Q.grid.t[i] - P.grid.t[i] - base;
@@ -3573,7 +3777,7 @@ SOFTWARE.*/
     let mid = view.at !== null && view.at >= x0 && view.at <= x1 ? view.at : Math.round((x0 + x1) / 2);
     /* the whole lap starts at the line, or where the data does */
     if (view.zoom === 'all' && view.at === null) mid = Math.max(0, laps[0].x.findIndex((v, i) => !Number.isNaN(v) || !Number.isNaN(laps[1].x[i])));
-    window.MapView.show({ laps, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: mid, names: sets.map((s) => s.l.name), read,
+    window.MapView.show({ laps, slipLegend: marked ? slipLegend() : null, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: mid, names: sets.map((s) => s.l.name), read,
       done: (i) => {
         if (i !== null) view.at = i;
         drawTraces();
@@ -3614,8 +3818,17 @@ SOFTWARE.*/
       const u = Math.max(q.lo, i - 3), v = Math.min(q.hi, i + 4), tx = q.x(v) - q.x(u), ty = q.y(u) - q.y(v), n = Math.hypot(tx, ty) || 1;
       return { x: mx(q.x(i) + (q.x(j) - q.x(i)) * f), y: my(q.y(i) + (q.y(j) - q.y(i)) * f), tx: tx / n, ty: ty / n };
     };
+    /* made now, so that the bands for locks and slides lie under the edges as well as the lines */
+    const bands = svg.append('g');
     for (const [x, y] of edges || []) svg.append('path').attr('class', 'edge').attr('d', d3.line().defined((i) => !Number.isNaN(x[i])).x((i) => mx(x[i])).y((i) => my(y[i]))(ids));
     svg.on('click', () => enlarge('line'));
+    /* what locked, spun or slid on A and B: a band under each lap's own line, so the line keeps its colour */
+    const slips = laps.filter((q) => q.k < 2 && q.lo !== undefined).flatMap((q) => (q.l.slip || []).map((e) => ({ q, e,
+      a: Math.max(q.lo, Math.floor(e.from)), b: Math.min(q.hi, Math.max(Math.ceil(e.to), Math.floor(e.from) + 1)) })).filter((v) => v.a < v.b));
+    for (const { q, e, a, b } of slips.slice().sort((u, v) => A.SLIP_KINDS.indexOf(v.e.kind) - A.SLIP_KINDS.indexOf(u.e.kind))) {
+      bands.append('path').attr('class', 'slip-run ' + e.kind.replace(' ', '-')).attr('d', d3.line().defined((i) => !Number.isNaN(q.x(i))).x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(d3.range(a, b + 1)))
+        .style('stroke', SLIPS[e.kind][1]).append('title').text(LETTERS[q.k] + ': ' + slipText(e));
+    }
     for (const q of laps.filter((q) => q.k > 1).concat(laps.filter((q) => q.k < 2))) {
       svg.append('path').attr('class', extra ? 'lap-line ' + (q.k < 2 ? 'main' : 'extra') : 'lap-line').attr('d', d3.line().defined((i) => !Number.isNaN(q.x(i))).x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(ids))
         .style('stroke', COLORS[q.k]).style('stroke-dasharray', DASH[q.k]);
@@ -3624,6 +3837,16 @@ SOFTWARE.*/
         const p = at(q, d), side = q.k ? -1 : 1;
         svg.append('line').attr('class', 'tick').attr('x1', p.x).attr('y1', p.y).attr('x2', p.x + side * 9 * p.ty).attr('y2', p.y - side * 9 * p.tx).style('stroke', COLORS[q.k]);
       }
+    }
+    /* the letters go to one side of the line, A left and B right like the brake ticks, and further out if one is there already */
+    const taken = [];
+    for (const { q, e } of slips) {
+      if (e.at < q.lo || e.at > q.hi) continue;
+      const p = at(q, e.at), side = q.k ? -1 : 1;
+      let out = 13, px, py;
+      do { px = p.x + side * out * p.ty; py = p.y - side * out * p.tx; out += 10; } while (out < 60 && taken.some(([u, v]) => Math.hypot(u - px, v - py) < 10));
+      taken.push([px, py]);
+      svg.append('text').attr('class', 'slip-letter').attr('x', px).attr('y', py + 4).attr('text-anchor', 'middle').style('fill', SLIPS[e.kind][1]).text(SLIPS[e.kind][0]);
     }
     const start = laps.find((q) => q.lo !== undefined), s = at(start, start.lo);
     svg.append('path').attr('class', 'start').style('fill', 'var(--fg)')
@@ -3679,6 +3902,10 @@ SOFTWARE.*/
       s.delta = (i) => R.grid.t[i] - P.grid.t[i] - from;
       s.g = gripOf(s.l).lap;
     }
+    for (const s of sets) s.slip = s.l.slip = showing('slip') ? A.slipEvents(s.l.lap) : null;
+    const slipOn = sets.some((s) => s.slip);
+    const unmarked = showing('slip') ? sets.filter((s) => !s.slip).map((s) => 'Lap ' + LETTERS[s.k] + ': ' + noSlip(s.l)) : [];
+    $('slip-why').textContent = unmarked.join(' ');
     placeSets(sets);
     const kv = speedFactor();
     el.replaceChildren();
@@ -3739,6 +3966,7 @@ SOFTWARE.*/
     const offset = shift && sets[1].off;
     const edges = shift && zoomed ? trackEdges() : null;
     const lines = shift && zoomed ? drawLineMap(column, sets.filter((s) => s.shift), edgePoints(edges, A0.session), i0, i1, mapW, wide ? mapW : 240) : null;
+    if (lines && slipOn) column.node().append(h('div', { class: 'slip-legend' }, ...slipLegend()));
     if (shift) column.node().append(enlargeButton(lines ? 'line' : 'overview'));
     /* say so when the zoomed or whole lap holds ground one of the incomplete laps never covered */
     const none = [P, Q].map((p) => idx.every((i) => Number.isNaN(p.grid.t[i])));
@@ -3759,7 +3987,7 @@ SOFTWARE.*/
     const holder = d3.select(el).append('div').style('position', 'relative').style('width', W + 'px');
     const svg = holder.append('svg').attr('class', 'sf-svg sf-plot').attr('width', W).attr('role', 'group').attr('tabindex', 0)
       .attr('aria-label', 'Time delta, speed, throttle, brake' + (showing('gear') && P.grid.gearStep && Q.grid.gearStep ? ', gear' : '') + (showing('steer') ? ', steering' : '') + (showing('g') && gs.some(Boolean) ? ', g-forces' : '')
-        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
+        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (slipOn ? ', locks and slides' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
     svg.append('defs').append('clipPath').attr('id', 'clip').append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', 2000);
 
     /* corner labels, in as many rows as needed */
@@ -3797,6 +4025,7 @@ SOFTWARE.*/
       { title: 'Throttle (%)', h: 66, dom: [0, 104], ticks: 2, key: 'thr', scale: 1 },
       { title: 'Brake (%)', h: 66, dom: [0, 104], ticks: 2, key: 'brk', scale: 1 }
     ];
+    if (slipOn) panels.push({ title: 'Locks and slides', slips: true });
     if (showing('gear') && P.grid.gearStep && Q.grid.gearStep) {
       /* from every metre where it changes, so a shift sits where it was made */
       const series = drawn.filter((s) => s.l.prep.grid.gearStep).map((s) => {
@@ -3827,6 +4056,7 @@ SOFTWARE.*/
     }
     let top = head;
     for (const p of panels) {
+      if (p.slips) { top = drawSlips(svg, sets, { top, x, m, W, turns }); continue; }
       const series = p.series || per((s) => (s.l.prep.grid[p.key] ? vals(s.l.prep, p.key, p.scale) : []));
       if (!p.dom) {
         const all = series.flatMap((v) => v[0]);
@@ -3868,7 +4098,7 @@ SOFTWARE.*/
     const tip = holder.insert('div', narrow ? 'svg' : null).attr('class', narrow ? 'sf-tip sf-strip' : 'sf-tip');
     /* until then the strip's room holds only the hint, and stays where it is in the page */
     const idle = () => { if (narrow) tip.classed('idle', true).text('Touch a trace to read the laps'); else tip.style('display', 'none'); };
-    if (narrow) tip.style('height', (sets.length + 2) * 16 + 10 + 'px');
+    if (narrow) tip.style('height', (sets.length + 2 + (slipOn ? sets.length : 0)) * 16 + 10 + 'px');
     idle();
     let current = null;
     const hide = () => { current = null; view.at = null; cross.style('display', 'none'); idle(); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
@@ -3885,6 +4115,7 @@ SOFTWARE.*/
       tip.append('div').text(Math.round(d[i]) + ' m' + (extra ? '' : ' · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s') + (narrow && lineText ? ' · ' + lineText : '')));
       const table = tip.append('table');
       const line = (cells, tag) => { const tr = table.append('tr'); cells.forEach((c, j) => tr.append(j === 0 ? 'th' : tag).text(c)); return tr; };
+      const events = slipsAt(sets, d[i], Math.max(1, 2 * (x1 - x0) / (W - m.l - m.r)));
       if (rowsPerLap) {
         const cols = lapColumns(sets, extra, showing);
         line(['', ...cols.map((c) => c[0])], 'th');
@@ -3899,6 +4130,7 @@ SOFTWARE.*/
         for (const [name, cells] of gRows(gs, i, showing('g'), showing('grip'))) line([name, ...cells], 'td');
         if (lineText) tip.append('div').text(lineText);
       }
+      for (const text of events) tip.append('div').attr('class', 'slip-now').text(text);
       if (narrow) return;
       const w = tip.node().offsetWidth, th = tip.node().offsetHeight;
       let left = px + 14;
@@ -3971,6 +4203,40 @@ SOFTWARE.*/
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
   }
 
+  /* a lane per lap, a row per kind in it: a bar over the distance of each event, never too thin to see. Returns where it ends */
+  function drawSlips(svg, sets, { top, x, m, W, turns }) {
+    const ROW = 9, LANE = ROW * A.SLIP_KINDS.length;
+    svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text('Locks and slides');
+    let kx = 0, ky = top + 27;
+    for (const kind of A.SLIP_KINDS) {
+      const g = svg.append('g').attr('class', 'slip-key');
+      g.append('rect').attr('y', -8).attr('width', 8).attr('height', 8).style('fill', SLIPS[kind][1]);
+      g.append('text').attr('x', 11).text(SLIPS[kind][0] + ' ' + SLIPS[kind][2].toLowerCase());
+      const w = 11 + g.select('text').node().getComputedTextLength();
+      if (kx && kx + w > W) { kx = 0; ky += 15; }
+      g.attr('transform', 'translate(' + kx + ' ' + ky + ')');
+      kx += w + 14;
+    }
+    let y = ky + 8;
+    for (const s of sets) {
+      const lane = svg.append('g').attr('class', 'slip-lane').attr('data-lap', LETTERS[s.k]);
+      lane.append('rect').attr('class', 'slip-bg').attr('x', m.l).attr('y', y).attr('width', W - m.l - m.r).attr('height', LANE);
+      for (const u of turns) lane.append('line').attr('x1', x(u.apexLap)).attr('x2', x(u.apexLap)).attr('y1', y).attr('y2', y + LANE).attr('class', 'apex');
+      lane.append('text').attr('class', 'slip-lap').attr('x', 0).attr('y', y + LANE / 2 + 4).text(LETTERS[s.k]);
+      lane.append('line').attr('x1', 0).attr('x2', 10).attr('y1', y + LANE / 2 + 8).attr('y2', y + LANE / 2 + 8).style('stroke', COLORS[s.k]).style('stroke-width', '3px').style('stroke-dasharray', DASH[s.k]);
+      A.SLIP_KINDS.forEach((kind, k) => lane.append('text').attr('class', 'slip-row').attr('x', m.l - 5).attr('y', y + k * ROW + 8).attr('text-anchor', 'end').text(SLIPS[kind][0]));
+      if (!s.slip) lane.append('text').attr('x', (m.l + W - m.r) / 2).attr('y', y + LANE / 2 + 4).attr('text-anchor', 'middle').text('no data');
+      const bars = lane.append('g').attr('clip-path', 'url(#clip)');
+      for (const e of s.slip || []) {
+        const a = x(e.from), k = A.SLIP_KINDS.indexOf(e.kind);
+        bars.append('rect').attr('class', 'slip-bar ' + e.kind.replace(' ', '-')).attr('x', a).attr('width', Math.max(3, x(e.to) - a)).attr('y', y + k * ROW + 1).attr('height', ROW - 2)
+          .style('fill', SLIPS[e.kind][1]).append('title').text(slipText(e));
+      }
+      y += LANE + 4;
+    }
+    return y + 6;
+  }
+
   /* readout rows [name, [a value per lap]] */
   function gRows(gs, i, g, grip) {
     const rows = [];
@@ -3985,7 +4251,9 @@ SOFTWARE.*/
     const laps = sets.map((s) => s.l), gs = sets.map((s) => s.g), extra = sets.length > 2;
     const box = $('gg'), limits = gripLimits(), on = showing('g') || showing('grip');
     const why = sets.map((s, j) => (gs[j] ? '' : 'Lap ' + LETTERS[s.k] + ': ' + noG(s.l))).filter(Boolean);
-    $('g-note').textContent = !on ? '' : why.concat(gs.some(Boolean) && !limits ? 'There is no grip figure yet: it needs complete laps with G-force data.' : []).join(' ');
+    const over = showing('grip') && limits && gs.some(Boolean) ? 'Over 100% isn’t a slide by itself: it means more G than this car has usually shown at that speed.'
+      + (sets.some((s) => s.slip) ? ' Locks and slides are marked separately.' : '') : [];
+    $('g-note').textContent = !on ? '' : why.concat(gs.some(Boolean) && !limits ? 'There is no grip figure yet: it needs complete laps with G-force data.' : [], over).join(' ');
     $('how-g').textContent = !on || !gs.some(Boolean) ? '' : 'G-forces are the car’s own readings, smoothed over 0.15 s.'
       + (limits ? ' Grip used is measured against the most this car has shown on this track, not the tyre’s limit; its trace has gaps where the car was barely braking or cornering.' : '');
     $('gg-wrap').hidden = !showing('g') || !gs.some(Boolean);
@@ -4186,6 +4454,7 @@ SOFTWARE.*/
     const t = r.turns.find((x) => x.name === view.turn);
     $('nocorners').hidden = !!t;
     const table = $('corners-table');
+    renderSlips(t);
     renderDownshifts(t);
     $('corner-sort').hidden = !t;
     $('corner-best').textContent = '';
@@ -4214,6 +4483,50 @@ SOFTWARE.*/
       + 'Entry speed is at ' + Math.round(((t.entry % model.L) + model.L) % model.L) + ' m, where the bend begins on the reference lap. Brake board is the brake point as a distance board: metres left to '
       + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m, so a smaller number means later braking. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
+  }
+
+  /* ---------- locks and slides by corner, on every complete lap: many a lap with a lock isn't ticked ---------- */
+  function renderSlips(t) {
+    $('slips').hidden = !t;
+    if (!t) return;
+    const r = model.result, L = model.L;
+    const laps = model.laps.slice().sort((a, b) => model.list.indexOf(a.session) - model.list.indexOf(b.session) || a.lap.num - b.lap.num)
+      .map((l) => ({ l, events: A.slipEvents(l.lap) }));
+    const have = laps.filter((x) => x.events).map((x) => Object.assign(x, { corners: A.slipCorners(x.events, r.turns, L) }));
+    const lack = laps.filter((x) => !x.events), old = lack.filter((x) => stale(x.l.session)).length;
+    const over = A.slipOverview(have.map((x) => x.corners), r.turns), any = over.some(Boolean);
+    const count = (n) => n + ' lap' + (n === 1 ? '' : 's'), secs = (v) => (v < 9.95 ? v.toFixed(1) : String(Math.round(v))) + ' s';
+    const rest = [];
+    if (old) rest.push(have.length ? 'Import again to see locks and slides on ' + count(old) + '.' : 'Import these sessions again to see locks and slides: they were imported by an older version of the app.');
+    if (lack.length > old) rest.push(have.length ? count(lack.length - old) + ' without wheel speed data ' + (lack.length - old === 1 ? 'is' : 'are') + ' left out.' : 'These recordings don’t hold the wheel speeds and velocity needed to find locks and slides.');
+    if (have.length && !any) rest.unshift('No wheel locked or spun, and the car didn’t slide, past these thresholds on ' + (have.length === 1 ? 'the lap' : 'the ' + have.length + ' laps') + ' checked.');
+    $('slip-summary').textContent = rest.join(' ');
+
+    const lead = A.slipLead(over, r.turns, have.length);
+    $('slip-lead').textContent = !lead ? '' : 'The front wheels locked most at ' + r.turns[lead.turn].label + ': on ' + lead.laps + ' of ' + count(have.length) + ', ' + lead.wheel + ' the most, ' + secs(lead.seconds) + ' in all.'
+      + (lead.inside ? ' That is the inside front there, which carries the least load, so this usually means still braking hard while turning in.' : '');
+
+    const head = (first) => h('thead', null, h('tr', null, h('th', { scope: 'col', text: first }), ...A.SLIP_KINDS.map((k) => h('th', { scope: 'col' }, slipKey(k, SLIPS[k][2])))));
+    const focused = document.activeElement && document.activeElement.getAttribute('data-slip-turn');
+    $('slip-over-scroll').hidden = !any;
+    $('slip-over').replaceChildren(head(model.profile ? 'Turn' : 'Corner'), h('tbody', null, ...r.turns.map((u, i) => over[i] && h('tr', { class: u === t ? 'sf-ref' : null },
+      h('th', { scope: 'row' }, h('button', { type: 'button', class: 'slip-turn', 'data-slip-turn': u.name, 'aria-current': u === t ? 'true' : null, text: u.label, onclick: () => { view.turn = u.name; view.pickedTurn = true; renderCorners(); } })),
+      ...A.SLIP_KINDS.map((k) => {
+        const c = over[i][k];
+        if (!c) return h('td', { text: '—' });
+        return h('td', null, c.laps + ' of ' + have.length, h('span', { class: 'muted small slip-sub', text: (c.wheel ? c.wheel + ', ' : '') + secs(c.seconds) }));
+      }))).filter(Boolean)));
+    if (focused) { const again = [...$('slip-over').querySelectorAll('button')].find((e) => e.getAttribute('data-slip-turn') === focused); if (again) again.focus({ preventScroll: true }); }
+
+    const turn = r.turns.indexOf(t);
+    $('slip-title').textContent = t.label + ', lap by lap';
+    $('slip-title').hidden = $('slip-laps-scroll').hidden = !have.length;
+    $('slip-laps').replaceChildren(head('Lap'), h('tbody', null, ...laps.map(({ l, corners }) => h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
+      ...(!corners ? [h('td', { colspan: A.SLIP_KINDS.length, class: 'slip-none', text: stale(l.session) ? 'Import again' : 'No wheel speed data' })] : A.SLIP_KINDS.map((k) => {
+        const c = (corners[turn] || {})[k];
+        return h('td', { text: !c ? '—' : secs(c.seconds) + (c.wheel ? ' ' + c.wheel : (c.worst >= 90 ? ', spun ' : ', ') + Math.round(c.worst) + '°') });
+      }))))));
+    $('slip-note').textContent = !have.length ? '' : 'Every complete lap, ticked or not. An event counts for the first corner whose exit comes after it starts. Each cell gives the laps it happened on, then the wheel that did it longest and the time in all. Thresholds are in Definitions.';
   }
 
   /* ---------- downshifts into one corner, on every lap of the track and car ---------- */
@@ -4589,7 +4902,7 @@ SOFTWARE.*/
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };
     for (const [id, value] of [['sort-corner', 'corner'], ['sort-lap', 'lap']]) $(id).onchange = () => { prefs.cornerSort = value; savePrefs(); renderCorners(); };
     $('how').ontoggle = () => { if (!!prefs.howOpen !== $('how').open) { prefs.howOpen = $('how').open; savePrefs(); } };
-    for (const key of ['gear', 'steer', 'g', 'grip', 'line']) $('show-' + key).onchange = (e) => { prefs.show = Object.assign({}, prefs.show, { [key]: e.target.checked }); savePrefs(); drawTraces(); };
+    for (const key of SHOW) $('show-' + key).onchange = (e) => { prefs.show = Object.assign({}, prefs.show, { [key]: e.target.checked }); savePrefs(); drawTraces(); };
     $('add-lap').onchange = (e) => addSlot(e.target.value);
     $('quickest').onclick = () => setSlots(model.byTime.filter((l) => l.id !== view.a && l.id !== view.b).slice(0, 3).map((l) => l.id).concat([null, null, null]).slice(0, 3));
     $('clear-laps').onclick = () => setSlots([null, null, null]);

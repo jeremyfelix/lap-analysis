@@ -5,8 +5,8 @@
   const MAX_SCALE = 60;
   let open = null;
 
-  /* cfg: laps [{color, dash, letter, main, x, y, brakes}], edges [[x, y], [x, y]] or null, corners [{label, dir, at, range}], n grid points,
-   * range and at to start with, read(i) -> {head, rows: [[label, a, b]]} or, a row per lap, {head, header, rows, keys: [[colour, dashed]]}, names, done(i or null) */
+  /* cfg: laps [{color, dash, letter, main, x, y, brakes, slips: [{from, to, at, kind, letter, color, title}]}], slipLegend (nodes) or null, edges [[x, y], [x, y]] or null, corners [{label, dir, at, range}], n grid points,
+   * range and at to start with, read(i) -> {head, events: [text], rows: [[label, a, b]]} or, a row per lap, {head, header, rows, keys: [[colour, dashed]]}, names, done(i or null) */
   function show(cfg) {
     const dlg = $('mapview'), box = $('mv-map'), slider = $('mv-at'), corner = $('mv-corner');
     const meta = document.querySelector('meta[name=viewport]'), was = meta.content;
@@ -20,6 +20,8 @@
       .attr('aria-label', 'Racing lines of ' + cfg.names.join(' and ') + (cfg.edges ? ' with the measured track edges' : '') + ', north up');
     const world = svg.append('g'), over = svg.append('g');
     const line = (x, y) => d3.line().defined((i) => !Number.isNaN(x[i])).x((i) => x[i]).y((i) => Y(y[i]))(ids);
+    /* made now, so that the bands for locks and slides lie under the edges as well as the lines */
+    const bands = world.append('g');
     for (const [x, y] of cfg.edges || []) world.append('path').attr('class', 'edge').attr('d', line(x, y));
     const extra = cfg.laps.length > 2;
     $('mv-keys').replaceChildren(...cfg.laps.flatMap((q) => {
@@ -28,6 +30,14 @@
       key.style.background = q.dash ? 'repeating-linear-gradient(90deg,' + q.color + ' 0 4px,transparent 4px 6px)' : q.color;
       return [key, q.letter + ' '];
     }));
+    /* what locked, spun or slid: a band under the lap's own line, widest first */
+    const widest = ['slide', 'spin', 'rear-lock', 'front-lock'];
+    const slips = cfg.laps.flatMap((q, j) => q.slips.map((e) => ({ q, j, e }))).sort((u, v) => widest.indexOf(u.e.kind) - widest.indexOf(v.e.kind));
+    for (const { q, e } of slips) {
+      const a = Math.max(0, Math.min(cfg.n - 2, Math.floor(e.from))), b = Math.min(cfg.n - 1, Math.max(a + 1, Math.ceil(e.to)));
+      bands.append('path').attr('class', 'slip-run ' + e.kind).style('stroke', e.color)
+        .attr('d', d3.line().defined((i) => !Number.isNaN(q.x[i])).x((i) => q.x[i]).y((i) => Y(q.y[i]))(d3.range(a, b + 1))).append('title').text(e.title);
+    }
     for (const q of cfg.laps.slice(2).concat(cfg.laps.slice(0, 2))) {
       world.append('path').attr('class', extra ? 'lap-line ' + (q.main ? 'main' : 'extra') : 'lap-line').attr('d', line(q.x, q.y)).style('stroke', q.color).style('stroke-dasharray', q.dash);
     }
@@ -50,6 +60,21 @@
         pin(el, q.x[i], q.y[i], (px, py) => el.attr('x1', px).attr('y1', py).attr('x2', px + side * 11 * ty).attr('y2', py - side * 11 * tx));
       }
     });
+    /* their letters, A left of travel and B right, further out where one is there already */
+    let taken = [];
+    for (const { q, j, e } of slips) {
+      const i = Math.max(0, Math.min(cfg.n - 1, Math.round(e.at)));
+      if (!has(q, i)) continue;
+      const [tx, ty] = dir(q, i), side = j ? -1 : 1, el = over.append('text').attr('class', 'slip-letter').attr('text-anchor', 'middle').style('fill', e.color).text(e.letter);
+      pin(el, q.x[i], q.y[i], (px, py) => {
+        let out = 14, x, y;
+        do { x = px + side * out * ty; y = py - side * out * tx; out += 11; } while (out < 70 && taken.some(([u, v]) => Math.hypot(u - x, v - y) < 11));
+        taken.push([x, y]);
+        el.attr('x', x).attr('y', y + 4);
+      });
+    }
+    $('mv-slips').replaceChildren(...(cfg.slipLegend || []));
+    $('mv-slips').hidden = !cfg.slipLegend;
     const first = cfg.laps.find((q) => has(q, 0));
     if (first) {
       const [tx, ty] = dir(first, 0), bar = over.append('line').attr('class', 'sf-line-at'), text = over.append('text').attr('text-anchor', 'middle').text('S/F');
@@ -85,6 +110,7 @@
     const fitScale = (e) => Math.min((w - 80) / (e[2] - e[0] || 1), (h - 72) / (e[3] - e[1] || 1));
     function redraw() {
       world.attr('transform', t);
+      taken = [];
       for (const f of fixed) f.place(t.applyX(f.x), t.applyY(f.y));
       let len = 1;
       for (const v of [2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) if (v * t.k <= w * 0.35) len = v;
@@ -133,7 +159,11 @@
       }
       const head = document.createElement('p');
       head.textContent = r.head;
-      read.replaceChildren(head, table);
+      /* a fixed two lines, so the map doesn't change size as events come and go */
+      const events = document.createElement('div');
+      events.className = 'mv-events';
+      events.append(...r.events.map((text) => { const p = document.createElement('p'); p.textContent = text; return p; }));
+      read.replaceChildren(head, ...(cfg.slipLegend ? [events] : []), table);
       const q = cfg.laps.find((l) => has(l, at));
       if (follow && q) {
         const px = t.applyX(q.x[at]), py = t.applyY(Y(q.y[at]));

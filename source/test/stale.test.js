@@ -25,7 +25,7 @@ test('a parsed session carries the data version; staleness goes by it alone', as
 });
 
 test('only what a session lacks is named', async () => {
-  const full = await parse(new Blob([makeIbt(TRACKS.oval, { laps: 2, surface: {}, accel: true }).buffer]));
+  const full = await parse(new Blob([makeIbt(TRACKS.oval, { laps: 2, surface: {}, accel: true, slip: true }).buffer]));
   assert.ok(full.hasLatLon);
   assert.deepEqual(A.missingData(without(full)), []);
   assert.deepEqual(A.missingData(without(full, 'surface')), ['track edges']);

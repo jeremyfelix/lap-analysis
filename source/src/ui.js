@@ -181,9 +181,31 @@
     if (!c.turns.has(t)) { const m = metricsOf(l).turns[t.name]; c.turns.set(t, m ? A.cornerGrip(l.prep, t, m, c.limits) : null); }
     return c.turns.get(t);
   }
+  const SHOW = ['gear', 'steer', 'g', 'grip', 'line', 'slip'];
   const showing = (key) => !(prefs.show && prefs.show[key] === false);
   /* why a lap has no g-forces */
   const noG = (l) => (stale(l.session) ? 'import this session again to see G-forces.' : 'this recording has no G-force data.');
+
+  /* ---------- locks, wheelspin and slides ---------- */
+  /* kind: letter, colour, heading. The letter or the row tells them apart without colour */
+  const SLIPS = { 'front lock': ['F', 'var(--lock-f)', 'Front lock'], 'rear lock': ['R', 'var(--lock-r)', 'Rear lock'], spin: ['W', 'var(--spin)', 'Wheelspin'], slide: ['S', 'var(--slide)', 'Slide'] };
+  const slideText = (deg) => (deg >= 90 ? 'Spun round, ' : 'Slide ') + Math.round(deg) + '°';
+  function slipText(e) {
+    const who = e.wheels.join('+'), pct = Math.round(Math.abs(e.worst) * 100);
+    if (e.kind === 'slide') return slideText(e.worst);
+    if (e.kind === 'spin') return 'Wheelspin ' + who + ' ' + pct + '%';
+    return who + ' locking, ' + pct + '% slow' + (e.worst < A.SLIP.stopped ? ', nearly stopped turning' : '');
+  }
+  const noSlip = (l) => (stale(l.session) ? 'import this session again to see locks and slides.' : 'this recording has no wheel speed data, so locks and slides can’t be marked.');
+  const slipKey = (kind, text) => h('span', { class: 'slip-item' }, swatch(SLIPS[kind][1]), h('span', { class: 'slip-letter-key', text: SLIPS[kind][0] }), ' ' + (text || SLIPS[kind][2].toLowerCase()));
+  const slipLegend = () => A.SLIP_KINDS.map((k) => slipKey(k));
+  /* the events at a distance, give or take `near` metres, one line per lap. sets carry .slip */
+  function slipsAt(sets, d, near) {
+    return sets.map((s) => {
+      const on = (s.slip || []).filter((e) => d >= e.from - near && d <= Math.max(e.to, e.from + near) + near);
+      return on.length ? LETTERS[s.k] + ': ' + on.map(slipText).join(' · ') : null;
+    }).filter(Boolean);
+  }
 
   /* downshifts of a stored lap, worked out once */
   const shiftCache = new WeakMap();
@@ -459,7 +481,7 @@
   }
 
   function renderTraceControls() {
-    for (const key of ['gear', 'steer', 'g', 'grip', 'line']) $('show-' + key).checked = showing(key);
+    for (const key of SHOW) $('show-' + key).checked = showing(key);
     const options = model.selected.map(lapOption).concat(model.partials.map((l) => [l.id, l.name + ' · ' + coverage(l), model.names.get(l.session.id) + ' · Incomplete laps', metres(l)]));
     for (const [id, value] of [['lapA', view.a], ['lapB', view.b]]) {
       fillSelect($(id), options, value);
@@ -667,13 +689,20 @@
       const counted = model.bare || [A0, s.l].every((l) => !l.partial || l.lap.from === 0);
       s.delta = (i) => (counted ? R.grid.t[i] - P.grid.t[i] - from : NaN);
       s.g = gripOf(s.l).lap;
+      s.slip = showing('slip') ? A.slipEvents(s.l.lap) : null;
     }
+    const marked = sets.slice(0, 2).some((s) => s.slip);
+    laps.forEach((q, j) => {
+      q.slips = j > 1 ? [] : (sets[j].slip || []).map((e) => ({ from: e.from, to: e.to, at: e.at, kind: e.kind.replace(' ', '-'), letter: SLIPS[e.kind][0], color: SLIPS[e.kind][1], title: LETTERS[sets[j].k] + ': ' + slipText(e) }));
+    });
     const fromLine = [A0, B0].every((l) => !l.partial || l.lap.from === 0);
     /* with no complete lap anywhere the gap starts, as on the traces, at the first metre both cover */
     let k0 = 0;
     while (k0 < P.D.length - 1 && Number.isNaN(Q.grid.t[k0] - P.grid.t[k0])) k0++;
     const since = !fromLine && model.bare ? k0 : null, base = since === null ? 0 : Q.grid.t[k0] - P.grid.t[k0];
-    const read = (i) => {
+    /* 2 m either side: the slider moves a metre at a time and events can be shorter */
+    const read = (i) => Object.assign(readAt(i), { events: slipsAt(sets.slice(0, 2), P.D[i], 2) });
+    const readAt = (i) => {
       if (extra) {
         const cols = lapColumns(sets, true, () => true);
         if (edges && edges.E) cols.push(['L m', (s, n) => num(sides[sets.indexOf(s)](n)[0], 1)], ['R m', (s, n) => num(sides[sets.indexOf(s)](n)[1], 1)]);
@@ -685,7 +714,7 @@
       const rows = [[speedUnit(), ...cell('speed', 1, kv)], ['Throttle %', ...cell('thr', 0, 1)], ['Brake %', ...cell('brk', 0, 1)]];
       if (P.grid.gearStep && Q.grid.gearStep) rows.push(['Gear', ...gear()]);
       if (P.grid.steer && Q.grid.steer) rows.push(['Steer °', ...cell('steer', 0, 1)]);
-      rows.push(...gRows(sets.map((s) => s.g), i, true, true));
+      rows.push(...gRows(sets.map((s) => s.g), i, true, true).map(([name, cells]) => [name, ...cells]));
       const e = sides.map((f) => f(i));
       if (edges && edges.E) rows.push(['Left edge m', ...e.map((v) => num(v[0], 1))], ['Right edge m', ...e.map((v) => num(v[1], 1))]);
       const delta = Q.grid.t[i] - P.grid.t[i] - base;
@@ -697,7 +726,7 @@
     let mid = view.at !== null && view.at >= x0 && view.at <= x1 ? view.at : Math.round((x0 + x1) / 2);
     /* the whole lap starts at the line, or where the data does */
     if (view.zoom === 'all' && view.at === null) mid = Math.max(0, laps[0].x.findIndex((v, i) => !Number.isNaN(v) || !Number.isNaN(laps[1].x[i])));
-    window.MapView.show({ laps, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: mid, names: sets.map((s) => s.l.name), read,
+    window.MapView.show({ laps, slipLegend: marked ? slipLegend() : null, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: mid, names: sets.map((s) => s.l.name), read,
       done: (i) => {
         if (i !== null) view.at = i;
         drawTraces();
@@ -738,8 +767,17 @@
       const u = Math.max(q.lo, i - 3), v = Math.min(q.hi, i + 4), tx = q.x(v) - q.x(u), ty = q.y(u) - q.y(v), n = Math.hypot(tx, ty) || 1;
       return { x: mx(q.x(i) + (q.x(j) - q.x(i)) * f), y: my(q.y(i) + (q.y(j) - q.y(i)) * f), tx: tx / n, ty: ty / n };
     };
+    /* made now, so that the bands for locks and slides lie under the edges as well as the lines */
+    const bands = svg.append('g');
     for (const [x, y] of edges || []) svg.append('path').attr('class', 'edge').attr('d', d3.line().defined((i) => !Number.isNaN(x[i])).x((i) => mx(x[i])).y((i) => my(y[i]))(ids));
     svg.on('click', () => enlarge('line'));
+    /* what locked, spun or slid on A and B: a band under each lap's own line, so the line keeps its colour */
+    const slips = laps.filter((q) => q.k < 2 && q.lo !== undefined).flatMap((q) => (q.l.slip || []).map((e) => ({ q, e,
+      a: Math.max(q.lo, Math.floor(e.from)), b: Math.min(q.hi, Math.max(Math.ceil(e.to), Math.floor(e.from) + 1)) })).filter((v) => v.a < v.b));
+    for (const { q, e, a, b } of slips.slice().sort((u, v) => A.SLIP_KINDS.indexOf(v.e.kind) - A.SLIP_KINDS.indexOf(u.e.kind))) {
+      bands.append('path').attr('class', 'slip-run ' + e.kind.replace(' ', '-')).attr('d', d3.line().defined((i) => !Number.isNaN(q.x(i))).x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(d3.range(a, b + 1)))
+        .style('stroke', SLIPS[e.kind][1]).append('title').text(LETTERS[q.k] + ': ' + slipText(e));
+    }
     for (const q of laps.filter((q) => q.k > 1).concat(laps.filter((q) => q.k < 2))) {
       svg.append('path').attr('class', extra ? 'lap-line ' + (q.k < 2 ? 'main' : 'extra') : 'lap-line').attr('d', d3.line().defined((i) => !Number.isNaN(q.x(i))).x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(ids))
         .style('stroke', COLORS[q.k]).style('stroke-dasharray', DASH[q.k]);
@@ -748,6 +786,16 @@
         const p = at(q, d), side = q.k ? -1 : 1;
         svg.append('line').attr('class', 'tick').attr('x1', p.x).attr('y1', p.y).attr('x2', p.x + side * 9 * p.ty).attr('y2', p.y - side * 9 * p.tx).style('stroke', COLORS[q.k]);
       }
+    }
+    /* the letters go to one side of the line, A left and B right like the brake ticks, and further out if one is there already */
+    const taken = [];
+    for (const { q, e } of slips) {
+      if (e.at < q.lo || e.at > q.hi) continue;
+      const p = at(q, e.at), side = q.k ? -1 : 1;
+      let out = 13, px, py;
+      do { px = p.x + side * out * p.ty; py = p.y - side * out * p.tx; out += 10; } while (out < 60 && taken.some(([u, v]) => Math.hypot(u - px, v - py) < 10));
+      taken.push([px, py]);
+      svg.append('text').attr('class', 'slip-letter').attr('x', px).attr('y', py + 4).attr('text-anchor', 'middle').style('fill', SLIPS[e.kind][1]).text(SLIPS[e.kind][0]);
     }
     const start = laps.find((q) => q.lo !== undefined), s = at(start, start.lo);
     svg.append('path').attr('class', 'start').style('fill', 'var(--fg)')
@@ -803,6 +851,10 @@
       s.delta = (i) => R.grid.t[i] - P.grid.t[i] - from;
       s.g = gripOf(s.l).lap;
     }
+    for (const s of sets) s.slip = s.l.slip = showing('slip') ? A.slipEvents(s.l.lap) : null;
+    const slipOn = sets.some((s) => s.slip);
+    const unmarked = showing('slip') ? sets.filter((s) => !s.slip).map((s) => 'Lap ' + LETTERS[s.k] + ': ' + noSlip(s.l)) : [];
+    $('slip-why').textContent = unmarked.join(' ');
     placeSets(sets);
     const kv = speedFactor();
     el.replaceChildren();
@@ -863,6 +915,7 @@
     const offset = shift && sets[1].off;
     const edges = shift && zoomed ? trackEdges() : null;
     const lines = shift && zoomed ? drawLineMap(column, sets.filter((s) => s.shift), edgePoints(edges, A0.session), i0, i1, mapW, wide ? mapW : 240) : null;
+    if (lines && slipOn) column.node().append(h('div', { class: 'slip-legend' }, ...slipLegend()));
     if (shift) column.node().append(enlargeButton(lines ? 'line' : 'overview'));
     /* say so when the zoomed or whole lap holds ground one of the incomplete laps never covered */
     const none = [P, Q].map((p) => idx.every((i) => Number.isNaN(p.grid.t[i])));
@@ -883,7 +936,7 @@
     const holder = d3.select(el).append('div').style('position', 'relative').style('width', W + 'px');
     const svg = holder.append('svg').attr('class', 'sf-svg sf-plot').attr('width', W).attr('role', 'group').attr('tabindex', 0)
       .attr('aria-label', 'Time delta, speed, throttle, brake' + (showing('gear') && P.grid.gearStep && Q.grid.gearStep ? ', gear' : '') + (showing('steer') ? ', steering' : '') + (showing('g') && gs.some(Boolean) ? ', g-forces' : '')
-        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
+        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (slipOn ? ', locks and slides' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
     svg.append('defs').append('clipPath').attr('id', 'clip').append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', 2000);
 
     /* corner labels, in as many rows as needed */
@@ -921,6 +974,7 @@
       { title: 'Throttle (%)', h: 66, dom: [0, 104], ticks: 2, key: 'thr', scale: 1 },
       { title: 'Brake (%)', h: 66, dom: [0, 104], ticks: 2, key: 'brk', scale: 1 }
     ];
+    if (slipOn) panels.push({ title: 'Locks and slides', slips: true });
     if (showing('gear') && P.grid.gearStep && Q.grid.gearStep) {
       /* from every metre where it changes, so a shift sits where it was made */
       const series = drawn.filter((s) => s.l.prep.grid.gearStep).map((s) => {
@@ -951,6 +1005,7 @@
     }
     let top = head;
     for (const p of panels) {
+      if (p.slips) { top = drawSlips(svg, sets, { top, x, m, W, turns }); continue; }
       const series = p.series || per((s) => (s.l.prep.grid[p.key] ? vals(s.l.prep, p.key, p.scale) : []));
       if (!p.dom) {
         const all = series.flatMap((v) => v[0]);
@@ -992,7 +1047,7 @@
     const tip = holder.insert('div', narrow ? 'svg' : null).attr('class', narrow ? 'sf-tip sf-strip' : 'sf-tip');
     /* until then the strip's room holds only the hint, and stays where it is in the page */
     const idle = () => { if (narrow) tip.classed('idle', true).text('Touch a trace to read the laps'); else tip.style('display', 'none'); };
-    if (narrow) tip.style('height', (sets.length + 2) * 16 + 10 + 'px');
+    if (narrow) tip.style('height', (sets.length + 2 + (slipOn ? sets.length : 0)) * 16 + 10 + 'px');
     idle();
     let current = null;
     const hide = () => { current = null; view.at = null; cross.style('display', 'none'); idle(); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
@@ -1009,6 +1064,7 @@
       tip.append('div').text(Math.round(d[i]) + ' m' + (extra ? '' : ' · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s') + (narrow && lineText ? ' · ' + lineText : '')));
       const table = tip.append('table');
       const line = (cells, tag) => { const tr = table.append('tr'); cells.forEach((c, j) => tr.append(j === 0 ? 'th' : tag).text(c)); return tr; };
+      const events = slipsAt(sets, d[i], Math.max(1, 2 * (x1 - x0) / (W - m.l - m.r)));
       if (rowsPerLap) {
         const cols = lapColumns(sets, extra, showing);
         line(['', ...cols.map((c) => c[0])], 'th');
@@ -1023,6 +1079,7 @@
         for (const [name, cells] of gRows(gs, i, showing('g'), showing('grip'))) line([name, ...cells], 'td');
         if (lineText) tip.append('div').text(lineText);
       }
+      for (const text of events) tip.append('div').attr('class', 'slip-now').text(text);
       if (narrow) return;
       const w = tip.node().offsetWidth, th = tip.node().offsetHeight;
       let left = px + 14;
@@ -1095,6 +1152,40 @@
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
   }
 
+  /* a lane per lap, a row per kind in it: a bar over the distance of each event, never too thin to see. Returns where it ends */
+  function drawSlips(svg, sets, { top, x, m, W, turns }) {
+    const ROW = 9, LANE = ROW * A.SLIP_KINDS.length;
+    svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text('Locks and slides');
+    let kx = 0, ky = top + 27;
+    for (const kind of A.SLIP_KINDS) {
+      const g = svg.append('g').attr('class', 'slip-key');
+      g.append('rect').attr('y', -8).attr('width', 8).attr('height', 8).style('fill', SLIPS[kind][1]);
+      g.append('text').attr('x', 11).text(SLIPS[kind][0] + ' ' + SLIPS[kind][2].toLowerCase());
+      const w = 11 + g.select('text').node().getComputedTextLength();
+      if (kx && kx + w > W) { kx = 0; ky += 15; }
+      g.attr('transform', 'translate(' + kx + ' ' + ky + ')');
+      kx += w + 14;
+    }
+    let y = ky + 8;
+    for (const s of sets) {
+      const lane = svg.append('g').attr('class', 'slip-lane').attr('data-lap', LETTERS[s.k]);
+      lane.append('rect').attr('class', 'slip-bg').attr('x', m.l).attr('y', y).attr('width', W - m.l - m.r).attr('height', LANE);
+      for (const u of turns) lane.append('line').attr('x1', x(u.apexLap)).attr('x2', x(u.apexLap)).attr('y1', y).attr('y2', y + LANE).attr('class', 'apex');
+      lane.append('text').attr('class', 'slip-lap').attr('x', 0).attr('y', y + LANE / 2 + 4).text(LETTERS[s.k]);
+      lane.append('line').attr('x1', 0).attr('x2', 10).attr('y1', y + LANE / 2 + 8).attr('y2', y + LANE / 2 + 8).style('stroke', COLORS[s.k]).style('stroke-width', '3px').style('stroke-dasharray', DASH[s.k]);
+      A.SLIP_KINDS.forEach((kind, k) => lane.append('text').attr('class', 'slip-row').attr('x', m.l - 5).attr('y', y + k * ROW + 8).attr('text-anchor', 'end').text(SLIPS[kind][0]));
+      if (!s.slip) lane.append('text').attr('x', (m.l + W - m.r) / 2).attr('y', y + LANE / 2 + 4).attr('text-anchor', 'middle').text('no data');
+      const bars = lane.append('g').attr('clip-path', 'url(#clip)');
+      for (const e of s.slip || []) {
+        const a = x(e.from), k = A.SLIP_KINDS.indexOf(e.kind);
+        bars.append('rect').attr('class', 'slip-bar ' + e.kind.replace(' ', '-')).attr('x', a).attr('width', Math.max(3, x(e.to) - a)).attr('y', y + k * ROW + 1).attr('height', ROW - 2)
+          .style('fill', SLIPS[e.kind][1]).append('title').text(slipText(e));
+      }
+      y += LANE + 4;
+    }
+    return y + 6;
+  }
+
   /* readout rows [name, [a value per lap]] */
   function gRows(gs, i, g, grip) {
     const rows = [];
@@ -1109,7 +1200,9 @@
     const laps = sets.map((s) => s.l), gs = sets.map((s) => s.g), extra = sets.length > 2;
     const box = $('gg'), limits = gripLimits(), on = showing('g') || showing('grip');
     const why = sets.map((s, j) => (gs[j] ? '' : 'Lap ' + LETTERS[s.k] + ': ' + noG(s.l))).filter(Boolean);
-    $('g-note').textContent = !on ? '' : why.concat(gs.some(Boolean) && !limits ? 'There is no grip figure yet: it needs complete laps with G-force data.' : []).join(' ');
+    const over = showing('grip') && limits && gs.some(Boolean) ? 'Over 100% isn’t a slide by itself: it means more G than this car has usually shown at that speed.'
+      + (sets.some((s) => s.slip) ? ' Locks and slides are marked separately.' : '') : [];
+    $('g-note').textContent = !on ? '' : why.concat(gs.some(Boolean) && !limits ? 'There is no grip figure yet: it needs complete laps with G-force data.' : [], over).join(' ');
     $('how-g').textContent = !on || !gs.some(Boolean) ? '' : 'G-forces are the car’s own readings, smoothed over 0.15 s.'
       + (limits ? ' Grip used is measured against the most this car has shown on this track, not the tyre’s limit; its trace has gaps where the car was barely braking or cornering.' : '');
     $('gg-wrap').hidden = !showing('g') || !gs.some(Boolean);
@@ -1310,6 +1403,7 @@
     const t = r.turns.find((x) => x.name === view.turn);
     $('nocorners').hidden = !!t;
     const table = $('corners-table');
+    renderSlips(t);
     renderDownshifts(t);
     $('corner-sort').hidden = !t;
     $('corner-best').textContent = '';
@@ -1338,6 +1432,50 @@
       + 'Entry speed is at ' + Math.round(((t.entry % model.L) + model.L) % model.L) + ' m, where the bend begins on the reference lap. Brake board is the brake point as a distance board: metres left to '
       + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m, so a smaller number means later braking. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
+  }
+
+  /* ---------- locks and slides by corner, on every complete lap: many a lap with a lock isn't ticked ---------- */
+  function renderSlips(t) {
+    $('slips').hidden = !t;
+    if (!t) return;
+    const r = model.result, L = model.L;
+    const laps = model.laps.slice().sort((a, b) => model.list.indexOf(a.session) - model.list.indexOf(b.session) || a.lap.num - b.lap.num)
+      .map((l) => ({ l, events: A.slipEvents(l.lap) }));
+    const have = laps.filter((x) => x.events).map((x) => Object.assign(x, { corners: A.slipCorners(x.events, r.turns, L) }));
+    const lack = laps.filter((x) => !x.events), old = lack.filter((x) => stale(x.l.session)).length;
+    const over = A.slipOverview(have.map((x) => x.corners), r.turns), any = over.some(Boolean);
+    const count = (n) => n + ' lap' + (n === 1 ? '' : 's'), secs = (v) => (v < 9.95 ? v.toFixed(1) : String(Math.round(v))) + ' s';
+    const rest = [];
+    if (old) rest.push(have.length ? 'Import again to see locks and slides on ' + count(old) + '.' : 'Import these sessions again to see locks and slides: they were imported by an older version of the app.');
+    if (lack.length > old) rest.push(have.length ? count(lack.length - old) + ' without wheel speed data ' + (lack.length - old === 1 ? 'is' : 'are') + ' left out.' : 'These recordings don’t hold the wheel speeds and velocity needed to find locks and slides.');
+    if (have.length && !any) rest.unshift('No wheel locked or spun, and the car didn’t slide, past these thresholds on ' + (have.length === 1 ? 'the lap' : 'the ' + have.length + ' laps') + ' checked.');
+    $('slip-summary').textContent = rest.join(' ');
+
+    const lead = A.slipLead(over, r.turns, have.length);
+    $('slip-lead').textContent = !lead ? '' : 'The front wheels locked most at ' + r.turns[lead.turn].label + ': on ' + lead.laps + ' of ' + count(have.length) + ', ' + lead.wheel + ' the most, ' + secs(lead.seconds) + ' in all.'
+      + (lead.inside ? ' That is the inside front there, which carries the least load, so this usually means still braking hard while turning in.' : '');
+
+    const head = (first) => h('thead', null, h('tr', null, h('th', { scope: 'col', text: first }), ...A.SLIP_KINDS.map((k) => h('th', { scope: 'col' }, slipKey(k, SLIPS[k][2])))));
+    const focused = document.activeElement && document.activeElement.getAttribute('data-slip-turn');
+    $('slip-over-scroll').hidden = !any;
+    $('slip-over').replaceChildren(head(model.profile ? 'Turn' : 'Corner'), h('tbody', null, ...r.turns.map((u, i) => over[i] && h('tr', { class: u === t ? 'sf-ref' : null },
+      h('th', { scope: 'row' }, h('button', { type: 'button', class: 'slip-turn', 'data-slip-turn': u.name, 'aria-current': u === t ? 'true' : null, text: u.label, onclick: () => { view.turn = u.name; view.pickedTurn = true; renderCorners(); } })),
+      ...A.SLIP_KINDS.map((k) => {
+        const c = over[i][k];
+        if (!c) return h('td', { text: '—' });
+        return h('td', null, c.laps + ' of ' + have.length, h('span', { class: 'muted small slip-sub', text: (c.wheel ? c.wheel + ', ' : '') + secs(c.seconds) }));
+      }))).filter(Boolean)));
+    if (focused) { const again = [...$('slip-over').querySelectorAll('button')].find((e) => e.getAttribute('data-slip-turn') === focused); if (again) again.focus({ preventScroll: true }); }
+
+    const turn = r.turns.indexOf(t);
+    $('slip-title').textContent = t.label + ', lap by lap';
+    $('slip-title').hidden = $('slip-laps-scroll').hidden = !have.length;
+    $('slip-laps').replaceChildren(head('Lap'), h('tbody', null, ...laps.map(({ l, corners }) => h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
+      ...(!corners ? [h('td', { colspan: A.SLIP_KINDS.length, class: 'slip-none', text: stale(l.session) ? 'Import again' : 'No wheel speed data' })] : A.SLIP_KINDS.map((k) => {
+        const c = (corners[turn] || {})[k];
+        return h('td', { text: !c ? '—' : secs(c.seconds) + (c.wheel ? ' ' + c.wheel : (c.worst >= 90 ? ', spun ' : ', ') + Math.round(c.worst) + '°') });
+      }))))));
+    $('slip-note').textContent = !have.length ? '' : 'Every complete lap, ticked or not. An event counts for the first corner whose exit comes after it starts. Each cell gives the laps it happened on, then the wheel that did it longest and the time in all. Thresholds are in Definitions.';
   }
 
   /* ---------- downshifts into one corner, on every lap of the track and car ---------- */
@@ -1713,7 +1851,7 @@
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };
     for (const [id, value] of [['sort-corner', 'corner'], ['sort-lap', 'lap']]) $(id).onchange = () => { prefs.cornerSort = value; savePrefs(); renderCorners(); };
     $('how').ontoggle = () => { if (!!prefs.howOpen !== $('how').open) { prefs.howOpen = $('how').open; savePrefs(); } };
-    for (const key of ['gear', 'steer', 'g', 'grip', 'line']) $('show-' + key).onchange = (e) => { prefs.show = Object.assign({}, prefs.show, { [key]: e.target.checked }); savePrefs(); drawTraces(); };
+    for (const key of SHOW) $('show-' + key).onchange = (e) => { prefs.show = Object.assign({}, prefs.show, { [key]: e.target.checked }); savePrefs(); drawTraces(); };
     $('add-lap').onchange = (e) => addSlot(e.target.value);
     $('quickest').onclick = () => setSlots(model.byTime.filter((l) => l.id !== view.a && l.id !== view.b).slice(0, 3).map((l) => l.id).concat([null, null, null]).slice(0, 3));
     $('clear-laps').onclick = () => setSlots([null, null, null]);

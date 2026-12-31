@@ -7,15 +7,17 @@
   const CHANNELS = ['SessionTime', 'SessionTick', 'SessionNum', 'Lap', 'LapDistPct', 'Speed', 'ThrottleRaw', 'Throttle', 'Brake',
     'SteeringWheelAngle', 'Gear', 'YawRate', 'Yaw', 'Lat', 'Lon', 'FuelLevel', 'TrackTemp', 'TrackTempCrew', 'AirTemp',
     'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface',
-    'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch', 'LatAccel', 'LongAccel'];
+    'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch', 'LatAccel', 'LongAccel',
+    'LFspeed', 'RFspeed', 'LRspeed', 'RRspeed', 'VelocityX', 'VelocityY'];
 
   /* Raise DATA_VERSION whenever the parser stores something new in a session, say here what it added, and name it in
    * missingData (analysis.js). Sessions stored with a lower number, or none, are marked in the app to be imported again.
    *   none: lap samples; added over time without a number: position (lines across sessions), incomplete laps,
    *         the surface under the car (track edges)
    *   1: the number itself
-   *   2: G-forces (LatAccel, LongAccel) */
-  const DATA_VERSION = 2;
+   *   2: G-forces (LatAccel, LongAccel)
+   *   3: wheel speeds and the car's velocity in its own frame, for locks and slides */
+  const DATA_VERSION = 3;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -162,7 +164,11 @@
     const T = ch.SessionTime, V = ch.Speed, m = b - a + 1;
     const s = { t: new Float64Array(m), d: new Float64Array(m), speed: new Float32Array(m), thr: new Float32Array(m), brk: new Float32Array(m),
       steer: ch.SteeringWheelAngle ? new Float32Array(m) : null, gear: ch.Gear ? new Int8Array(m) : null, yaw: new Float32Array(m),
-      x: new Float64Array(m), y: new Float64Array(m), mat: null, kerb: null, gLat: null, gLon: null };
+      x: new Float64Array(m), y: new Float64Array(m), mat: null, kerb: null, gLat: null, gLon: null, wheels: null, vx: null, vy: null };
+    /* wheel speeds LF, RF, LR, RR and velocity forwards and sideways, in cm/s: fine enough, and small to store */
+    const wheels = ['LF', 'RF', 'LR', 'RR'].map((w) => ch[w + 'speed']);
+    if (wheels.every(Boolean)) s.wheels = wheels.map(() => new Int16Array(m));
+    if (ch.VelocityX && ch.VelocityY) { s.vx = new Int16Array(m); s.vy = new Int16Array(m); }
     /* accelerometer readings in g, gravity's share on slopes and banking included: left and speeding up are positive */
     if (ch.LatAccel && ch.LongAccel) { s.gLat = new Float32Array(m); s.gLon = new Float32Array(m); }
     /* what is under the car, for the track edges: the material, plus 64 while off track; -1 pit or not in the world */
@@ -181,6 +187,8 @@
       if (s.steer) s.steer[k] = ch.SteeringWheelAngle[i];
       if (s.gLat) { s.gLat[k] = ch.LatAccel[i] / 9.80665; s.gLon[k] = ch.LongAccel[i] / 9.80665; }
       if (s.gear) s.gear[k] = ch.Gear[i];
+      if (s.wheels) for (let w = 0; w < 4; w++) s.wheels[w][k] = cms(wheels[w][i]);
+      if (s.vx) { s.vx[k] = cms(ch.VelocityX[i]); s.vy[k] = cms(ch.VelocityY[i]); }
       if (s.mat) s.mat[k] = surf[i] < 0 || surf[i] === 1 || surf[i] === 2 || onPit(ch, i) ? -1 : Math.max(0, Math.min(63, material[i])) + (surf[i] === 0 ? 64 : 0);
       if (s.kerb) s.kerb[k] = (rumble[0][i] > 0 || rumble[1][i] > 0 ? 1 : 0) + (rumble[2][i] > 0 || rumble[3][i] > 0 ? 2 : 0);
       if (ch.YawRate) s.yaw[k] = ch.YawRate[i];
@@ -205,6 +213,7 @@
     return s;
   }
 
+  const cms = (v) => Math.max(-32768, Math.min(32767, Math.round(v * 100)));
   const onPit = (ch, i) => (ch.OnPitRoad ? !!ch.OnPitRoad[i] : !!ch.PlayerTrackSurface && (ch.PlayerTrackSurface[i] === 1 || ch.PlayerTrackSurface[i] === 2));
   function crossingTime(ch, i) {
     const a = 1 - ch.LapDistPct[i], b = ch.LapDistPct[i + 1], T = ch.SessionTime;
@@ -379,7 +388,7 @@
         const session = await parse(data, { name, onProgress: progress });
         session.fileName = name;
         const buffers = [];
-        if (transfer) for (const l of [...session.laps, ...session.partials]) for (const a of Object.values(l.s)) if (a) buffers.push(a.buffer);
+        if (transfer) for (const l of [...session.laps, ...session.partials]) for (const a of Object.values(l.s).flat()) if (a) buffers.push(a.buffer);
         emit({ type: 'session', i, session }, buffers);
       } catch (e) {
         emit({ type: 'fail', i, message: message(e) });

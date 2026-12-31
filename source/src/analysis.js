@@ -1284,6 +1284,115 @@
     return worst;
   }
 
+  /* ---------- locks, wheelspin and slides ---------- */
+  /* Judgement values, the same for every car */
+  const SLIP = {
+    half: 0.75, /* m, half a typical track width: the inside wheels roll less far in a bend, the outside ones further */
+    rear: 1.2, /* m from the middle of the car back to the rear axle, where the body angle is read */
+    lock: -0.15, stopped: -0.5, spin: 0.1, /* wheel speed against rolling speed, as a share: locking, nearly stopped, spinning */
+    brake: 5, throttle: 20, /* %, pedal needed to call it a lock or wheelspin */
+    angle: 8, angleSpeed: 40, /* degrees and km/h for a slide */
+    wheelSpeed: 30, vx: 5, spun: 20, /* km/h, m/s forwards and degrees: outside these, wheel speeds say nothing */
+    min: 0.1, join: 0.1 /* s: the shortest event, and the longest gap inside one */
+  };
+  const WHEELS = ['LF', 'RF', 'LR', 'RR'], SLIP_KINDS = ['front lock', 'rear lock', 'spin', 'slide'];
+  /* a lap's events in order of where they start: {kind, from, to, at (m, at the worst), seconds, wheels (most time first),
+   * each (seconds per wheel), worst (slip as a share, or degrees for a slide)}. An event belongs to the lap it starts in.
+   * Null without wheel speeds and velocity: that is not the same as none */
+  const slipCache = new WeakMap();
+  function slipEvents(lap) {
+    const s = lap.s;
+    if (!s.wheels || !s.vx || !s.vy) return null;
+    let out = slipCache.get(s);
+    if (out) return out;
+    const m = s.d.length, dt = m > 1 ? (s.t[m - 1] - s.t[0]) / (m - 1) : 0;
+    /* per kind: how bad each sample is, 0 where it isn't happening, and which wheels (bits) */
+    const bad = SLIP_KINDS.map(() => new Float64Array(m)), who = SLIP_KINDS.map(() => new Uint8Array(m));
+    for (let i = 0; i < m; i++) {
+      /* off track (64 and up), in the pits or out of the world (-1) */
+      if (s.mat && (s.mat[i] < 0 || s.mat[i] >= 64)) continue;
+      const speed = s.speed[i] * 3.6, vx = s.vx[i] / 100, yaw = s.yaw[i], brake = s.brk[i] * 100;
+      const angle = Math.abs(Math.atan2(s.vy[i] / 100 - yaw * SLIP.rear, vx)) * 180 / Math.PI;
+      if (angle > SLIP.angle && speed >= SLIP.angleSpeed) bad[3][i] = angle;
+      if (speed < SLIP.wheelSpeed || !(vx > SLIP.vx) || !(angle < SLIP.spun)) continue;
+      const braking = brake > SLIP.brake, driving = !braking && s.thr[i] * 100 > SLIP.throttle;
+      if (!braking && !driving) continue;
+      for (let w = 0; w < 4; w++) {
+        const rolling = vx + (w % 2 ? 1 : -1) * yaw * SLIP.half;
+        if (!(rolling > 0)) continue;
+        const slip = s.wheels[w][i] / 100 / rolling - 1;
+        const k = braking && slip < SLIP.lock ? w >> 1 : driving && slip > SLIP.spin ? 2 : -1;
+        if (k < 0) continue;
+        who[k][i] |= 1 << w;
+        bad[k][i] = Math.max(bad[k][i], Math.abs(slip));
+      }
+    }
+    out = [];
+    SLIP_KINDS.forEach((kind, k) => {
+      const joined = [];
+      for (const [a, b] of runs((i) => bad[k][i] > 0, 0, m)) {
+        const p = joined[joined.length - 1];
+        if (p && s.t[a] - s.t[p[1] - 1] - dt <= SLIP.join + 1e-6) p[1] = b; else joined.push([a, b]);
+      }
+      for (const [a, b] of joined) {
+        const seconds = s.t[b - 1] - s.t[a] + dt;
+        if (seconds < SLIP.min - 1e-6 || a < lap.n0 || a > lap.n1) continue;
+        let at = a;
+        const each = [0, 0, 0, 0];
+        for (let i = a; i < b; i++) {
+          if (bad[k][i] > bad[k][at]) at = i;
+          for (let w = 0; w < 4; w++) if (who[k][i] & (1 << w)) each[w] += dt;
+        }
+        out.push({ kind, from: s.d[a], to: s.d[b - 1], at: s.d[at], seconds, each,
+          wheels: [0, 1, 2, 3].filter((w) => each[w]).sort((p, q) => each[q] - each[p]).map((w) => WHEELS[w]),
+          worst: kind.endsWith('lock') ? -bad[k][at] : bad[k][at] });
+      }
+    });
+    out.sort((p, q) => p.from - q.from);
+    slipCache.set(s, out);
+    return out;
+  }
+  const mostWheel = (each) => { const top = Math.max(...each); return top > 0 ? WHEELS[each.indexOf(top)] : null; };
+  /* one lap's events by corner, each under the first whose exit comes after its start: per turn null, or per kind
+   * {seconds, each, wheel, worst} */
+  function slipCorners(events, turns, L) {
+    const out = turns.map(() => null);
+    for (const e of events) {
+      const i = cornerAfter(e.from, turns, L);
+      if (i < 0) continue;
+      const corner = out[i] || (out[i] = {});
+      const c = corner[e.kind] || (corner[e.kind] = { seconds: 0, each: [0, 0, 0, 0], wheel: null, worst: 0 });
+      c.seconds += e.seconds;
+      e.each.forEach((v, w) => { c.each[w] += v; });
+      c.wheel = mostWheel(c.each);
+      if (Math.abs(e.worst) > Math.abs(c.worst)) c.worst = e.worst;
+    }
+    return out;
+  }
+  /* over several laps' slipCorners: per turn null, or per kind {laps (how many had it), seconds, wheel (most time)} */
+  function slipOverview(perLap, turns) {
+    return turns.map((t, i) => {
+      let any = null;
+      for (const lap of perLap) for (const [kind, c] of Object.entries(lap[i] || {})) {
+        any = any || {};
+        const o = any[kind] || (any[kind] = { laps: 0, seconds: 0, each: [0, 0, 0, 0], wheel: null });
+        o.laps++; o.seconds += c.seconds;
+        c.each.forEach((v, w) => { o.each[w] += v; });
+        o.wheel = mostWheel(o.each);
+      }
+      return any;
+    });
+  }
+  /* the corner with the most front locking, if it happened on at least 3 laps and a third of them: {turn (index), laps,
+   * seconds, wheel, inside (the wheel is the front one on the inside of that bend)} */
+  function slipLead(overview, turns, laps) {
+    let best = -1;
+    overview.forEach((o, i) => { if (o && o['front lock'] && (best < 0 || o['front lock'].seconds > overview[best]['front lock'].seconds)) best = i; });
+    const f = best < 0 ? null : overview[best]['front lock'];
+    if (!f || f.laps < 3 || f.laps * 3 < laps) return null;
+    return { turn: best, laps: f.laps, seconds: f.seconds, wheel: f.wheel, inside: f.wheel === turns[best].dir + 'F' };
+  }
+
   /* ---------- the same recording again ---------- */
   /* how much of a recording a session holds: its complete laps, then the samples of its laps and incomplete laps */
   function holds(session, partials) {
@@ -1305,11 +1414,13 @@
     if (laps.length && !laps.some((l) => l.s.mat)) out.push('track edges');
     if (s.hasLatLon && !s.origin) out.push('line comparison across sessions');
     if (!s.partials) out.push('incomplete laps');
+    /* before the G-forces: at the end of the list, its own "and" would run into the sentence's */
+    if (laps.length && !laps.some((l) => l.s.wheels && l.s.vx)) out.push('locks and slides');
     if (laps.length && !laps.some((l) => l.s.gLat)) out.push(...(laps.some((l) => l.s.gear) ? ['G-forces', 'downshift checks'] : ['G-forces']));
     return out;
   }
 
-  const Analysis = { GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
