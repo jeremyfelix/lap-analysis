@@ -3,7 +3,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { parse } = require('../src/ibt.js');
 const A = require('../src/analysis.js');
-const { makeIbt, TRACKS } = require('./make-ibt.js');
+const { makeIbt, TRACKS, arc } = require('./make-ibt.js');
 
 const load = async (layout, opts) => parse(new Blob([makeIbt(layout, opts).buffer]));
 function analyse(s, extra) {
@@ -80,4 +80,77 @@ test('an incomplete lap has a corner time only if it covers both gates', async (
     if (t.gate[0] >= 0 && t.gate[1] <= p.to) { some++; assert.ok(Math.abs(m.times[t.name] - whole.r.perLap['2'].times[t.name]) < 1e-9); } else if (t.gate[1] > p.to) { none++; assert.equal(m.times[t.name], null); }
   }
   assert.ok(some && none);
+});
+
+/* ---------- which corner a braking zone belongs to ---------- */
+/* a 50 degree bend, 100 m, then a slower one: brake, accelerate, brake again */
+const FIRST = arc(50, 40), SECOND = arc(-70, 20), REST = [[350, 0], arc(180, 60), [500, 0], arc(200, 60)];
+const PAIR = [[500, 0], FIRST, [100, 0], SECOND, ...REST];
+const metres = (layout) => layout.reduce((a, [len]) => a + Math.round(len), 0);
+/* lap k goes on the brakes SHIFT[k] m before the others (later if negative) */
+const SHIFT = [0, 8, -6, 15];
+const shifted = (onsets) => (row, o) => {
+  for (const b of onsets) {
+    /* the lap whose braking this is: it may begin the other side of the line */
+    const n = Math.round((o.s - b) / o.L), before = n * o.L + b - o.s, k = SHIFT[b > o.L - 60 ? n + 1 : n] || 0;
+    if (before > 0 && before <= k) Object.assign(row, { Brake: 0.6, Throttle: 0, ThrottleRaw: 0 });
+    if (before <= 0 && before > k) row.Brake = 0;
+  }
+};
+/* every lap has its own brake point and board for both corners of the pair, whichever lap is the reference */
+async function checkPair(layout) {
+  const plain = analyse(await load(layout, { laps: 1 }));
+  const pair = (r) => ['L', 'R'].map((dir, i) => r.turns.find((t) => t.dir === dir && Math.abs(t.heading - [50, 70][i]) < 6));
+  const onsets = pair(plain.r).map((t) => plain.r.perLap['0'].turns[t.name].brake_onset_m);
+  assert.ok(onsets.every((v) => v !== null), 'both braked: ' + onsets);
+  const s = await load(layout, { laps: 4, mutate: shifted(onsets) });
+  assert.equal(s.laps.length, 4);
+  for (let ref = 0; ref < 4; ref++) {
+    const x = analyse(s, { refId: String(ref) });
+    pair(x.r).forEach((t, i) => {
+      for (let k = 0; k < 4; k++) {
+        const m = x.r.perLap[String(k)].turns[t.name], want = (((onsets[i] - SHIFT[k]) % x.L) + x.L) % x.L, say = t.name + ' lap ' + k + ' ref ' + ref + ': ';
+        assert.ok(m.brake_onset_m !== null && Math.abs(m.brake_onset_m - want) < 2.5, say + m.brake_onset_m + ' not ' + want);
+        assert.ok(m.brake_release_m !== null && m.peak_brake_pct > 90 && m.brake_applications === 1, say + m.brake_release_m + ' ' + m.peak_brake_pct);
+        assert.ok(Math.abs(A.brakeBoard(t, m, x.L) - ((((t.board.m - want) % x.L) + 1.5 * x.L) % x.L - x.L / 2)) < 2.5, say + 'board ' + A.brakeBoard(t, m, x.L));
+      }
+    });
+    const bw = x.r.turns.filter((t) => t.bw);
+    for (const p of bw) for (const q of bw) if (p !== q) assert.ok([-x.L, 0, x.L].every((by) => p.bw[0] >= q.bw[1] + by || p.bw[1] <= q.bw[0] + by), 'ref ' + ref + ' ' + p.name + ' ' + p.bw + ' ' + q.name + ' ' + q.bw);
+    tiled(x.r, x.L);
+  }
+}
+
+test('a slower corner soon after another: each has its own braking, on every lap', async () => {
+  await checkPair(PAIR);
+});
+
+test('the same pair either side of the start/finish line', async () => {
+  const L = metres(PAIR);
+  /* the line 50 m and then 80 m into the straight between the two */
+  for (const after of [50, 20]) {
+    const layout = [[after, 0], SECOND, ...REST, [500, 0], FIRST, [100 - after, 0]];
+    assert.equal(metres(layout), L);
+    await checkPair(layout);
+  }
+});
+
+test('a kink in the middle of one braking zone leaves the braking to the slower corner, released over it or not', async () => {
+  const layout = [[500, 0], arc(-20, 150), [30, 0], arc(90, 20), [300, 0], arc(75, 60), [300, 0], arc(180, 60)];
+  const release = (row, o) => { if (o.s % o.L > 500 && o.s % o.L < 520) row.Brake = 0; };
+  for (const mutate of [undefined, release]) {
+    const x = analyse(await load(layout, { mutate }));
+    const [kink, hairpin] = x.r.turns, m = x.r.perLap[x.r.refId].turns;
+    assert.ok(kink.heading < 20 && hairpin.heading > 80);
+    assert.equal(m[kink.name].brake_onset_m, null);
+    assert.ok(m[hairpin.name].brake_onset_m < kink.apex, String(m[hairpin.name].brake_onset_m));
+  }
+});
+
+test('two dabs before one corner, the car picking up speed between them, both belong to it', async () => {
+  const layout = [[500, 0], arc(180, 30), [500, 0], arc(180, 30)];
+  const dab = (row, o) => { const at = o.s % o.L; if (at > 340 && at < 355) Object.assign(row, { Brake: 0.3, Throttle: 0, ThrottleRaw: 0 }); if (at > 340 && at < 370) row.Speed -= 6; };
+  const x = analyse(await load(layout, { mutate: dab }));
+  const t = x.r.turns[0], m = x.r.perLap[x.r.refId].turns[t.name];
+  assert.ok(t.bw[0] < 345 && m.brake_short_taps === 0 && m.brake_applications === 2 && m.brake_onset_m > 370, t.bw + ' ' + JSON.stringify(m));
 });

@@ -89,6 +89,8 @@ with sync_playwright() as p:
     plot_text = lambda: pg.eval_on_selector('.sf-plot', 'e => e.textContent')
     paint = lambda: pg.eval_on_selector_all('.map-paint', 'e => e.map(x => x.style.stroke)')
     line_note = lambda: text('#line-note')
+    # textContent, so the explanation reads the same with its section closed
+    how = lambda: pg.text_content('#how-map')
     rows = lambda sel: [[c.strip() for c in r] for r in pg.eval_on_selector_all(sel + ' tbody tr', 'e => e.map(r => [...r.cells].map(c => c.textContent))')]
     overflow = lambda: pg.evaluate('document.documentElement.scrollWidth - innerWidth')
     hover = lambda sel, fx: (pg.locator(sel).scroll_into_view_if_needed(), pg.mouse.move(*(lambda b: (b['x'] + b['width'] * fx, b['y'] + min(150, b['height'] / 2)))(pg.locator(sel).bounding_box())))
@@ -99,10 +101,10 @@ with sync_playwright() as p:
 
     # racing lines: one session
     check('Line B − A (m), + = B further left' in plot_text(), 'line panel')
-    check('Zoom to a corner or segment' in line_note() and pg.locator('.sf-line').count() == 0, 'no second map for the whole lap')
+    check('Zoom to a corner or segment' in how() and line_note() == '' and pg.locator('.sf-line').count() == 0, 'no second map for the whole lap')
     pick('#zoom', 'C1')
     check(pg.locator('.sf-line .lap-line').count() == 2 and pg.locator('.sf-line .tick').count() >= 2, 'two lines with brake ticks')
-    check('brakes went on' in line_note() and pg.locator('.sf-line text').text_content().endswith(' m'), 'note and scale bar')
+    check('brakes went on' in how() and pg.locator('.sf-line text').text_content().endswith(' m'), 'note and scale bar')
     check(pg.eval_on_selector_all('.sf-line .lap-line', 'e => e.map(x => x.style.stroke)') == ['var(--s0)', 'var(--s1)'], 'lap colours')
     check(not pg.locator('.sf-line .marker').first.is_visible(), 'no markers without a crosshair')
     hover('.sf-plot', .5)
@@ -366,9 +368,9 @@ with sync_playwright() as p:
     # the marker, the note and the tooltip
     pg.locator('.lap', has_text='lap 3').locator('input').check()
     pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('16:00 lap 3')))
-    check(pg.locator('.sf-plot .shift-mark').count() == 1 and 'turning and braking' in line_note(), 'marker and its note')
+    check(pg.locator('.sf-plot .shift-mark').count() == 1 and 'turning and braking' in how(), 'marker and its note')
     pg.select_option('#zoom', 'turn:C1')
-    check(pg.locator('.sf-plot .shift-mark').count() == 0 and 'turning and braking' not in line_note(), 'no note with no marker in view')
+    check(pg.locator('.sf-plot .shift-mark').count() == 0 and 'turning and braking' not in how(), 'no note with no marker in view')
     pg.select_option('#zoom', 'turn:C5'); hover('.sf-plot', .45)
     tip = text('.sf-tip')
     values = tip.split('Gear ')[1].split()[:2]
@@ -433,10 +435,10 @@ with sync_playwright() as p:
         load(); add('edge-mid')
         pick('#zoom', 'C1')
         check(pg.locator('.sf-line .edge').count() == 2 and pg.eval_on_selector_all('.sf-line .edge', 'e => e.every(x => !x.getAttribute("d"))'), f'{label}: nothing met, nothing drawn')
-        check('No lap has touched' in line_note() and 'left white line' in line_note(), 'note says how to fill them')
+        check('no lap has touched' in line_note() and 'left white line' in how(), 'note says how to fill them')
         add('edge-left', 'edge-right'); pick('#lapA', '18:00 lap 1'); pick('#lapB', '18:00 lap 2'); pick('#zoom', 'C1')
         check(pg.eval_on_selector_all('.sf-line .edge', 'e => e.every(x => x.getAttribute("d").length > 100 && !x.getAttribute("d").includes("NaN"))'), 'both edges drawn from laps of the other sessions')
-        check('plain bands are track edges' in line_note() and 'aren’t in the files' not in line_note(), 'note')
+        check('plain bands are track edges' in how() and line_note() == '', 'note')
         check(pg.eval_on_selector('.sf-line', 'e => [...e.querySelectorAll("path")].findIndex(x => x.classList.contains("edge")) < [...e.querySelectorAll("path")].findIndex(x => x.classList.contains("lap-line"))'), 'under the lap lines')
         pg.locator('.sf-mapcol').screenshot(path=SHOTS / f'edges-{label}.png')
 

@@ -52,7 +52,7 @@ with sync_playwright() as p:
         check('Lap A' in pg.locator('.sf-gg').get_attribute('aria-label') or 'lap' in pg.locator('.sf-gg').get_attribute('aria-label'), 'the diagram has a name')
         text = pg.inner_text('.gg-table')
         check(all(k in text for k in ('Peak lateral left', 'Peak lateral right', 'Peak braking', 'Braking and turning')), 'and a text summary')
-        check('not the tyre' in pg.inner_text('#g-note') and '0.15 s' in pg.inner_text('#g-note'), 'the note says what the limit is')
+        check('not the tyre' in pg.text_content('#how-g') and '0.15 s' in pg.text_content('#how-g'), 'the note says what the limit is')
         head = pg.inner_text('#corners-table thead')
         check('Grip used (%)' in head and 'Peak lateral g' in head, 'corner table columns')
         check('Grip used (%)' in pg.inner_text('#pair-corners'), 'pair table too')

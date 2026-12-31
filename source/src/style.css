@@ -10,6 +10,8 @@ h2{margin:0 0 8px;font-size:16px;font-weight:600}
 h3{margin:12px 0 4px;font-size:13px;font-weight:600}
 .lead{margin:4px 0 0}.lead b{font-weight:600;font-variant-numeric:tabular-nums}
 .note{margin:8px 0 0;color:var(--muted);font-size:12px}
+#line-note:empty,#g-note:empty,#how-map:empty,#how-g:empty{display:none}
+.how{margin-top:8px}.how summary{font-weight:400;font-size:12px}
 .muted{color:var(--muted)}.small{font-size:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
 button,select,input[type=text],input[type=number]{font:inherit;color:var(--fg);background:var(--panel);border:1px solid var(--line);border-radius:6px;padding:6px 10px}
@@ -80,6 +82,7 @@ details[open]>summary .when-closed{display:none}
 .sf-line .lap-line.extra,.sf-big .lap-line.extra{stroke-width:1.6px}
 .sf-gg .gg-path{fill:none;stroke-width:1px;stroke-opacity:.7}.sf-gg .gg-at text,.sf-big .mv-mark text{fill:var(--fg);font-weight:600;stroke:var(--panel);stroke-width:3px;paint-order:stroke}
 .sf-tip.sf-strip{position:sticky;top:0;pointer-events:auto;box-sizing:border-box;overflow:auto;box-shadow:0 3px 8px rgba(0,0,0,.2);font-size:11px;line-height:16px}
+.sf-tip.sf-strip.idle{position:static;display:flex;align-items:center;justify-content:center;border-color:transparent;box-shadow:none;background:none;color:var(--muted);white-space:normal;pointer-events:none}
 .sf-strip table{width:100%}.sf-tip.sf-strip th,.sf-tip.sf-strip td{padding:0 0 0 3px}.sf-tip.sf-strip th:first-child{padding:0 2px}
 #mv-read table.by-lap{font-size:11px}#mv-read table.by-lap th,#mv-read table.by-lap td{padding:0 0 0 3px}#mv-read table.by-lap th:first-child{padding:0 2px}
 .sf-svg .shift-mark{stroke:var(--fg);stroke-width:1.5px}

@@ -629,12 +629,15 @@
       return (axis ? f.y[j] + o * f.ny[j] - back.y : f.x[j] + o * f.nx[j] - back.x);
     })));
   }
-  function edgeNote(edges) {
+  /* why there are no edges to draw, else nothing */
+  function edgeGap(edges) {
     if (!edges || !edges.E) return 'No track edges: ' + (model.list.some(stale) ? 'some of these sessions were imported by an older version of the app. Import the files again to see them.'
       : 'these recordings don’t hold the surface under the car.');
-    const some = edges.E.coverage.left || edges.E.coverage.right;
-    return (some ? 'The plain bands are track edges, measured where your laps ran over the painted line or put a wheel on a kerb, to about 0.3 m. A gap means no lap has touched the edge there.' : 'No lap has touched a painted line or kerb, so no track edges are measured yet.')
-      + ' To fill gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it: incomplete laps and other cars count.';
+    return edges.E.coverage.left || edges.E.coverage.right ? '' : 'No track edges yet: no lap has touched a painted line or kerb.';
+  }
+  function edgeHelp(edges) {
+    return (edges.E.coverage.left || edges.E.coverage.right ? ' The plain bands are track edges; a gap means no lap has touched the edge there.' : '')
+      + ' To fill gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it.';
   }
 
   /* ---------- the enlarged map ---------- */
@@ -760,7 +763,7 @@
     };
   }
 
-  let hideCross = null;
+  let hideCross = null, touched = false;
   function drawTraces() {
     const el = $('traces');
     if (!model || !(model.result || model.bare)) return;
@@ -866,8 +869,11 @@
     const gap = none[0] && none[1] ? 'Neither lap has any data in this range. ' : none[0] ? 'Lap A has no data in this range. ' : none[1] ? 'Lap B has no data in this range. '
       : idx.every((i) => Number.isNaN(Q.grid.t[i] - P.grid.t[i])) ? 'The two laps don’t cover any of the same ground here. '
         : [A0, B0].some((l) => l.partial) ? 'Gaps are ground an incomplete lap didn’t cover. ' : '';
-    $('line-note').textContent = gap + (extra ? 'The coloured map compares A and B only. ' + (shift && sets.some((s) => !s.shift) ? 'A lap without a position that can be matched to A’s has no line here. ' : '') : '') + (why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). ' + (extra ? 'Other laps are dashed, without ticks. ' : '') + edgeNote(edges)
-      : r ? 'Zoom to a corner or segment to compare the two racing lines.' : 'Drag across a trace to zoom in and compare the two racing lines, or press Enlarge.'));
+    const unmatched = extra && shift && sets.some((s) => !s.shift) ? 'A lap without a position that can be matched to A’s has no line here. ' : '';
+    $('line-note').textContent = (gap + unmatched + (why || (zoomed ? edgeGap(edges) : ''))).trim();
+    /* how to read the map and the gear trace: under the G-G diagram, closed unless opened */
+    $('how-map').textContent = (extra ? 'The coloured map compares A and B only. ' : '') + (why ? '' : zoomed ? 'Second map: the racing lines. The arrow marks the start; a short tick is where a lap’s brakes went on (A to the left of travel, B to the right).' + (extra ? ' Other laps are dashed, without ticks.' : '') + (edges && edges.E ? edgeHelp(edges) : '')
+      : (r ? 'Zoom to a corner or segment' : 'Drag across a trace to zoom in') + ' to compare the racing lines' + (r ? '.' : ', or press Enlarge.'));
 
     /* stacked panels */
     const laps = sets.map((s) => s.l), gs = sets.map((s) => s.g);
@@ -924,7 +930,7 @@
       const [lo, hi] = d3.extent(series.flatMap((v) => v[0]));
       const low = lo === undefined ? 1 : lo, high = hi === undefined ? 1 : hi;
       const marks = laps.slice(0, 2).flatMap((l, j) => shiftsOf(l.lap).filter((v) => v.m >= x0 && v.m <= x1 && A.classifyShift(v, corneringLimit()) === 'turning-braking').map((v) => ({ m: v.m, to: v.to, j })));
-      if (marks.length) $('line-note').textContent += ' A dot on the gear trace marks a downshift made while turning and braking.';
+      if (marks.length) $('how-map').textContent += ' A dot on the gear trace marks a downshift made while turning and braking.';
       panels.push({ title: 'Gear', h: 66, dom: [low - 0.3, high + 0.3], tickValues: d3.range(low, high + 1), format: (v) => (v < 0 ? 'R' : v === 0 ? 'N' : String(v)), series, step: true, marks });
     }
     if (showing('steer') && hasSteer) panels.push({ title: 'Steering (°), + = left', h: 90, zero: true, ticks: 3, key: 'steer', scale: 1 });
@@ -984,7 +990,8 @@
     /* narrow screens: a strip of one height that stays above the traces; otherwise a box beside the crosshair */
     const rowsPerLap = narrow || extra;
     const tip = holder.insert('div', narrow ? 'svg' : null).attr('class', narrow ? 'sf-tip sf-strip' : 'sf-tip');
-    const idle = () => { if (narrow) tip.text('Touch or point at a trace to read the laps.'); else tip.style('display', 'none'); };
+    /* until then the strip's room holds only the hint, and stays where it is in the page */
+    const idle = () => { if (narrow) tip.classed('idle', true).text('Touch a trace to read the laps'); else tip.style('display', 'none'); };
     if (narrow) tip.style('height', (sets.length + 2) * 16 + 10 + 'px');
     idle();
     let current = null;
@@ -997,7 +1004,7 @@
       if (known(i)) dot.attr('cx', mx(X[i])).attr('cy', my(Y[i])).style('display', null); else dot.style('display', 'none');
       if (lines) lines.show(i);
       if (gg) gg.show(i);
-      tip.style('display', null).text('');
+      tip.classed('idle', false).style('display', null).text('');
       const lineText = offset && showing('line') ? 'Line B − A ' + (Number.isNaN(offset[i]) ? '—' : signed(offset[i], 1) + ' m') : '';
       tip.append('div').text(Math.round(d[i]) + ' m' + (extra ? '' : ' · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s') + (narrow && lineText ? ' · ' + lineText : '')));
       const table = tip.append('table');
@@ -1028,9 +1035,13 @@
       tip.style('left', left + 'px').style('top', Math.max(low, Math.min(high, y)) + 'px');
     };
     const nearest = (px) => Math.max(0, Math.min(d.length - 1, Math.round(x.invert(Math.max(m.l, Math.min(W - m.r, px))))));
-    let drag = null;
+    /* on a phone, lifting a finger, scrolling or tapping elsewhere keeps the reading; a swipe that scrolls the page puts back the one before it */
+    let drag = null, before = null;
+    const leave = () => { if (!(narrow && touched)) hide(); };
     const move = (ev) => {
       const [px, py] = d3.pointer(ev, svg.node());
+      /* a finger that has gone sideways was reading, not scrolling (a cancelled touch carries no position of its own) */
+      if (before && Math.abs(ev.clientX - before.x) >= 10) before = null;
       if (drag !== null && Math.abs(px - drag) > 6) {
         const a = Math.max(m.l, Math.min(drag, px)), b = Math.min(W - m.r, Math.max(drag, px));
         brush.attr('x', a).attr('width', Math.max(0, b - a)).style('display', null);
@@ -1043,6 +1054,8 @@
       return false;
     };
     svg.on('pointerdown', (ev) => {
+      touched = ev.pointerType === 'touch';
+      before = touched && current !== null ? { i: current, x: ev.clientX } : null;
       move(ev);
       if (ev.pointerType !== 'touch' && ev.button === 0) { drag = d3.pointer(ev, svg.node())[0]; svg.node().setPointerCapture(ev.pointerId); }
     }).on('pointermove', move)
@@ -1053,10 +1066,15 @@
         if (Math.abs(px - a) > 6) zoomTo(x.invert(Math.max(m.l, Math.min(a, px))), x.invert(Math.min(W - m.r, Math.max(a, px))));
       })
       .on('dblclick', () => { if (view.zoom !== 'all') setZoom('all'); })
-      .on('pointerleave', (ev) => { if (ev.pointerType === 'mouse' && drag === null) hide(); })
-      .on('pointercancel', () => { drag = null; brush.style('display', 'none'); hide(); })
-      .on('blur', hide)
+      .on('pointerleave', (ev) => { if (ev.pointerType === 'mouse' && drag === null) leave(); })
+      .on('pointercancel', (ev) => {
+        drag = null; brush.style('display', 'none');
+        if (!(narrow && ev.pointerType === 'touch')) return hide();
+        if (before) show(before.i, head + 180);
+      })
+      .on('blur', () => leave())
       .on('keydown', (ev) => {
+        touched = false;
         if (ev.key === 'Escape') { drag = null; brush.style('display', 'none'); return hide(); }
         if (ev.key === '0') return setZoom('all');
         if (ev.key === '+' || ev.key === '=' || ev.key === '-') {
@@ -1072,7 +1090,7 @@
         const by = (ev.shiftKey ? 10 : 1) * step * (ev.key === 'ArrowLeft' ? -1 : 1);
         show(current === null ? i0 : current + by, head + 120);
       });
-    hideCross = hide;
+    hideCross = leave;
     gg = drawGG(sets, i0, i1, (i) => show(i, head + 180));
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
   }
@@ -1091,9 +1109,9 @@
     const laps = sets.map((s) => s.l), gs = sets.map((s) => s.g), extra = sets.length > 2;
     const box = $('gg'), limits = gripLimits(), on = showing('g') || showing('grip');
     const why = sets.map((s, j) => (gs[j] ? '' : 'Lap ' + LETTERS[s.k] + ': ' + noG(s.l))).filter(Boolean);
-    $('g-note').textContent = !on ? '' : why.join(' ') + (gs.some(Boolean) ? (why.length ? ' ' : '') + 'G-forces are the car’s own readings, smoothed over 0.15 s. '
-      + (limits ? 'Grip used is measured against the most this car has shown on this track, not the tyre’s limit; gaps in its trace are where the car was neither braking nor cornering much.'
-        : 'There is no grip figure yet: it needs complete laps with G-force data.') : '');
+    $('g-note').textContent = !on ? '' : why.concat(gs.some(Boolean) && !limits ? 'There is no grip figure yet: it needs complete laps with G-force data.' : []).join(' ');
+    $('how-g').textContent = !on || !gs.some(Boolean) ? '' : 'G-forces are the car’s own readings, smoothed over 0.15 s.'
+      + (limits ? ' Grip used is measured against the most this car has shown on this track, not the tyre’s limit; its trace has gaps where the car was barely braking or cornering.' : '');
     $('gg-wrap').hidden = !showing('g') || !gs.some(Boolean);
     box.replaceChildren();
     if ($('gg-wrap').hidden) return null;
@@ -1149,8 +1167,8 @@
       if (best !== null) point(best);
     };
     svg.on('pointerdown', nearest).on('pointermove', nearest);
-    d3.select(box).append('p').attr('class', 'note').text('Dots are one per metre of ' + (view.zoom === 'all' ? 'the lap' : 'the zoomed stretch') + ' (A and B in their colours' + (extra ? '; other laps as dashed lines' : '') + ').'
-      + (at === null ? '' : ' The dashed outline is the grip limit at ' + Math.round(at * speedFactor()) + ' ' + speedUnit() + '; it has no top, as speeding up is limited by the engine.'));
+    d3.select(box).append('p').attr('class', 'note gg-key').text('One dot per metre of ' + (view.zoom === 'all' ? 'the lap' : 'the zoomed stretch') + (extra ? ' (other laps are dashed lines).' : '.')
+      + (at === null ? '' : ' Dashed outline: the grip limit at ' + Math.round(at * speedFactor()) + ' ' + speedUnit() + ', with no top as the engine limits speeding up.'));
     const sums = gs.slice(0, 2).map((g) => g && A.gripSummary(g, i0, i1));
     const row = (name, key, dp) => h('tr', null, h('th', { scope: 'row', text: name }), ...sums.map((s) => h('td', { text: num(s ? s[key] : null, dp) })));
     const table = h('table', { class: 'data gg-table' }, h('thead', null, h('tr', null, h('th', { scope: 'col', text: '' }), ...['A', 'B'].map((n, j) => h('th', { scope: 'col', title: laps[j].name }, h('span', { class: 'key key' + j }), 'Lap ' + n)))),
@@ -1266,7 +1284,7 @@
   }
 
   /* one sentence on where lap A or B leaves most grip unused against the quickest through this corner, if it is much */
-  const PHASE = { straight: 'braking before turn-in', trail: 'braking into the turn', mid: 'between brake release and throttle' };
+  const PHASE = { straight: 'braking before turn-in', trail: 'braking into the turn', mid: 'off the brakes and not yet back on the throttle' };
   function shortfall(t, quickest) {
     if (!quickest) return '';
     const info = (l) => { const g = cornerGripOf(l, t); return g && g.use ? { P: l.prep, m: metricsOf(l).turns[t.name], use: g.use, time: cornerTime(l, t) } : null; };
@@ -1694,6 +1712,7 @@
     $('reset-zoom').onclick = () => setZoom('all');
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };
     for (const [id, value] of [['sort-corner', 'corner'], ['sort-lap', 'lap']]) $(id).onchange = () => { prefs.cornerSort = value; savePrefs(); renderCorners(); };
+    $('how').ontoggle = () => { if (!!prefs.howOpen !== $('how').open) { prefs.howOpen = $('how').open; savePrefs(); } };
     for (const key of ['gear', 'steer', 'g', 'grip', 'line']) $('show-' + key).onchange = (e) => { prefs.show = Object.assign({}, prefs.show, { [key]: e.target.checked }); savePrefs(); drawTraces(); };
     $('add-lap').onchange = (e) => addSlot(e.target.value);
     $('quickest').onclick = () => setSlots(model.byTime.filter((l) => l.id !== view.a && l.id !== view.b).slice(0, 3).map((l) => l.id).concat([null, null, null]).slice(0, 3));
@@ -1748,6 +1767,7 @@
   async function start() {
     store = await window.Store.open(() => { $('storage-warn').hidden = false; });
     Object.assign(prefs, (await store.prefs()) || {});
+    $('how').open = !!prefs.howOpen;
     for (const s of await store.sessions()) sessions.set(s.id, s);
     wire();
     $('nav').open = matchMedia('(min-width: 1120px)').matches;

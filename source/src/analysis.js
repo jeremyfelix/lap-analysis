@@ -285,6 +285,42 @@
     for (let i = 0; i < n; i++) if (weight[i] > 0) curv[i] += weight[i] * (path[i] - c[i]);
     return { curv, slid: Array.from(weight, (w) => w === 1) };
   }
+  /* The reference lap's braking zones in lap order, {o: where it starts, end}. Applications belong to one zone unless
+   * the car got going again between them: it picked up REGAIN km/h on the slowest it had been since the brakes came off. */
+  const REGAIN = 3;
+  function brakeGroups(ref) {
+    const L = ref.L, { d, brk } = ref.raw, wrap = (m) => ((m % L) + L) % L;
+    const found = [];
+    for (const [a, b] of ref.brakeRuns()) {
+      /* the recording either side of the lap holds other laps' braking */
+      if (b - a < 6 || d[a] >= L || d[b - 1] < 0) continue;
+      let peak = 0; for (let i = a; i < b; i++) peak = Math.max(peak, brk[i]);
+      if (peak < 10) continue;
+      const o = wrap(d[a]);
+      found.push({ o, end: o + d[b - 1] - d[a] });
+    }
+    found.sort((p, q) => p.o - q.o);
+    const together = (g, o) => {
+      if (o <= g.end) return true;
+      for (let m = Math.round(g.end), low = Infinity; m <= o; m++) {
+        const v = ref.val('speed', Math.round(wrap(m)));
+        if (v - low >= REGAIN) return false;
+        low = Math.min(low, v);
+      }
+      return true;
+    };
+    const groups = [];
+    for (const z of found) {
+      const g = groups[groups.length - 1];
+      if (g && together(g, z.o)) g.end = Math.max(g.end, z.end); else groups.push(z);
+    }
+    /* the last one may run on into the first, across the line */
+    if (groups.length > 1) {
+      const last = groups[groups.length - 1], first = groups[0];
+      if (together(last, first.o + L)) { last.end = Math.max(last.end, first.end + L); groups.shift(); }
+    }
+    return groups;
+  }
   /* gps: the reference lap's x and y are positions, not a path worked out from the yaw rate itself */
   function detectCorners(ref, gps) {
     const L = ref.L, N = Math.max(8, ref.D.length - 1);
@@ -346,29 +382,31 @@
     function shiftCorner(q, by) { return Object.assign({}, q, { s: q.s + by, e: q.e + by, apex: q.apex + by, ref: q }); }
 
     /* which corner does each braking zone of the reference lap belong to */
-    const { raw } = ref, on = new Array(n).fill(null);
-    for (const [a, b] of ref.brakeRuns()) {
-      if (b - a < 6) continue;
-      let peak = 0; for (let i = a; i < b; i++) peak = Math.max(peak, raw.brk[i]);
-      if (peak < 10) continue;
-      const o = raw.d[a], end = raw.d[b - 1];
-      let pick = -1, slow = Infinity;
-      for (let i = 0; i < n; i++) {
-        for (const shift of [-L, 0, L]) {
-          const ap = corners[i].apex + shift;
-          if (ap >= o && ap <= end + 180) { const v = ref.val('speed', Math.round(corners[i].apex)); if (v < slow) { slow = v; pick = i; } }
-        }
-      }
+    const on = new Array(n).fill(null), groups = brakeGroups(ref);
+    groups.forEach((g, k) => {
+      const next = groups[(k + 1) % groups.length].o + (k === groups.length - 1 ? L : 0);
+      /* the slowest corner with its apex in [from, to], round the lap too */
+      const slowest = (from, to) => {
+        let pick = -1, slow = Infinity;
+        corners.forEach((q, i) => {
+          const v = ref.val('speed', Math.round(q.apex));
+          if (v < slow && [-L, 0, L].some((shift) => q.apex + shift >= from && q.apex + shift <= to)) { slow = v; pick = i; }
+        });
+        return pick;
+      };
+      /* a corner reached only after the brakes have gone on again counts only if there is no nearer one: two dabs before one corner */
+      let pick = slowest(g.o, Math.min(g.end + 180, next));
+      if (pick < 0) pick = slowest(g.o, g.end + 180);
       if (pick < 0) {
         let near = 450;
-        for (let i = 0; i < n; i++) for (const shift of [-L, 0, L]) { const gap = corners[i].apex + shift - o; if (gap >= 0 && gap < near) { near = gap; pick = i; } }
+        for (let i = 0; i < n; i++) for (const shift of [-L, 0, L]) { const gap = corners[i].apex + shift - g.o; if (gap >= 0 && gap < near) { near = gap; pick = i; } }
       }
-      if (pick < 0) continue;
-      let rel = o;
+      if (pick < 0) return;
+      let rel = g.o;
       while (rel > corners[pick].apex) rel -= L;
       while (rel < corners[pick].apex - L) rel += L;
       if (on[pick] === null || rel < on[pick]) on[pick] = rel;
-    }
+    });
 
     corners.forEach((q, i) => {
       const p = prevOf(i), x = nextOf(i);
