@@ -50,6 +50,11 @@ summary h2{display:inline;margin:0}
 .lap.on{color:var(--fg);border-color:var(--axis)}
 .lap input{margin:0}
 .flag{font-size:11px;border:1px solid currentColor;border-radius:4px;padding:0 4px;color:var(--warn)}
+.stale-banner{border-color:var(--warn)}.stale-banner p{margin:0;overflow-wrap:anywhere}.stale-actions{display:flex;flex-wrap:wrap;gap:8px}.stale-banner .stale-actions{margin-top:8px}
+.stale-badge{display:inline-block;font-size:12px;font-weight:600;border:1px solid var(--warn);border-radius:4px;padding:0 5px;color:var(--warn);white-space:nowrap}
+.stale-why{color:var(--warn);overflow-wrap:anywhere}
+details[open]>summary .when-closed{display:none}
+.nav-session .stale-badge{display:inline-block;margin-top:2px}.nav-session .stale-badge span{display:inline}
 .sessions-foot{display:flex;justify-content:flex-end;margin-top:8px}
 .session.flash{background:color-mix(in srgb,var(--s0) 18%,transparent)}
 @media(prefers-reduced-motion:no-preference){.session{transition:background-color .4s}}
@@ -150,6 +155,10 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
   </header>
   <noscript><p>This page needs JavaScript.</p></noscript>
   <p class="warn" id="storage-warn" role="alert" hidden>This browser would not let the app store data. Everything works, but imported sessions will be gone when you close the window.</p>
+  <div class="card stale-banner" id="stale" role="status" hidden>
+    <p><span aria-hidden="true">↻ </span><span id="stale-text"></span></p>
+    <p class="stale-actions"><button type="button" id="stale-import" class="primary">Import</button> <button type="button" id="stale-show">Show them</button> <button type="button" id="stale-dismiss">Dismiss</button></p>
+  </div>
   <input type="file" id="file" accept=".ibt,.zip,.gz,.zst,.tgz,.tar" multiple hidden>
 
   <section class="card empty" id="empty" hidden>
@@ -166,7 +175,7 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
 
   <div id="loaded" hidden>
     <details class="card" id="nav">
-      <summary><h2>Imported sessions</h2></summary>
+      <summary><h2>Imported sessions</h2> <span class="when-closed" id="nav-stale"></span></summary>
       <fieldset class="nav-by"><legend>Group by</legend>
         <label><input type="radio" name="nav-by" id="nav-by-track"> Track</label>
         <label><input type="radio" name="nav-by" id="nav-by-car"> Car</label>
@@ -210,6 +219,7 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
           </select></label>
           <button type="button" id="reset-zoom">Reset zoom</button>
         </div>
+        <p class="note stale-why" id="stale-note" hidden></p>
         <div class="traces" id="traces"></div>
         <p class="note" id="line-note"></p>
         <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
@@ -310,6 +320,7 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
           <dt>Trend</dt><dd>The median slope between every pair of pace laps in a stint (Theil–Sen).</dd>
           <dt>Race fuel</dt><dd>Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
           <dt>Compressed files</dt><dd>.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
+          <dt>Import again</dt><dd>The app keeps what it read from a file, not the file. A session imported by an older version lacks whatever later versions began to read, and is marked “Import again” until its file is imported once more. Ticked laps, names, the reference lap and laps A and B stay as they are. A file that holds less of the recording than the stored copy doesn’t replace it. A session that is up to date but has no such data came from a file without it.</dd>
           <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
           <dt>Slides</dt><dd>Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
           <dt>Downshift</dt><dd>A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
@@ -851,6 +862,12 @@ SOFTWARE.*/
     'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface',
     'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch'];
 
+  /* Raise DATA_VERSION whenever the parser stores something new in a session, say here what it added, and name it in
+   * missingData (analysis.js). Sessions stored with a lower number, or none, are marked in the app to be imported again.
+   *   none: lap samples; added over time without a number: position (lines across sessions), incomplete laps,
+   *         the surface under the car (track edges)
+   *   1: the number itself */
+  const DATA_VERSION = 1;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -1188,7 +1205,7 @@ SOFTWARE.*/
     const id = [startSource === 'header' ? hd.startDate : name, info.track.name, info.track.config, info.car.path, info.subSession,
       Math.round(ch.SessionTime[0] * 10)].join('|');
     return {
-      id, fileName: name, start, startSource, fs, track: info.track, car: info.car, type: info.type, rubber: info.rubber,
+      id, dataVersion: DATA_VERSION, fileName: name, start, startSource, fs, track: info.track, car: info.car, type: info.type, rubber: info.rubber,
       setup: info.setup, hasLatLon: !!origin, origin, hasSteer: !!ch.SteeringWheelAngle, hasGear: !!ch.Gear, warnings, laps: out, partials
     };
   }
@@ -1220,7 +1237,7 @@ SOFTWARE.*/
     }
   }
 
-  const IBT = { importAll, parse, readHeader, sessionInfo, fileNameStart, IbtError, PAD_M };
+  const IBT = { DATA_VERSION, importAll, parse, readHeader, sessionInfo, fileNameStart, IbtError, PAD_M };
   root.IBT = IBT;
   if (typeof module !== 'undefined' && module.exports) module.exports = IBT;
 
@@ -2334,17 +2351,29 @@ SOFTWARE.*/
 
   /* ---------- the same recording again ---------- */
   /* how much of a recording a session holds: its complete laps, then the samples of its laps and incomplete laps */
-  function holds(session) {
-    const all = session.laps.concat(session.partials || []);
+  function holds(session, partials) {
+    const all = session.laps.concat((partials && session.partials) || []);
     return { laps: session.laps.length, samples: all.reduce((n, l) => n + l.n1 - l.n0 + 1, 0) };
   }
   /* an import takes the stored session's place only if it holds at least as much, so a cut-off copy can't */
   function replaces(stored, incoming) {
-    const a = holds(stored), b = holds(incoming);
+    /* a session stored before incomplete laps were kept can only be compared by its complete ones */
+    const both = !!stored.partials, a = holds(stored, both), b = holds(incoming, both);
     return b.laps > a.laps || (b.laps === a.laps && b.samples >= a.samples);
   }
 
-  const Analysis = { holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  /* stored by an older version of the parser: told by its number, never by what it lacks, as some files never had it */
+  const isStale = (session, version) => !(session.dataVersion >= version);
+  /* what a stale session is without, in words */
+  function missingData(s) {
+    const laps = s.laps.concat(s.partials || []), out = [];
+    if (laps.length && !laps.some((l) => l.s.mat)) out.push('track edges');
+    if (s.hasLatLon && !s.origin) out.push('line comparison across sessions');
+    if (!s.partials) out.push('incomplete laps');
+    return out;
+  }
+
+  const Analysis = { isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
@@ -2658,6 +2687,51 @@ SOFTWARE.*/
   }
 
   const savePrefs = () => store.putPrefs(prefs);
+  /* ---------- sessions stored by an older version of the app ---------- */
+  const stale = (s) => A.isStale(s, IBT.DATA_VERSION);
+  const listed = (words) => (words.length > 1 ? words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1] : words[0] || '');
+  const staleBadge = (text) => h('span', { class: 'stale-badge' }, h('span', { 'aria-hidden': 'true', text: '↻ ' }), h('span', { text: text || 'Import again' }));
+  const staleWhy = (s) => {
+    const lacks = A.missingData(s);
+    return 'Imported by an older version of the app.' + (lacks.length ? ' Missing: ' + lacks.join(', ') + '.' : '') + ' To update it, import ' + s.fileName + ' again.';
+  };
+  /* dismissed for this number of sessions and this version only */
+  function renderStale() {
+    const old = [...sessions.values()].filter(stale), key = old.length + '/' + IBT.DATA_VERSION;
+    if (prefs.staleDismissed && prefs.staleDismissed !== key) { delete prefs.staleDismissed; savePrefs(); }
+    $('stale').hidden = !old.length || prefs.staleDismissed === key;
+    if ($('stale').hidden) { $('stale-text').textContent = ''; return; }
+    const lacks = [...new Set(old.flatMap(A.missingData))], one = old.length === 1;
+    const text = old.length + (one ? ' session was' : ' sessions were') + ' imported by an older version of the app. Import ' + (one ? 'its file' : 'their files')
+      + ' again ' + (lacks.length ? 'to see ' + listed(lacks) : 'to bring ' + (one ? 'it' : 'them') + ' up to date') + '.';
+    if ($('stale-text').textContent !== text) $('stale-text').textContent = text;
+  }
+  /* open the list at a stale session, one of the current group if it has one, and open the navigator's groups that hold any */
+  function showStale() {
+    const old = [...sessions.values()].filter(stale);
+    if (!old.length) return;
+    for (const s of old) delete prefs.navClosed[closedKey(s)];
+    $('nav').open = true;
+    const first = old.find((s) => groupKey(s) === prefs.group) || old[0];
+    showGroup(first);
+    renderNav();
+    savePrefs();
+    revealSession(first);
+    const node = [...$('sessions').children].find((e) => e.getAttribute('data-session') === first.id);
+    if (node) node.focus({ preventScroll: true });
+  }
+  /* a note above the traces when a lap drawn there comes from a stale session */
+  function staleNote(laps) {
+    const by = new Map();
+    laps.forEach(([who, l]) => { if (stale(l.session)) by.set(l.session, [...(by.get(l.session) || []), who]); });
+    $('stale-note').hidden = !by.size;
+    $('stale-note').textContent = [...by].map(([s, who]) => {
+      const lacks = A.missingData(s);
+      return 'Lap ' + listed(who) + (who.length > 1 ? ' are' : ' is') + ' from a session imported by an older version of the app. Import ' + s.fileName + ' again'
+        + (lacks.length ? ' to see ' + listed(lacks) : '') + '.';
+    }).join(' ');
+  }
+
   /* every change of the current group goes through here: it opens that group's place in the navigator */
   function setGroup(s, keepView) {
     const key = groupKey(s);
@@ -2815,6 +2889,7 @@ SOFTWARE.*/
   const lapOption = (l) => [l.id, l.name + ' · ' + lapTime(l.time), model.names.get(l.session.id) + ' · ' + l.session.type];
 
   function render() {
+    renderStale();
     compute();
     const has = !!model, ok = has && !!model.result, traces = ok || (has && model.bare);
     $('empty').hidden = has;
@@ -2875,10 +2950,11 @@ SOFTWARE.*/
       const head = h('div', { class: 'session-head' },
         h('div', { class: 'session-title' },
           h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
-          h('span', { class: 'muted', text: s.fileName })),
+          h('span', { class: 'muted', text: s.fileName }), stale(s) ? staleBadge() : null),
         h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + model.names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
       const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
-      return h('div', { class: 'session', 'data-session': s.id }, head,
+      return h('div', { class: 'session', 'data-session': s.id, tabindex: '-1' }, head,
+        stale(s) ? h('div', { class: 'small stale-why', text: staleWhy(s) }) : null,
         h('div', { class: 'muted small', text: condText(sessionCond(s, model.selected), true, rubber) }),
         h('div', { class: 'laps' }, ...model.laps.filter((l) => l.session === s).map((l) => {
           const box = h('input', { type: 'checkbox', 'data-lap': l.id, onchange: (e) => tickLap(l, e.target.checked) });
@@ -2915,8 +2991,10 @@ SOFTWARE.*/
     const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const nodes = [...outer.values()].sort(byName).map((o) => {
       const closed = closedKey(o.first);
+      const old = o.inner.reduce((n, g) => n + g.list.filter(stale).length, 0);
       const summary = h('summary', { 'data-nav': 'outer:' + outerKey(o.first) }, h('span', { text: o.name }), ' ',
-        h('span', { class: 'muted small', text: count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session') }));
+        h('span', { class: 'muted small', text: count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session') }),
+        old ? ' ' : null, old ? h('span', { class: 'when-closed' }, staleBadge(old + ' to import again')) : null);
       const node = h('details', { class: 'nav-outer', open: !prefs.navClosed[closed] }, summary,
         ...o.inner.sort(byName).map((g) => {
           const laps = lapList(g.list, sessionNames(g.list));
@@ -2927,7 +3005,8 @@ SOFTWARE.*/
               const about = s.laps.length ? count(s.laps.length, 'lap') + ' · ' + (times.length ? 'best ' + lapTime(Math.min(...times)) : 'no laps ticked')
                 : 'no complete laps · ' + (s.partials || []).length + ' incomplete';
               return h('button', { type: 'button', class: 'nav-session', 'data-session': s.id, 'data-nav': 'session:' + s.id, title: s.fileName, onclick: () => revealSession(s) },
-                h('span', { text: (s.type || 'Session') + ' · ' + when(s.start) }), h('span', { class: 'muted small', text: about }));
+                h('span', { text: (s.type || 'Session') + ' · ' + when(s.start) }), h('span', { class: 'muted small', text: about }),
+                stale(s) ? h('span', {}, staleBadge()) : null, stale(s) ? h('span', { class: 'muted small', text: 'File: ' + s.fileName }) : null);
             }));
         }));
       /* remembered on the user's click only: the toggle event also fires when the page opens a node */
@@ -2937,6 +3016,8 @@ SOFTWARE.*/
       };
       return node;
     });
+    const old = [...sessions.values()].filter(stale).length;
+    $('nav-stale').replaceChildren(...(old ? [staleBadge(old + ' to import again')] : []));
     const tree = $('nav-tree'), scroll = $('nav').scrollTop;
     const focused = tree.contains(document.activeElement) && document.activeElement.getAttribute('data-nav');
     tree.replaceChildren(...nodes);
@@ -3071,7 +3152,8 @@ SOFTWARE.*/
     })));
   }
   function edgeNote(edges) {
-    if (!edges || !edges.E) return 'No track edges: these recordings don’t hold the surface under the car, or were imported before the app read it. Import the files again to see them.';
+    if (!edges || !edges.E) return 'No track edges: ' + (model.list.some(stale) ? 'some of these sessions were imported by an older version of the app. Import the files again to see them.'
+      : 'these recordings don’t hold the surface under the car.');
     const some = edges.E.coverage.left || edges.E.coverage.right;
     return (some ? 'The plain bands are track edges, measured where your laps ran over the painted line or put a wheel on a kerb, to about 0.3 m. A gap means no lap has touched the edge there.' : 'No lap has touched a painted line or kerb, so no track edges are measured yet.')
       + ' To fill gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it: incomplete laps and other cars count.';
@@ -3188,6 +3270,7 @@ SOFTWARE.*/
     const el = $('traces');
     if (!model || !(model.result || model.bare)) return;
     const A0 = lapById(view.a), B0 = lapById(view.b);
+    staleNote([['A', A0], ['B', B0]]);
     const P = A0.prep, Q = B0.prep, d = P.D, L = model.L, r = model.result, corners = r ? r.turns : [];
     const [x0, x1] = zoomRange();
     let i0 = Math.max(0, Math.floor(x0)); const i1 = Math.min(d.length - 1, x1 >= L ? d.length - 1 : Math.floor(x1));
@@ -3876,7 +3959,8 @@ SOFTWARE.*/
         const had = stored.laps.length, now = s.laps.length;
         row.fail('Not imported: a fuller copy of this recording is already here ' + (now < had
           ? '(' + had + ' complete lap' + (had === 1 ? '' : 's') + ', this file has ' + (now || 'none') + ').'
-          : '(it covers more of the recording than this file).'));
+          : '(it covers more of the recording than this file).') + (stale(stored)
+          ? ' The stored copy is from an older version of the app: to update it, import the whole file, ' + stored.fileName + '.' : ''));
         return;
       }
       sessions.set(s.id, s);
@@ -3948,6 +4032,13 @@ SOFTWARE.*/
     race('race-length', 'raceLength', 'oninput'); race('race-spare', 'spareLaps', 'oninput'); race('race-unit', 'raceUnit', 'onchange');
 
     let armed = null;
+    $('stale-import').onclick = () => input.click();
+    $('stale-show').onclick = showStale;
+    $('stale-dismiss').onclick = () => {
+      prefs.staleDismissed = [...sessions.values()].filter(stale).length + '/' + IBT.DATA_VERSION;
+      savePrefs(); renderStale();
+      $('title').setAttribute('tabindex', '-1'); $('title').focus({ preventScroll: true });
+    };
     $('remove-all').onclick = async (e) => {
       const b = e.target;
       if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = 'Remove all'; }, 4000); return; }

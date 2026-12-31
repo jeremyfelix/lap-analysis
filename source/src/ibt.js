@@ -9,6 +9,12 @@
     'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface',
     'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch'];
 
+  /* Raise DATA_VERSION whenever the parser stores something new in a session, say here what it added, and name it in
+   * missingData (analysis.js). Sessions stored with a lower number, or none, are marked in the app to be imported again.
+   *   none: lap samples; added over time without a number: position (lines across sessions), incomplete laps,
+   *         the surface under the car (track edges)
+   *   1: the number itself */
+  const DATA_VERSION = 1;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -346,7 +352,7 @@
     const id = [startSource === 'header' ? hd.startDate : name, info.track.name, info.track.config, info.car.path, info.subSession,
       Math.round(ch.SessionTime[0] * 10)].join('|');
     return {
-      id, fileName: name, start, startSource, fs, track: info.track, car: info.car, type: info.type, rubber: info.rubber,
+      id, dataVersion: DATA_VERSION, fileName: name, start, startSource, fs, track: info.track, car: info.car, type: info.type, rubber: info.rubber,
       setup: info.setup, hasLatLon: !!origin, origin, hasSteer: !!ch.SteeringWheelAngle, hasGear: !!ch.Gear, warnings, laps: out, partials
     };
   }
@@ -378,7 +384,7 @@
     }
   }
 
-  const IBT = { importAll, parse, readHeader, sessionInfo, fileNameStart, IbtError, PAD_M };
+  const IBT = { DATA_VERSION, importAll, parse, readHeader, sessionInfo, fileNameStart, IbtError, PAD_M };
   root.IBT = IBT;
   if (typeof module !== 'undefined' && module.exports) module.exports = IBT;
 

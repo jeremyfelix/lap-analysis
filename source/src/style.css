@@ -41,6 +41,11 @@ summary h2{display:inline;margin:0}
 .lap.on{color:var(--fg);border-color:var(--axis)}
 .lap input{margin:0}
 .flag{font-size:11px;border:1px solid currentColor;border-radius:4px;padding:0 4px;color:var(--warn)}
+.stale-banner{border-color:var(--warn)}.stale-banner p{margin:0;overflow-wrap:anywhere}.stale-actions{display:flex;flex-wrap:wrap;gap:8px}.stale-banner .stale-actions{margin-top:8px}
+.stale-badge{display:inline-block;font-size:12px;font-weight:600;border:1px solid var(--warn);border-radius:4px;padding:0 5px;color:var(--warn);white-space:nowrap}
+.stale-why{color:var(--warn);overflow-wrap:anywhere}
+details[open]>summary .when-closed{display:none}
+.nav-session .stale-badge{display:inline-block;margin-top:2px}.nav-session .stale-badge span{display:inline}
 .sessions-foot{display:flex;justify-content:flex-end;margin-top:8px}
 .session.flash{background:color-mix(in srgb,var(--s0) 18%,transparent)}
 @media(prefers-reduced-motion:no-preference){.session{transition:background-color .4s}}

@@ -56,7 +56,7 @@ DB = """([store, code, arg]) => new Promise((ok) => { const r = indexedDB.open('
   if (code === 'prefs') s.get('prefs').onsuccess = (e) => { out = e.target.result; };
   if (code === 'old-prefs') s.put({ unit: 'kmh', group: null, overrides: {}, refs: {}, names: {} }, 'prefs');
   if (code === 'no-partials') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { delete x.partials; s.put(x); } };
-  if (code === 'no-surface') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { for (const l of [...x.laps, ...x.partials]) { delete l.s.mat; delete l.s.kerb; } s.put(x); } };
+  if (code === 'no-surface') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { for (const l of [...x.laps, ...x.partials]) { delete l.s.mat; delete l.s.kerb; } delete x.dataVersion; s.put(x); } };
   if (code === 'no-origin') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { delete x.origin; s.put(x); } };
   t.oncomplete = () => { r.result.close(); ok(out); }; }; })"""
 

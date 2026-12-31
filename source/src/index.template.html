@@ -19,6 +19,10 @@
   </header>
   <noscript><p>This page needs JavaScript.</p></noscript>
   <p class="warn" id="storage-warn" role="alert" hidden>This browser would not let the app store data. Everything works, but imported sessions will be gone when you close the window.</p>
+  <div class="card stale-banner" id="stale" role="status" hidden>
+    <p><span aria-hidden="true">↻ </span><span id="stale-text"></span></p>
+    <p class="stale-actions"><button type="button" id="stale-import" class="primary">Import</button> <button type="button" id="stale-show">Show them</button> <button type="button" id="stale-dismiss">Dismiss</button></p>
+  </div>
   <input type="file" id="file" accept=".ibt,.zip,.gz,.zst,.tgz,.tar" multiple hidden>
 
   <section class="card empty" id="empty" hidden>
@@ -35,7 +39,7 @@
 
   <div id="loaded" hidden>
     <details class="card" id="nav">
-      <summary><h2>Imported sessions</h2></summary>
+      <summary><h2>Imported sessions</h2> <span class="when-closed" id="nav-stale"></span></summary>
       <fieldset class="nav-by"><legend>Group by</legend>
         <label><input type="radio" name="nav-by" id="nav-by-track"> Track</label>
         <label><input type="radio" name="nav-by" id="nav-by-car"> Car</label>
@@ -79,6 +83,7 @@
           </select></label>
           <button type="button" id="reset-zoom">Reset zoom</button>
         </div>
+        <p class="note stale-why" id="stale-note" hidden></p>
         <div class="traces" id="traces"></div>
         <p class="note" id="line-note"></p>
         <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
@@ -179,6 +184,7 @@
           <dt>Trend</dt><dd>The median slope between every pair of pace laps in a stint (Theil–Sen).</dd>
           <dt>Race fuel</dt><dd>Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
           <dt>Compressed files</dt><dd>.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
+          <dt>Import again</dt><dd>The app keeps what it read from a file, not the file. A session imported by an older version lacks whatever later versions began to read, and is marked “Import again” until its file is imported once more. Ticked laps, names, the reference lap and laps A and B stay as they are. A file that holds less of the recording than the stored copy doesn’t replace it. A session that is up to date but has no such data came from a file without it.</dd>
           <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
           <dt>Slides</dt><dd>Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
           <dt>Downshift</dt><dd>A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>

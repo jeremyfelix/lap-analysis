@@ -69,6 +69,51 @@
   }
 
   const savePrefs = () => store.putPrefs(prefs);
+  /* ---------- sessions stored by an older version of the app ---------- */
+  const stale = (s) => A.isStale(s, IBT.DATA_VERSION);
+  const listed = (words) => (words.length > 1 ? words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1] : words[0] || '');
+  const staleBadge = (text) => h('span', { class: 'stale-badge' }, h('span', { 'aria-hidden': 'true', text: '↻ ' }), h('span', { text: text || 'Import again' }));
+  const staleWhy = (s) => {
+    const lacks = A.missingData(s);
+    return 'Imported by an older version of the app.' + (lacks.length ? ' Missing: ' + lacks.join(', ') + '.' : '') + ' To update it, import ' + s.fileName + ' again.';
+  };
+  /* dismissed for this number of sessions and this version only */
+  function renderStale() {
+    const old = [...sessions.values()].filter(stale), key = old.length + '/' + IBT.DATA_VERSION;
+    if (prefs.staleDismissed && prefs.staleDismissed !== key) { delete prefs.staleDismissed; savePrefs(); }
+    $('stale').hidden = !old.length || prefs.staleDismissed === key;
+    if ($('stale').hidden) { $('stale-text').textContent = ''; return; }
+    const lacks = [...new Set(old.flatMap(A.missingData))], one = old.length === 1;
+    const text = old.length + (one ? ' session was' : ' sessions were') + ' imported by an older version of the app. Import ' + (one ? 'its file' : 'their files')
+      + ' again ' + (lacks.length ? 'to see ' + listed(lacks) : 'to bring ' + (one ? 'it' : 'them') + ' up to date') + '.';
+    if ($('stale-text').textContent !== text) $('stale-text').textContent = text;
+  }
+  /* open the list at a stale session, one of the current group if it has one, and open the navigator's groups that hold any */
+  function showStale() {
+    const old = [...sessions.values()].filter(stale);
+    if (!old.length) return;
+    for (const s of old) delete prefs.navClosed[closedKey(s)];
+    $('nav').open = true;
+    const first = old.find((s) => groupKey(s) === prefs.group) || old[0];
+    showGroup(first);
+    renderNav();
+    savePrefs();
+    revealSession(first);
+    const node = [...$('sessions').children].find((e) => e.getAttribute('data-session') === first.id);
+    if (node) node.focus({ preventScroll: true });
+  }
+  /* a note above the traces when a lap drawn there comes from a stale session */
+  function staleNote(laps) {
+    const by = new Map();
+    laps.forEach(([who, l]) => { if (stale(l.session)) by.set(l.session, [...(by.get(l.session) || []), who]); });
+    $('stale-note').hidden = !by.size;
+    $('stale-note').textContent = [...by].map(([s, who]) => {
+      const lacks = A.missingData(s);
+      return 'Lap ' + listed(who) + (who.length > 1 ? ' are' : ' is') + ' from a session imported by an older version of the app. Import ' + s.fileName + ' again'
+        + (lacks.length ? ' to see ' + listed(lacks) : '') + '.';
+    }).join(' ');
+  }
+
   /* every change of the current group goes through here: it opens that group's place in the navigator */
   function setGroup(s, keepView) {
     const key = groupKey(s);
@@ -226,6 +271,7 @@
   const lapOption = (l) => [l.id, l.name + ' · ' + lapTime(l.time), model.names.get(l.session.id) + ' · ' + l.session.type];
 
   function render() {
+    renderStale();
     compute();
     const has = !!model, ok = has && !!model.result, traces = ok || (has && model.bare);
     $('empty').hidden = has;
@@ -286,10 +332,11 @@
       const head = h('div', { class: 'session-head' },
         h('div', { class: 'session-title' },
           h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
-          h('span', { class: 'muted', text: s.fileName })),
+          h('span', { class: 'muted', text: s.fileName }), stale(s) ? staleBadge() : null),
         h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + model.names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
       const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
-      return h('div', { class: 'session', 'data-session': s.id }, head,
+      return h('div', { class: 'session', 'data-session': s.id, tabindex: '-1' }, head,
+        stale(s) ? h('div', { class: 'small stale-why', text: staleWhy(s) }) : null,
         h('div', { class: 'muted small', text: condText(sessionCond(s, model.selected), true, rubber) }),
         h('div', { class: 'laps' }, ...model.laps.filter((l) => l.session === s).map((l) => {
           const box = h('input', { type: 'checkbox', 'data-lap': l.id, onchange: (e) => tickLap(l, e.target.checked) });
@@ -326,8 +373,10 @@
     const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const nodes = [...outer.values()].sort(byName).map((o) => {
       const closed = closedKey(o.first);
+      const old = o.inner.reduce((n, g) => n + g.list.filter(stale).length, 0);
       const summary = h('summary', { 'data-nav': 'outer:' + outerKey(o.first) }, h('span', { text: o.name }), ' ',
-        h('span', { class: 'muted small', text: count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session') }));
+        h('span', { class: 'muted small', text: count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session') }),
+        old ? ' ' : null, old ? h('span', { class: 'when-closed' }, staleBadge(old + ' to import again')) : null);
       const node = h('details', { class: 'nav-outer', open: !prefs.navClosed[closed] }, summary,
         ...o.inner.sort(byName).map((g) => {
           const laps = lapList(g.list, sessionNames(g.list));
@@ -338,7 +387,8 @@
               const about = s.laps.length ? count(s.laps.length, 'lap') + ' · ' + (times.length ? 'best ' + lapTime(Math.min(...times)) : 'no laps ticked')
                 : 'no complete laps · ' + (s.partials || []).length + ' incomplete';
               return h('button', { type: 'button', class: 'nav-session', 'data-session': s.id, 'data-nav': 'session:' + s.id, title: s.fileName, onclick: () => revealSession(s) },
-                h('span', { text: (s.type || 'Session') + ' · ' + when(s.start) }), h('span', { class: 'muted small', text: about }));
+                h('span', { text: (s.type || 'Session') + ' · ' + when(s.start) }), h('span', { class: 'muted small', text: about }),
+                stale(s) ? h('span', {}, staleBadge()) : null, stale(s) ? h('span', { class: 'muted small', text: 'File: ' + s.fileName }) : null);
             }));
         }));
       /* remembered on the user's click only: the toggle event also fires when the page opens a node */
@@ -348,6 +398,8 @@
       };
       return node;
     });
+    const old = [...sessions.values()].filter(stale).length;
+    $('nav-stale').replaceChildren(...(old ? [staleBadge(old + ' to import again')] : []));
     const tree = $('nav-tree'), scroll = $('nav').scrollTop;
     const focused = tree.contains(document.activeElement) && document.activeElement.getAttribute('data-nav');
     tree.replaceChildren(...nodes);
@@ -482,7 +534,8 @@
     })));
   }
   function edgeNote(edges) {
-    if (!edges || !edges.E) return 'No track edges: these recordings don’t hold the surface under the car, or were imported before the app read it. Import the files again to see them.';
+    if (!edges || !edges.E) return 'No track edges: ' + (model.list.some(stale) ? 'some of these sessions were imported by an older version of the app. Import the files again to see them.'
+      : 'these recordings don’t hold the surface under the car.');
     const some = edges.E.coverage.left || edges.E.coverage.right;
     return (some ? 'The plain bands are track edges, measured where your laps ran over the painted line or put a wheel on a kerb, to about 0.3 m. A gap means no lap has touched the edge there.' : 'No lap has touched a painted line or kerb, so no track edges are measured yet.')
       + ' To fill gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it: incomplete laps and other cars count.';
@@ -599,6 +652,7 @@
     const el = $('traces');
     if (!model || !(model.result || model.bare)) return;
     const A0 = lapById(view.a), B0 = lapById(view.b);
+    staleNote([['A', A0], ['B', B0]]);
     const P = A0.prep, Q = B0.prep, d = P.D, L = model.L, r = model.result, corners = r ? r.turns : [];
     const [x0, x1] = zoomRange();
     let i0 = Math.max(0, Math.floor(x0)); const i1 = Math.min(d.length - 1, x1 >= L ? d.length - 1 : Math.floor(x1));
@@ -1287,7 +1341,8 @@
         const had = stored.laps.length, now = s.laps.length;
         row.fail('Not imported: a fuller copy of this recording is already here ' + (now < had
           ? '(' + had + ' complete lap' + (had === 1 ? '' : 's') + ', this file has ' + (now || 'none') + ').'
-          : '(it covers more of the recording than this file).'));
+          : '(it covers more of the recording than this file).') + (stale(stored)
+          ? ' The stored copy is from an older version of the app: to update it, import the whole file, ' + stored.fileName + '.' : ''));
         return;
       }
       sessions.set(s.id, s);
@@ -1359,6 +1414,13 @@
     race('race-length', 'raceLength', 'oninput'); race('race-spare', 'spareLaps', 'oninput'); race('race-unit', 'raceUnit', 'onchange');
 
     let armed = null;
+    $('stale-import').onclick = () => input.click();
+    $('stale-show').onclick = showStale;
+    $('stale-dismiss').onclick = () => {
+      prefs.staleDismissed = [...sessions.values()].filter(stale).length + '/' + IBT.DATA_VERSION;
+      savePrefs(); renderStale();
+      $('title').setAttribute('tabindex', '-1'); $('title').focus({ preventScroll: true });
+    };
     $('remove-all').onclick = async (e) => {
       const b = e.target;
       if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = 'Remove all'; }, 4000); return; }

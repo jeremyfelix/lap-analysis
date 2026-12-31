@@ -10,6 +10,8 @@ Offline lap telemetry for iRacing `.ibt` files. One HTML file; nothing is sent a
 ## Import
 Use the button or drop files on the window. iRacing writes `.ibt` files to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it, however it was compressed, unless the new copy holds less of it (fewer complete laps, or as many and less driving, as a file cut short does): then the stored one is kept and the import list says so.
 
+The app keeps what it read, not the files. After an update that reads more from them, sessions imported before are marked Import again, with what they lack and the file to pick; a banner at the top counts them. Importing the file again brings them up to date and keeps ticks, names, the reference lap and laps A and B.
+
 A recording with no complete lap is imported too, if it holds an incomplete lap covering at least a tenth of the track and its header gives the track length. While no session of a track and car has a complete lap, only Sessions and laps and Lap traces are shown, comparing the incomplete laps (lap A starts as the one covering most, lap B as the next); there is no reference lap, corners, segments, consistency or fuel view. A recording with a complete lap of that track and car brings everything back.
 
 Compressed files can be imported as they are: `.zip` (stored, deflate or zstd; zip64), `.gz`, `.zst`, and `.tar`, `.tar.gz` or `.tar.zst`. A file is recognised by its first bytes, not its name. An archive with several `.ibt` files, in any folders, gets a line for each, and a bad one doesn't stop the rest; other entries are ignored. Everything is unpacked on this computer, one recording at a time, and sizes and checksums are checked where the file has them.
@@ -40,12 +42,16 @@ From the `source` folder (output goes to `source/dist`):
     python3 test/navigator.py  # session navigator; needs Playwright for Python, uses synthetic files
     python3 test/views.py  # racing lines, map colour, consistency and fuel; same needs
     python3 test/compressed.py  # zip, gz, zst and tar import; same needs
+    python3 test/replace.py  # a shorter copy of a recording; same needs
+    python3 test/stale.py  # sessions stored by an older version; same needs
     python3 test/incomplete.py  # recordings with no complete lap; same needs
+
+When the parser (`src/ibt.js`) starts to store something new in a session, raise `DATA_VERSION` there, say in its comment what the number added, and name it in `missingData` in `src/analysis.js`. Stored sessions with a lower number are then marked to be imported again. Don't work out stand-ins for data that importing again provides.
 
 ## Limits
 - Lap times, ticks, the reference lap, segments, consistency and fuel use complete laps only, from one start/finish crossing to the next.
 - With incomplete laps only, the track map and track edges are measured along the lap that covers most, so both stop where it does, and the traces are zoomed by dragging with a mouse or pen (or + and − on a keyboard); on touch, use Enlarge.
-- Incomplete laps (out of the pits, ended by a tow or the end of the recording) covering at least a tenth of the track can be chosen as lap A or B under Lap traces, and are compared over what they cover. Sessions imported before this was added need importing again. A file with neither a complete nor a usable incomplete lap is refused, as is one with no complete lap and no track length in its header.
+- Incomplete laps (out of the pits, ended by a tow or the end of the recording) covering at least a tenth of the track can be chosen as lap A or B under Lap traces, and are compared over what they cover. A file with neither a complete nor a usable incomplete lap is refused, as is one with no complete lap and no track length in its header.
 - Corners and segments are detected (numbered C1…) except at Sebring International, which has a built-in turn table. Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
 - The brake board counts down to the reference lap's turn-in. The files don't hold the circuit's real board positions, so those can differ by a fixed amount at each corner.
 - Laps are compared only within the same track, configuration and car.
