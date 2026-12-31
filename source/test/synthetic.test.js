@@ -463,14 +463,15 @@ test('a recording with no usable lap is still refused, and one with no track len
 
 /* ---------- gears and downshifts ---------- */
 /* a stored lap at 60 Hz made by hand: 40 m/s, so 2/3 m a sample; `at(i)` overrides what is given there.
- * The line turns at the yaw rate unless `turn` (rad/s) says otherwise. */
+ * The g readings are those of a line bending at the yaw rate, unless `turn` (rad/s) says it bends otherwise. */
 function storedLap(n, at, extra) {
   const s = { t: new Float64Array(n), d: new Float64Array(n), speed: new Float32Array(n), thr: new Float32Array(n), brk: new Float32Array(n),
-    steer: new Float32Array(n), gear: new Int8Array(n), yaw: new Float32Array(n), x: new Float64Array(n), y: new Float64Array(n) };
+    steer: new Float32Array(n), gear: new Int8Array(n), yaw: new Float32Array(n), x: new Float64Array(n), y: new Float64Array(n), gLat: new Float32Array(n), gLon: new Float32Array(n) };
   for (let i = 0, course = 0; i < n; i++) {
     const { turn, ...v } = Object.assign({ speed: 40, brk: 0, steer: 0, gear: 3, yaw: 0 }, at(i));
     if (i) { s.x[i] = s.x[i - 1] + Math.cos(course) * v.speed / 60; s.y[i] = s.y[i - 1] + Math.sin(course) * v.speed / 60; }
     course += (turn === undefined ? v.yaw : turn) / 60;
+    s.gLat[i] = (turn === undefined ? v.yaw : turn) * v.speed / 9.81;
     s.t[i] = i / 60; s.d[i] = i * 2 / 3;
     for (const k of Object.keys(v)) s[k][i] = v[k];
   }
@@ -497,8 +498,8 @@ test('a downshift is reported once, at the first sample in the new gear, with wh
   assert.ok(r.g > 2 && r.steer < 0);
 });
 
-test('the load follows the line driven, not the car rotating in a slide', () => {
-  /* the line bends at 0.25 rad/s, 1.019 g, whichever way the car itself is spinning */
+test('the load is what the car measured, not how fast it rotates in a slide', () => {
+  /* the car reads 1.019 g whichever way it is spinning */
   for (const yaw of [0.25, 1.5, -1]) {
     const [v] = A.downshifts(storedLap(100, (i) => ({ yaw, turn: 0.25, gear: i < 50 ? 3 : 2 })));
     assert.ok(Math.abs(v.g - 1.0194) < 1e-3, yaw + ': ' + v.g);
@@ -506,6 +507,17 @@ test('the load follows the line driven, not the car rotating in a slide', () => 
   /* driving straight and then standing still is no load at all */
   const still = storedLap(60, (i) => ({ speed: i < 30 ? 40 : 0, gear: 3 }));
   assert.equal(A.corneringLimit([still]), null);
+});
+
+test('without g readings a downshift is still listed, with no load, limit or flag', () => {
+  const at = (i) => ({ gear: i < 120 ? 3 : 2, yaw: 0.5, brk: 0.6 }), read = storedLap(300, at), bare = storedLap(300, at);
+  bare.s.gLat = bare.s.gLon = null;
+  const [v] = A.downshifts(bare);
+  assert.deepEqual([v.from, v.to, v.g, Math.round(v.brake)], [3, 2, null, 60]);
+  assert.equal(A.corneringLimit([bare]), null);
+  assert.equal(A.classifyShift(v, 2), null);
+  /* the limit comes from the laps that have readings */
+  assert.equal(A.corneringLimit([bare, read]), A.corneringLimit([read]));
 });
 
 test('no downshifts to or from reverse or neutral, when slow, outside the lap, or without gears', () => {
@@ -542,13 +554,13 @@ test('a shift belongs to the next corner exit, round the lap', () => {
 
 test('the stepped gear never takes a value between gears, and stops with the data', async () => {
   const mutate = (row, o) => { row.Gear = o.s - o.lap * o.L < 600 ? 5 : 2; tow(2, 0.6 * L0)(row, o); };
-  const s = await parse(makeIbt(TRACKS.oval, { laps: 3, mutate }).buffer), L = s.track.lengthM;
+  const s = await parse(makeIbt(TRACKS.oval, { laps: 3, mutate, accel: true }).buffer), L = s.track.lengthM;
   const P = A.prepare(s.laps[1], L), half = A.prepare(s.partials[0], L);
   assert.deepEqual([...new Set(P.grid.gearStep)].sort(), [2, 5]);
   assert.ok(P.grid.gearStep[598] === 5 && P.grid.gearStep[601] === 2);
   assert.ok(half.grid.gearStep[100] === 5 && Number.isNaN(half.grid.gearStep[Math.ceil(0.6 * L) + 5]));
   const shifts = A.downshifts(s.partials[0]);
-  assert.ok(shifts.length === 1 && Math.abs(shifts[0].m - 600) < 2 && shifts[0].from === 5 && shifts[0].to === 2, JSON.stringify(shifts));
+  assert.ok(shifts.length === 1 && shifts[0].g >= 0 && Math.abs(shifts[0].m - 600) < 2 && shifts[0].from === 5 && shifts[0].to === 2, JSON.stringify(shifts));
   const none = await parse(makeIbt(TRACKS.oval, { omit: ['Gear'] }).buffer);
   assert.equal(A.prepare(none.laps[0], L).grid.gearStep, null);
   assert.deepEqual(A.downshifts(none.laps[0]), []);

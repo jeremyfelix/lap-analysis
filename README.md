@@ -8,7 +8,9 @@ Offline lap telemetry for iRacing `.ibt` files. One HTML file; nothing is sent a
 - Windows and Linux: open `lap-analysis.html` in Chrome, Edge or Firefox.
 
 ## Import
-Use the button or drop files on the window. iRacing writes `.ibt` files to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it, however it was compressed.
+Use the button or drop files on the window. iRacing writes `.ibt` files to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it, however it was compressed, unless the new copy holds less of it (fewer complete laps, or as many and less driving, as a file cut short does): then the stored one is kept and the import list says so.
+
+The app keeps what it read, not the files. After an update that reads more from them, sessions imported before are marked Import again, with what they lack and the file to pick; a banner at the top counts them. Importing the file again brings them up to date and keeps ticks, names, the reference lap and laps A and B.
 
 A recording with no complete lap is imported too, if it holds an incomplete lap covering at least a tenth of the track and its header gives the track length. While no session of a track and car has a complete lap, only Sessions and laps and Lap traces are shown, comparing the incomplete laps (lap A starts as the one covering most, lap B as the next); there is no reference lap, corners, segments, consistency or fuel view. A recording with a complete lap of that track and car brings everything back.
 
@@ -21,7 +23,10 @@ Imported sessions, at the top or left of the page, lists everything you have imp
 
 ## Views
 - Lap traces: with GPS position, a panel shows how far to the side lap B ran from lap A, and zooming to a corner or segment draws both racing lines with brake-point ticks and the measured track edges. Enlarge, or a tap on that map, shows the lines over the whole lap full screen: pinch, drag, wheel or the buttons to zoom and pan, step between corners, and slide along the lap to read both laps and each one's distance to the edges. Map colour paints the track map by time gained, speed or pedals.
-- Gear and downshifts: the traces show the gear, and under Corner by corner a table lists where each lap made its downshifts into the chosen corner, how fast, with how much steering and brake, and an estimate of the cornering load. A downshift is marked Turning + braking when the estimated load was at least 50% of what these laps reach in bends and the brake was over 5%. The estimate comes from speed and the line driven (without GPS, from the yaw rate, which misreads a sliding car), and the mark is a sign of risk, not proof of cause.
+- More laps: up to three more can be added to the two on the traces, or the quickest with one button. They are dashed and lettered, appear on the line maps and G-G diagram too, and on a phone the readout sits in a strip above the traces.
+- G-forces and grip: lateral and longitudinal g and the share of grip in use, as traces and a G-G diagram, and grip used and peak lateral g in the corner tables. The limit is the most this car has shown on this track, not the tyre’s. Choose which panels to show above the traces. The g readings are the car’s own; nothing is estimated where they are missing.
+- Gear and downshifts: the traces show the gear, and under Corner by corner a table lists where each lap made its downshifts into the chosen corner, how fast, with how much steering and brake, and the lateral g the car measured then. A downshift is marked Turning + braking when that reading was at least 50% of what these laps reach in bends and the brake was over 5%; it is a sign of risk, not proof of cause. A lap without G-force readings lists its shifts but isn’t checked: import it again if it came from an older version.
+- Corner by corner: for the chosen corner, each lap's corner time and gap to the best, then lap time, brake, turn-in, entry, minimum and exit speeds and throttle. Sort by corner time or lap time. Corner time is measured between the same two places for every lap (given in metres under the table), so read it with exit speed: a quick corner with a slow exit can lose time on the next straight.
 - Consistency: typical time, typical loss and spread for each segment, and the spread of the main figures at each corner. Needs at least three ticked laps.
 - Fuel and stints: lap time and fuel used over a session, a table of stints and a race fuel calculator. It uses every complete lap, ticked or not.
 
@@ -39,12 +44,18 @@ From the `source` folder (output goes to `source/dist`):
     python3 test/navigator.py  # session navigator; needs Playwright for Python, uses synthetic files
     python3 test/views.py  # racing lines, map colour, consistency and fuel; same needs
     python3 test/compressed.py  # zip, gz, zst and tar import; same needs
+    python3 test/replace.py  # a shorter copy of a recording; same needs
+    python3 test/stale.py  # sessions stored by an older version; same needs
     python3 test/incomplete.py  # recordings with no complete lap; same needs
+
+When the parser (`src/ibt.js`) starts to store something new in a session, raise `DATA_VERSION` there, say in its comment what the number added, and name it in `missingData` in `src/analysis.js`. Stored sessions with a lower number are then marked to be imported again. Don't work out stand-ins for data that importing again provides.
 
 ## Limits
 - Lap times, ticks, the reference lap, segments, consistency and fuel use complete laps only, from one start/finish crossing to the next.
 - With incomplete laps only, the track map and track edges are measured along the lap that covers most, so both stop where it does, and the traces are zoomed by dragging with a mouse or pen (or + and − on a keyboard); on touch, use Enlarge.
-- Incomplete laps (out of the pits, ended by a tow or the end of the recording) covering at least a tenth of the track can be chosen as lap A or B under Lap traces, and are compared over what they cover. Sessions imported before this was added need importing again. A file with neither a complete nor a usable incomplete lap is refused, as is one with no complete lap and no track length in its header.
+- Incomplete laps (out of the pits, ended by a tow or the end of the recording) covering at least a tenth of the track can be chosen as lap A or B under Lap traces, and are compared over what they cover. A file with neither a complete nor a usable incomplete lap is refused, as is one with no complete lap and no track length in its header.
+- G-forces are never estimated. The grip limit and grip used come from complete laps with G-force readings, so a track and car with only incomplete laps has none; they describe what this car has done there, not what it could do.
+- The line maps draw brake ticks for laps A and B only, and the G-G figures and lap-against-lap tables are for A and B.
 - Corners and segments are detected (numbered C1…) except at Sebring International, which has a built-in turn table. Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
 - The brake board counts down to the reference lap's turn-in. The files don't hold the circuit's real board positions, so those can differ by a fixed amount at each corner.
 - Laps are compared only within the same track, configuration and car.

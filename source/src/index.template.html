@@ -19,6 +19,10 @@
   </header>
   <noscript><p>This page needs JavaScript.</p></noscript>
   <p class="warn" id="storage-warn" role="alert" hidden>This browser would not let the app store data. Everything works, but imported sessions will be gone when you close the window.</p>
+  <div class="card stale-banner" id="stale" role="status" hidden>
+    <p><span aria-hidden="true">↻ </span><span id="stale-text"></span></p>
+    <p class="stale-actions"><button type="button" id="stale-import" class="primary">Import</button> <button type="button" id="stale-show">Show them</button> <button type="button" id="stale-dismiss">Dismiss</button></p>
+  </div>
   <input type="file" id="file" accept=".ibt,.zip,.gz,.zst,.tgz,.tar" multiple hidden>
 
   <section class="card empty" id="empty" hidden>
@@ -35,7 +39,7 @@
 
   <div id="loaded" hidden>
     <details class="card" id="nav">
-      <summary><h2>Imported sessions</h2></summary>
+      <summary><h2>Imported sessions</h2> <span class="when-closed" id="nav-stale"></span></summary>
       <fieldset class="nav-by"><legend>Group by</legend>
         <label><input type="radio" name="nav-by" id="nav-by-track"> Track</label>
         <label><input type="radio" name="nav-by" id="nav-by-car"> Car</label>
@@ -79,9 +83,25 @@
           </select></label>
           <button type="button" id="reset-zoom">Reset zoom</button>
         </div>
+        <div class="extras">
+          <label class="control"><span>Add lap</span><select id="add-lap"></select></label>
+          <button type="button" id="quickest" title="Adds the three quickest ticked laps that aren’t A or B">Quickest 5</button>
+          <button type="button" id="clear-laps">Clear</button>
+          <ul id="lap-chips" aria-label="Laps added to the traces"></ul>
+        </div>
+        <fieldset class="show-panels"><legend>Show</legend>
+          <label><input type="checkbox" id="show-gear"> Gear</label>
+          <label><input type="checkbox" id="show-steer"> Steering</label>
+          <label><input type="checkbox" id="show-g"> G-forces</label>
+          <label><input type="checkbox" id="show-grip"> Grip</label>
+          <label><input type="checkbox" id="show-line"> Line</label>
+        </fieldset>
+        <p class="note stale-why" id="stale-note" hidden></p>
         <div class="traces" id="traces"></div>
         <p class="note" id="line-note"></p>
         <p class="note">Touch or point at a trace to read both laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is measured from the start/finish line.</p>
+        <p class="note" id="g-note"></p>
+        <div id="gg-wrap" hidden><h3>G-G: lateral against longitudinal g</h3><div id="gg"></div></div>
         <div id="pair-segments-wrap">
         <h3>Segment times, lap A against lap B</h3>
         <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
@@ -107,6 +127,12 @@
         <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
         <p class="note" id="corners-detected">Corner numbers are detected by this app, not the circuit’s official ones.</p>
         <p class="note" id="nocorners" hidden>No corners were detected on the reference lap.</p>
+        <p id="corner-best"></p>
+        <p id="corner-grip"></p>
+        <fieldset class="nav-by sort" id="corner-sort"><legend>Sort by</legend>
+          <label><input type="radio" name="corner-sort" id="sort-corner"> Corner time</label>
+          <label><input type="radio" name="corner-sort" id="sort-lap"> Lap time</label>
+        </fieldset>
         <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics"><table class="data" id="corners-table"></table></div>
         <p class="note" id="corners-note"></p>
         <div id="shifts">
@@ -156,6 +182,8 @@
       <details class="card" id="definitions">
         <summary>Definitions and caveats</summary>
         <dl>
+          <dt>Corner time and gates</dt><dd>The time between two places that are the same for every lap. The start is the earlier of where the corner’s window begins and 20 m before the reference lap first braked for it, but never before the previous corner’s exit, so no ground is counted twice. The end is the corner’s exit: the point where exit speed is read. The note under the table gives both in metres. A lap can be quickest through a corner and still lose the time on the straight after it with a slow exit, so read it with exit speed. An incomplete lap has a corner time only if it covers both places.</dd>
+          <dt>Entry speed</dt><dd>Speed where the bend begins on the reference lap, the same place for every lap.</dd>
           <dt>Brake point</dt><dd>Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
           <dt>Brake board</dt><dd>The brake point counted down to the corner, as on 200, 100 and 50 m boards. Zero is the reference lap’s turn-in, or the start of the bend if no turn-in was found, and is the same for every lap. Negative means braking began after that point. The recording doesn’t hold the positions of the circuit’s real boards, so those can differ by a fixed amount at each corner.</dd>
           <dt>Brake release</dt><dd>Brake back under 5%.</dd>
@@ -172,11 +200,16 @@
           <dt>Trend</dt><dd>The median slope between every pair of pace laps in a stint (Theil–Sen).</dd>
           <dt>Race fuel</dt><dd>Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
           <dt>Compressed files</dt><dd>.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
+          <dt>Import again</dt><dd>The app keeps what it read from a file, not the file. A session imported by an older version lacks whatever later versions began to read, and is marked “Import again” until its file is imported once more. Ticked laps, names, the reference lap and laps A and B stay as they are. A file that holds less of the recording than the stored copy doesn’t replace it. A session that is up to date but has no such data came from a file without it.</dd>
           <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
           <dt>Slides</dt><dd>Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
           <dt>Downshift</dt><dd>A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
-          <dt>Cornering (estimated)</dt><dd>Speed times how fast the direction of travel turns, in g, over 0.15 s either side. It is an estimate of the sideways load, from GPS position. Without GPS it comes from the yaw rate, which misreads a sliding car.</dd>
-          <dt>Turning and braking downshift</dt><dd>Turning means the estimate is at least 50% of the 95th percentile reached in bends on the complete laps of this track and car; braking means over 5% brake. It is a sign of risk at the moment of the shift, not proof of what caused a spin.</dd>
+          <dt>Cornering at a downshift</dt><dd>The lateral g the car measured at the moment of the shift, either way. A lap without G-force readings shows none and is never flagged or counted as clean.</dd>
+          <dt>Turning and braking downshift</dt><dd>Turning means that reading is at least 50% of the 95th percentile reached in bends on the complete laps of this track and car; braking means over 5% brake. It is a sign of risk at the moment of the shift, not proof of what caused a spin.</dd>
+          <dt>More than two laps</dt><dd>Up to three more laps can be added to the traces as C, D and E, dashed, each keeping its letter while it stays. Deltas and line offsets are then each lap against A. Quickest 5 adds the three quickest ticked laps that aren’t A or B. The coloured map, the tables, the brake ticks and the G-G figures stay with A and B.</dd>
+          <dt>G-forces</dt><dd>The car’s own accelerometer readings, smoothed by a centred 0.15 s average: lateral (+ to the left) and longitudinal (+ speeding up). Gravity is in them, so slopes and banking count. They are never estimated: a lap without them shows nothing.</dd>
+          <dt>Grip limit</dt><dd>Not the tyre’s true limit, only what this car has shown on this track: by speed, the 98th percentile of lateral g and of braking g over all complete laps, ticked or not, leaving out kerbs, running off, slides, the pits, incidents and speeds under 40 km/h. It never falls as speed rises, because a speed with few quick corners shows only what was asked for. Braking includes aerodynamic drag.</dd>
+          <dt>Grip used</dt><dd>Lateral and braking g as shares of the limit at that speed, combined as the root of the sum of squares. Off the brakes only the lateral share counts, as the engine limits how hard the car can speed up. The trace and averages count only braking (over 5%) or cornering at 30% of the limit or more. In the corner tables it is the average from the brake onset (or turn-in) to throttle pickup (or minimum speed). Over 100% happens: the limit is a high percentile, not the maximum. Peak lateral g is the highest reading, kerbs and bumps included, so it can pass the limit. More grip used doesn’t always mean a quicker corner.</dd>
           <dt>Flags</dt><dd>Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap.</dd>
         </dl>
         <p id="def-conditions"></p>
@@ -191,7 +224,7 @@
 <div class="drop" id="drop" hidden>Drop .ibt or zipped files to import them</div>
 <dialog id="mapview" aria-label="Racing lines, enlarged">
   <div class="mv-top">
-    <span class="mv-title">Racing lines <span class="key key0"></span>A <span class="key key1"></span>B</span>
+    <span class="mv-title">Racing lines <span id="mv-keys"><span class="key key0"></span>A <span class="key key1"></span>B</span></span>
     <button type="button" id="mv-close">Close</button>
   </div>
   <div class="mv-tools">

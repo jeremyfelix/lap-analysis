@@ -58,44 +58,26 @@
     }
     return out;
   }
-  /* estimated cornering load in g: speed x how fast the line driven turns, between the 0.15 s before and after.
-   * The yaw rate would also count the car rotating on the spot in a slide. Without GPS the line itself comes from the yaw rate. */
-  const loads = new WeakMap();
-  function corneringG(s) {
-    let out = loads.get(s);
-    if (out) return out;
-    const m = s.d.length, { t, x, y } = s, W = 0.1501;
-    out = new Float64Array(m);
-    for (let i = 0, a = 0, b = 0; i < m; i++) {
-      while (t[a] < t[i] - W) a++;
-      while (b < m - 1 && t[b + 1] <= t[i] + W) b++;
-      const time = (t[b] - t[a]) / 2;
-      if (a === i || b === i || !(time > 0)) continue;
-      let turn = Math.atan2(y[b] - y[i], x[b] - x[i]) - Math.atan2(y[i] - y[a], x[i] - x[a]);
-      turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
-      out[i] = Math.abs(s.speed[i] * turn / time) / 9.81;
-    }
-    loads.set(s, out);
-    return out;
-  }
-  /* every move down to a lower forward gear within the lap itself, at the first sample in the new gear */
+  /* every move down to a lower forward gear within the lap itself, at the first sample in the new gear. g is the lateral load
+   * the car measured there, null where it has no readings */
   function downshifts(lap) {
     const s = lap.s, gear = cleanGear(s);
     if (!gear) return [];
-    const g = corneringG(s), out = [];
+    const g = gForces(lap), out = [];
     for (let i = Math.max(1, lap.n0); i <= lap.n1; i++) {
       const from = gear[i - 1], to = gear[i], speed = s.speed[i] * 3.6;
       if (to < 1 || to >= from || speed < 20) continue;
-      out.push({ m: s.d[i], t: s.t[i], from, to, speed, steer: s.steer ? s.steer[i] * (180 / Math.PI) : null, brake: s.brk[i] * 100, g: g[i] });
+      out.push({ m: s.d[i], t: s.t[i], from, to, speed, steer: s.steer ? s.steer[i] * (180 / Math.PI) : null, brake: s.brk[i] * 100, g: g ? Math.abs(g.lat[i]) : null });
     }
     return out;
   }
-  /* what the car can do in a corner: the 95th percentile of the load over these laps, leaving out the straights */
+  /* what the car can do in a corner: the 95th percentile of the measured load over these laps, leaving out the straights.
+   * Laps without readings are left out; null if that leaves none */
   function corneringLimit(laps) {
     const v = [];
     for (const lap of laps) {
-      const s = lap.s, g = corneringG(s);
-      for (let i = lap.n0; i <= lap.n1; i++) if (g[i] > 0.3 && s.speed[i] * 3.6 > 20) v.push(g[i]);
+      const s = lap.s, g = gForces(lap);
+      for (let i = lap.n0; g && i <= lap.n1; i++) if (Math.abs(g.lat[i]) > 0.3 && s.speed[i] * 3.6 > 20) v.push(Math.abs(g.lat[i]));
     }
     if (!v.length) return null;
     return Float64Array.from(v).sort()[Math.floor(0.95 * (v.length - 1))];
@@ -103,7 +85,7 @@
   /* turning: at least this share of the limit */
   const TURNING_SHARE = 0.5;
   function classifyShift(shift, limit) {
-    if (limit === null || !(shift.g >= TURNING_SHARE * limit)) return null;
+    if (limit === null || shift.g === null || !(shift.g >= TURNING_SHARE * limit)) return null;
     return shift.brake > 5 ? 'turning-braking' : 'turning';
   }
   /* the corner a point leads into: the first whose exit is at or after it, round the lap */
@@ -172,8 +154,20 @@
       return k === 'gear' ? roundEven(v) : v;
     };
     let brakeRuns = null;
+    /* any per-sample array on the grid, with no values outside an incomplete lap */
+    const resample = (v) => {
+      const out = new Float64Array(D.length);
+      for (let q = 0, j = 0; q < D.length; q++) {
+        const x = D[q];
+        if (x < lo || x > hi) { out[q] = NaN; continue; }
+        while (j < core.xd.length - 2 && core.xd[j + 1] < x) j++;
+        const a = core.xd[j], b = core.xd[j + 1], f = x <= a ? 0 : x >= b ? 1 : (x - a) / (b - a);
+        out[q] = v[core.idx[j]] + (v[core.idx[j + 1]] - v[core.idx[j]]) * f;
+      }
+      return out;
+    };
     return {
-      lap, L, D, grid, raw, n0, n1, val,
+      lap, L, D, grid, raw, n0, n1, val, resample,
       /* sample views: the lap alone, or with the running either side of the line */
       view(wraps) { return wraps ? [0, m] : [n0, n1 + 1]; },
       brakeRuns() { return brakeRuns || (brakeRuns = runs((i) => raw.brk[i] > 5, 0, m)); },
@@ -428,7 +422,7 @@
     const out = {
       speed_at_apex_kmh: finite(val('speed', ap)), min_speed_kmh: rd(vmin), min_speed_m: Math.round(norm(im)),
       min_speed_at_window_edge: im === Math.floor(win[0]) || im === last,
-      exit_speed_kmh: finite(val('speed', ex)), brake_onset_m: null, brake_release_m: null, peak_brake_pct: null,
+      entry_speed_kmh: finite(val('speed', turn.entry)), exit_speed_kmh: finite(val('speed', ex)), brake_onset_m: null, brake_release_m: null, peak_brake_pct: null,
       brake_applications: null, brake_short_taps: null, turn_in_m: null, throttle_pickup_m: null, pickup_after: null,
       full_throttle_m: null, throttle_lifts: null, throttle_brake_overlap_s: null, min_throttle_pct: rd(thrMin),
       gear_at_min_speed: P.grid.gear ? Math.round(val('gear', im)) : null
@@ -501,6 +495,34 @@
       }
     }
     return out;
+  }
+
+  /* ---------- time through a corner ---------- */
+  /* the same two places for every lap: from the earlier of the window's start and 20 m before the reference lap first braked,
+   * but never before the previous corner's exit (round the lap too), to this corner's exit */
+  const GATE_LEAD = 20;
+  function cornerGates(turns, ref) {
+    const L = ref.L, fs = ref.fs, order = turns.slice().sort((a, b) => a.apexLap - b.apexLap), n = order.length;
+    order.forEach((t, i) => {
+      let start = t.win[0];
+      if (t.bw) {
+        const [v0, v1] = ref.view(t.wraps), d = ref.raw.d;
+        const first = ref.brakeRuns().find(([a, b]) => Math.min(b, v1) - Math.max(a, v0) >= samples(0.1, fs) && d[Math.max(a, v0)] >= t.bw[0] && d[Math.max(a, v0)] < t.bw[1]);
+        if (first) start = Math.min(start, d[Math.max(first[0], v0)] - GATE_LEAD);
+      }
+      const p = order[(i + n - 1) % n];
+      /* the previous corner, moved by whole laps so that it comes just before this one */
+      let by = 0;
+      while (p.apex + by >= t.apex) by -= L;
+      while (p.apex + by < t.apex - L) by += L;
+      start = Math.floor(Math.max(start, p.exit + by));
+      t.gate = start < t.exit ? [start, t.exit] : null;
+    });
+  }
+  function cornerTime(P, gate) {
+    if (!gate) return null;
+    const s = P.val('t', gate[1]) - P.val('t', gate[0]);
+    return Number.isFinite(s) ? s : null;
   }
 
   /* ---------- brake point as a distance board ---------- */
@@ -636,6 +658,8 @@
       };
     }
     for (const t of turns) t.board = boardZero(t, perLap[ref.id].turns[t.name], L);
+    cornerGates(turns, Object.assign({ fs }, ref.prep));
+    for (const l of laps) perLap[l.id].times = Object.fromEntries(turns.map((t) => [t.name, cornerTime(l.prep, t.gate)]));
     const refSeg = perLap[ref.id].segments;
     const bests = segments.map((s, i) => {
       let b = null, clean = null;
@@ -967,12 +991,13 @@
     const { L } = P, { from, to } = P.lap, d = P.raw.d;
     /* ground beyond the line counts where the recording runs on across it */
     const covers = (a, b) => (a < 0 ? from === 0 && d[0] <= a : from <= a) && (b > L ? to === L && d[d.length - 1] >= b : to >= b);
-    const turns = {};
+    const turns = {}, times = {};
     for (const t of result.turns) {
+      times[t.name] = t.gate && covers(t.gate[0], t.gate[1]) ? cornerTime(P, t.gate) : null;
       const a = Math.min(t.win[0], t.bw ? t.bw[0] : t.win[0]), b = Math.max(t.exit, t.win[1]);
       turns[t.name] = covers(a, b) ? turnMetrics(P, t, fs) : null;
     }
-    return { segments: result.segments.map((s) => (covers(s.start, s.end) ? { time: P.time(s.end) - P.time(s.start) } : null)), turns };
+    return { segments: result.segments.map((s) => (covers(s.start, s.end) ? { time: P.time(s.end) - P.time(s.start) } : null)), turns, times };
   }
 
   /* ---------- consistency over several laps ---------- */
@@ -1002,6 +1027,7 @@
         return st;
       };
       return {
+        corner_s: spread(ids.map((id) => (result.perLap[id].times || {})[t.name]).filter(Number.isFinite)), entry_speed_kmh: spread(of((m) => m.entry_speed_kmh).filter(Number.isFinite)),
         board: spread(of((m) => brakeBoard(t, m, L))), turn_in_m: along('turn_in_m'), min_speed_kmh: spread(of((m) => m.min_speed_kmh)),
         throttle_pickup_m: along('throttle_pickup_m'), exit_speed_kmh: spread(of((m) => m.exit_speed_kmh))
       };
@@ -1059,7 +1085,193 @@
     return { laps: n, litres: (n + spare) * perLap };
   }
 
-  const Analysis = { lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  /* ---------- g-forces and grip use ---------- */
+  const G_HALF = 0.075; /* smoothing: a centred average over 0.15 s, so nothing shifts in time */
+  function smooth(v, t, half) {
+    const out = new Float64Array(v.length);
+    for (let i = 0, a = 0, b = 0, sum = 0; i < v.length; i++) {
+      while (b < v.length && t[b] <= t[i] + half) sum += v[b++];
+      while (t[a] < t[i] - half) sum -= v[a++];
+      out[i] = sum / (b - a);
+    }
+    return out;
+  }
+  /* lateral (left +) and longitudinal (speeding up +) g per sample as the car measured it, or null: there is no stand-in */
+  const gCache = new WeakMap();
+  function gForces(lap) {
+    const s = lap.s;
+    if (!s.gLat || !s.gLon) return null;
+    let out = gCache.get(s);
+    if (!out) gCache.set(s, (out = { lat: smooth(s.gLat, s.t, G_HALF), lon: smooth(s.gLon, s.t, G_HALF) }));
+    return out;
+  }
+
+  /* The grip limit is what this driver has shown in this car on this track, not what the tyre can do: by speed, a high
+   * quantile of the lateral g and, on the brakes, of the slowing g (aero drag included) */
+  const GRIP = { quantile: 0.98, from: 40, band: 28.8, seconds: 2, slide: 0.5, brake: 5, turning: 0.3 };
+  /* samples that say something about grip on the road: on tarmac or paint, not on a kerb, sliding, in the pits or by an incident.
+   * A slide shows as the car rotating much faster or slower than its path turns (needs GPS) */
+  function gripSamples(lap, gps) {
+    const s = lap.s, m = s.d.length, t = s.t, ok = new Uint8Array(m), slid = new Uint8Array(m);
+    for (let i = 0, a = 0, b = 0; gps !== false && i < m; i++) {
+      while (t[a] < t[i] - 0.1001) a++;
+      while (b < m - 1 && t[b + 1] <= t[i] + 0.1001) b++;
+      if (!(a < i && b > i && t[b] > t[a])) continue;
+      let turn = Math.atan2(s.y[b] - s.y[i], s.x[b] - s.x[i]) - Math.atan2(s.y[i] - s.y[a], s.x[i] - s.x[a]);
+      turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
+      if (Math.abs(s.yaw[i] - turn / ((t[b] - t[a]) / 2)) > GRIP.slide) slid[i] = 1;
+    }
+    /* and half a second either side of it */
+    const near = new Uint8Array(m);
+    for (let i = 0, last = -Infinity; i < m; i++) { if (slid[i]) last = t[i]; if (t[i] - last <= 0.5) near[i] = 1; }
+    for (let i = m - 1, next = Infinity; i >= 0; i--) { if (slid[i]) next = t[i]; if (next - t[i] <= 0.5) near[i] = 1; }
+    for (let i = lap.n0; i <= lap.n1; i++) {
+      const mat = s.mat ? s.mat[i] : 1;
+      if (s.speed[i] * 3.6 < GRIP.from || near[i] || mat < 1 || mat > 9 || (s.kerb && s.kerb[i])) continue;
+      if ((lap.incidents || []).some((x) => Math.abs(x.d - s.d[i]) < 50)) continue;
+      ok[i] = 1;
+    }
+    return ok;
+  }
+  /* laps: [{lap, gps}], the complete laps of one track and car; those without G readings are left out. Null if the rest
+   * can't give both limits */
+  function gripLimits(laps, fs) {
+    const lat = [], brk = [];
+    for (const { lap, gps } of laps) {
+      const g = gForces(lap);
+      if (!g) continue;
+      const ok = gripSamples(lap, gps), s = lap.s;
+      for (let i = 0; i < ok.length; i++) {
+        if (!ok[i]) continue;
+        const k = Math.floor((s.speed[i] * 3.6 - GRIP.from) / GRIP.band);
+        (lat[k] || (lat[k] = [])).push(Math.abs(g.lat[i]));
+        if (s.brk[i] * 100 > GRIP.brake && g.lon[i] < 0) (brk[k] || (brk[k] = [])).push(-g.lon[i]);
+      }
+    }
+    /* never falling as speed rises: a band with few quick corners or hard stops shows only what was asked for */
+    const curve = (bands) => {
+      const out = [];
+      let top = 0;
+      bands.forEach((v, k) => {
+        if (v.length < GRIP.seconds * fs) return;
+        top = Math.max(top, Float64Array.from(v).sort()[Math.floor(GRIP.quantile * (v.length - 1))]);
+        out.push([GRIP.from + (k + 0.5) * GRIP.band, top]);
+      });
+      return out;
+    };
+    const a = curve(lat), b = curve(brk);
+    return a.length && b.length ? { lat: a, brake: b } : null;
+  }
+  /* the limit at a speed in km/h: straight lines between the bands, level beyond the ends */
+  function limitAt(curve, v) {
+    let i = 0;
+    while (i < curve.length && curve[i][0] < v) i++;
+    if (i === 0) return curve[0][1];
+    if (i === curve.length) return curve[i - 1][1];
+    const [v0, g0] = curve[i - 1], [v1, g1] = curve[i];
+    return g0 + (g1 - g0) * (v - v0) / (v1 - v0);
+  }
+  /* share of the limit in use, cornering and braking combined; off the brakes only cornering counts, the engine setting the
+   * rest. brake in %, speed in km/h */
+  function gripUse(lat, lon, brake, speed, limits) {
+    const side = Math.abs(lat) / limitAt(limits.lat, speed), stop = brake > GRIP.brake ? Math.max(0, -lon) / limitAt(limits.brake, speed) : 0;
+    return { use: 100 * Math.hypot(side, stop), turning: side >= GRIP.turning, braking: brake > GRIP.brake };
+  }
+  /* one lap on its grid: lat, lon, use (everywhere), shown (no value where neither braking nor cornering much, as a low figure
+   * there is no fault) and kind (1 braking, 2 turning, 3 both). Null without G readings */
+  function gripLap(P, limits) {
+    const g = gForces(P.lap);
+    if (!g) return null;
+    const lat = P.resample(g.lat), lon = P.resample(g.lon), n = P.D.length;
+    const use = limits ? new Float64Array(n) : null, shown = limits ? new Float64Array(n) : null, kind = new Uint8Array(n);
+    for (let i = 0; limits && i < n; i++) {
+      const u = gripUse(lat[i], lon[i], P.grid.brk[i], P.grid.speed[i], limits);
+      use[i] = u.use;
+      kind[i] = (u.braking ? 1 : 0) + (u.turning ? 2 : 0);
+      shown[i] = kind[i] && !Number.isNaN(u.use) ? u.use : NaN;
+    }
+    return { lat, lon, use, shown, kind };
+  }
+  /* between two grid metres: peak g each way and the average share of the limit while braking, doing both and turning */
+  function gripSummary(g, i0, i1) {
+    let left = 0, right = 0, braking = 0;
+    const sum = [0, 0, 0, 0], count = [0, 0, 0, 0];
+    for (let i = i0; i <= i1; i++) {
+      if (Number.isNaN(g.lat[i])) continue;
+      left = Math.max(left, g.lat[i]); right = Math.max(right, -g.lat[i]); braking = Math.max(braking, -g.lon[i]);
+      if (g.use && !Number.isNaN(g.use[i])) { sum[g.kind[i]] += g.use[i]; count[g.kind[i]]++; }
+    }
+    const mean = (k) => (count[k] ? sum[k] / count[k] : null);
+    return { left, right, braking, whileBraking: mean(1), whileBoth: mean(3), whileTurning: mean(2) };
+  }
+  /* the samples of a lap between two distances, in metres round the lap near `at` */
+  function between(P, from, to, at, fn) {
+    const L = P.L, d = P.raw.d, near = (m) => m + L * Math.round((at - m) / L);
+    const a = near(from), b = near(to), [v0, v1] = P.view(a < 0 || b > L);
+    for (let i = v0; b > a && i < v1; i++) if (d[i] >= a && d[i] <= b) fn(i);
+  }
+  function gripBetween(P, use, from, to, at) {
+    let sum = 0, n = 0;
+    between(P, from, to, at, (i) => { sum += use[i]; n++; });
+    return n ? sum / n : null;
+  }
+  /* one corner: average grip used from the brake onset (else turn-in, else where the bend begins) to throttle pickup (else the
+   * slowest point), and the peak lateral g between the gates. m: that lap's turnMetrics. use is per sample, for gripShortfall */
+  function cornerGrip(P, turn, m, limits) {
+    const g = gForces(P.lap), s = P.lap.s;
+    if (!g) return { grip: null, peak_lat_g: null, use: null };
+    const from = m.brake_onset_m !== null ? m.brake_onset_m : m.turn_in_m !== null ? m.turn_in_m : turn.entry;
+    const to = m.throttle_pickup_m !== null ? m.throttle_pickup_m : m.min_speed_m;
+    const use = limits ? Float64Array.from(g.lat, (v, i) => gripUse(v, g.lon[i], s.brk[i] * 100, s.speed[i] * 3.6, limits).use) : null;
+    let peak = null;
+    const [a, b] = turn.gate || turn.win;
+    between(P, a, b, turn.apex, (i) => { peak = Math.max(peak || 0, Math.abs(g.lat[i])); });
+    return { grip: use && gripBetween(P, use, from, to, turn.apex), peak_lat_g: peak, use };
+  }
+  /* where a lap leaves the most grip unused against the quickest one through a corner, over the same stretches of road (the
+   * quickest lap's braking before turn-in, braking into the turn, and from release to throttle). Null unless the gap is 15
+   * points of the limit or more over 10 m or more, on a lap at least 0.05 s slower through the corner. best, lap: {P, m, use, time} */
+  function gripShortfall(turn, best, lap) {
+    const m = best.m, at = turn.apex;
+    if (!(lap.time - best.time >= 0.05) || !best.use || !lap.use) return null;
+    const L = best.P.L, near = (v) => (v === null ? null : v + L * Math.round((at - v) / L));
+    const on = near(m.brake_onset_m), turnIn = near(m.turn_in_m), off = near(m.brake_release_m), pick = near(m.throttle_pickup_m);
+    const zones = [['straight', on, turnIn === null || off === null ? off : Math.min(turnIn, off)], ['trail', turnIn, off], ['mid', off === null ? turnIn : off, pick]];
+    let worst = null;
+    for (const [phase, a, b] of zones) {
+      if (a === null || b === null || b - a < 10) continue;
+      const q = gripBetween(best.P, best.use, a, b, at), p = gripBetween(lap.P, lap.use, a, b, at);
+      if (q !== null && p !== null && q - p >= 15 && (!worst || q - p > worst.best - worst.lap)) worst = { phase, from: a, to: b, best: q, lap: p };
+    }
+    return worst;
+  }
+
+  /* ---------- the same recording again ---------- */
+  /* how much of a recording a session holds: its complete laps, then the samples of its laps and incomplete laps */
+  function holds(session, partials) {
+    const all = session.laps.concat((partials && session.partials) || []);
+    return { laps: session.laps.length, samples: all.reduce((n, l) => n + l.n1 - l.n0 + 1, 0) };
+  }
+  /* an import takes the stored session's place only if it holds at least as much, so a cut-off copy can't */
+  function replaces(stored, incoming) {
+    /* a session stored before incomplete laps were kept can only be compared by its complete ones */
+    const both = !!stored.partials, a = holds(stored, both), b = holds(incoming, both);
+    return b.laps > a.laps || (b.laps === a.laps && b.samples >= a.samples);
+  }
+
+  /* stored by an older version of the parser: told by its number, never by what it lacks, as some files never had it */
+  const isStale = (session, version) => !(session.dataVersion >= version);
+  /* what a stale session is without, in words */
+  function missingData(s) {
+    const laps = s.laps.concat(s.partials || []), out = [];
+    if (laps.length && !laps.some((l) => l.s.mat)) out.push('track edges');
+    if (s.hasLatLon && !s.origin) out.push('line comparison across sessions');
+    if (!s.partials) out.push('incomplete laps');
+    if (laps.length && !laps.some((l) => l.s.gLat)) out.push(...(laps.some((l) => l.s.gear) ? ['G-forces', 'downshift checks'] : ['G-forces']));
+    return out;
+  }
+
+  const Analysis = { GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);

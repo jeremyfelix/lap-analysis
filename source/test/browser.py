@@ -20,6 +20,7 @@ with sync_playwright() as p:
     engine = p.chromium if NAME in ('chromium', 'chrome') else getattr(p, NAME)
     opts = dict(viewport={'width': 1200, 'height': 900}, color_scheme='light', timezone_id='America/Los_Angeles')
     if NAME == 'chrome': opts['channel'] = 'chrome'
+    if NAME == 'chromium' and os.environ.get('CHROMIUM'): opts['executable_path'] = os.environ['CHROMIUM']
     errors, requests = [], []
 
     def launch():
@@ -31,6 +32,14 @@ with sync_playwright() as p:
         pg.goto(PAGE); pg.wait_for_selector('body[data-ready]')
         return ctx, pg
 
+    PREFS = """() => new Promise((ok) => { const r = indexedDB.open('lap-analysis'); r.onsuccess = () => {
+      const q = r.result.transaction('prefs').objectStore('prefs').get('prefs'); q.onsuccess = () => { r.result.close(); ok(JSON.stringify((q.result || {}).names || {})); }; }; })"""
+    def stored_name(name, gone=False):
+        """waits for a rename, or its removal, to be in IndexedDB, so that a reload can't overtake the write"""
+        for _ in range(300):
+            if (name in pg.evaluate(PREFS)) != gone: return
+            pg.wait_for_timeout(100)
+        raise AssertionError(f'{name!r} {"still" if gone else "not"} stored')
     def imported(pg, n):
         expect(pg.locator('.job.done, .job.failed')).to_have_count(n, timeout=60000)
 
@@ -86,6 +95,7 @@ with sync_playwright() as p:
     opt = lambda sel: pg.eval_on_selector(sel, 'e => e.options[e.selectedIndex].text')
     check(opt('#lapA').startswith('15:00 lap 2') and opt('#lapB').startswith('15:13 lap 6'), 'default A/B as on the original page')
     check(opt('#turn') == 'T7', 'default corner T7')
+    pg.check('#sort-lap')  # the corner table starts sorted by corner time
     row = pg.inner_text('#corners-table tbody tr:first-child').split()
     check('1840.2' in row and '95.6' in row and '1954.1' in row and '83.0' in row and '150.7' in row, 'T7 reference row: ' + ' '.join(row))
     segs = pg.inner_text('#segments-table tbody')
@@ -107,7 +117,7 @@ with sync_playwright() as p:
     check(pg.locator('.map-zoom').count() == 1, 'corner zoom highlights the map')
     pg.locator('#traces-card').screenshot(path=SHOTS / f'{NAME}-zoom-seg.png')
     pg.click('#reset-zoom')
-    plot = pg.locator('.sf-plot'); plot.scroll_into_view_if_needed(); bb = plot.bounding_box()
+    plot = pg.locator('.sf-plot'); plot.evaluate("e => e.scrollIntoView({ block: 'start' })"); bb = plot.bounding_box()
     pg.mouse.move(bb['x'] + bb['width'] * .72, bb['y'] + 150)
     check(pg.locator('.sf-tip').is_visible(), 'tooltip: ' + ' | '.join(pg.inner_text('.sf-tip').split('\n')[:3]))
     pg.screenshot(path=SHOTS / f'{NAME}-crosshair.png')
@@ -121,14 +131,14 @@ with sync_playwright() as p:
     pg.keyboard.press('+'); check(opt('#zoom') == 'Dragged range', 'keyboard zoom'); pg.keyboard.press('0')
 
     pg.click('#rename-corners summary')
-    box = pg.locator('[data-rename=corners][data-auto=T7]'); box.fill('Hairpin <b>x</b>'); box.press('Enter'); pg.wait_for_timeout(100)
+    box = pg.locator('[data-rename=corners][data-auto=T7]'); box.fill('Hairpin <b>x</b>'); box.press('Enter'); stored_name('Hairpin <b>x</b>')
     check(opt('#turn') == 'Hairpin <b>x</b>' and pg.locator('#corners-card b').count() == 0, 'rename corner, as text only')
     pg.click('#rename-segments summary')
-    box = pg.locator('[data-rename=segments][data-auto=T17]'); box.fill('Sunset'); box.press('Enter'); pg.wait_for_timeout(100)
+    box = pg.locator('[data-rename=segments][data-auto=T17]'); box.fill('Sunset'); box.press('Enter'); stored_name('Sunset')
     pg.reload(); pg.wait_for_selector('body[data-ready]')
     check('Sunset' in pg.inner_text('#segments-table') and 'Hairpin' in pg.eval_on_selector('#turn', 'e => e.innerText + e.textContent'), 'names persist')
     for kind, auto in (('corners', 'T7'), ('segments', 'T17')):
-        pg.click(f'#rename-{kind} summary'); box = pg.locator(f'[data-rename={kind}][data-auto={auto}]'); box.fill(''); box.press('Enter'); pg.wait_for_timeout(100); pg.click(f'#rename-{kind} summary')
+        pg.click(f'#rename-{kind} summary'); box = pg.locator(f'[data-rename={kind}][data-auto={auto}]'); box.fill(''); box.press('Enter'); stored_name('Sunset' if kind == 'segments' else 'Hairpin', gone=True); pg.click(f'#rename-{kind} summary')
 
     pg.check('#unit-mph')
     check('(mph)' in pg.inner_text('#corners-table thead') and '51.6' in pg.inner_text('#corners-table tbody tr:first-child'), 'mph')
@@ -145,7 +155,7 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(250)
     pg.locator('#segments-table').evaluate('e => e.parentElement.scrollLeft = 400')
     pg.locator('#segments-card').screenshot(path=SHOTS / f'{NAME}-390-scrolled.png')
-    plot = pg.locator('.sf-plot'); plot.scroll_into_view_if_needed(); bb = plot.bounding_box()
+    plot = pg.locator('.sf-plot'); plot.evaluate("e => e.scrollIntoView({ block: 'start' })"); bb = plot.bounding_box()
     pg.mouse.move(bb['x'] + bb['width'] - 12, bb['y'] + 120)
     tip = pg.locator('.sf-tip').bounding_box()
     check(tip['x'] >= 0 and tip['x'] + tip['width'] <= 390, 'tooltip stays on screen at 390')
@@ -160,6 +170,9 @@ with sync_playwright() as p:
     msgs = pg.eval_on_selector_all('.job', 'e => e.map(j => j.className + ": " + j.innerText.replace(/\\s+/g, " "))')
     print('  ', msgs)
     check(pg.locator('.job.failed').count() == 2 and pg.locator('.session').count() == 2, 'bad files reported one by one')
+    cut_row = pg.locator('.job', has_text='cut.ibt').inner_text()
+    check('Not imported: a fuller copy of this recording is already here (4 complete laps, this file has none)' in cut_row, 'the cut copy is refused: ' + cut_row)
+    check(pg.locator('.session').first.locator('.lap input').count() == 4 and pg.locator('.lap input').count() == 17, 'and the stored session keeps its 4 laps')
     pg.screenshot(path=SHOTS / f'{NAME}-errors.png')
     pg.locator('.session .remove').first.click()
     expect(pg.locator('.session')).to_have_count(1)
