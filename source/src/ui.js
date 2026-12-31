@@ -221,6 +221,7 @@
     /* no session of this track and car has a complete lap: the traces compare incomplete ones, with no reference lap */
     const bare = !laps.length && partials.length > 0;
     model = { groups: all, list, names, first, L, laps, selected, partials, pool: selected.concat(partials), result, bare, profile: !!profile, trackKey: tk, cornerName };
+    pruneSlots();
     const has = (id) => model.pool.some((l) => l.id === id);
     if (bare) {
       const widest = partials.slice().sort((p, q) => (q.lap.to - q.lap.from) - (p.lap.to - p.lap.from));
@@ -494,7 +495,77 @@
     if (model.result) renderPair();
   }
 
-  const COLORS = ['var(--s0)', 'var(--s1)'];
+  const COLORS = ['var(--s0)', 'var(--s1)', 'var(--c2)', 'var(--c3)', 'var(--c4)'];
+  /* laps beyond A and B are dashed, so they can be told apart without colour; each keeps its letter while it stays */
+  const DASH = [null, null, '8 3', '2 2', '9 3 2 3'], LETTERS = 'ABCDE';
+  const slots = () => (prefs.extras && prefs.extras[prefs.group]) || [null, null, null];
+  function setSlots(list) { prefs.extras = Object.assign({}, prefs.extras, { [prefs.group]: list }); savePrefs(); drawTraces(); }
+  /* the laps on the traces as {l, k}: A, B, then whichever extras are on offer and not already A or B */
+  function compared() {
+    const out = [view.a, view.b].map((id, k) => ({ l: lapById(id), k }));
+    slots().forEach((id, j) => { const l = id && id !== view.a && id !== view.b && lapById(id); if (l) out.push({ l, k: j + 2 }); });
+    return out;
+  }
+  /* extras that no longer exist are forgotten; unticked ones only wait */
+  function pruneSlots() {
+    const have = new Set(model.laps.concat(model.partials).map((l) => l.id)), now = slots();
+    if (now.some((id) => id && !have.has(id))) { prefs.extras = Object.assign({}, prefs.extras, { [prefs.group]: now.map((id) => (have.has(id) ? id : null)) }); savePrefs(); }
+  }
+  function addSlot(id) {
+    const list = slots().slice(), free = list.findIndex((x) => !x || !model.pool.some((l) => l.id === x));
+    if (free >= 0 && id) { list[free] = id; setSlots(list); }
+  }
+  function renderExtras() {
+    const list = slots(), taken = new Set([view.a, view.b, ...list]);
+    const options = model.selected.map(lapOption).concat(model.partials.map((l) => [l.id, l.name + ' · ' + coverage(l), model.names.get(l.session.id) + ' · Incomplete laps', metres(l)])).filter((o) => !taken.has(o[0]));
+    const full = list.every((id) => id && model.pool.some((l) => l.id === id));
+    fillSelect($('add-lap'), [['', full ? 'Five laps shown' : 'Choose a lap…'], ...options], '');
+    $('add-lap').disabled = full || !options.length;
+    $('quickest').disabled = !(model.byTime || []).length;
+    const chips = list.map((id, j) => {
+      const l = id && model.pool.find((x) => x.id === id);
+      if (!l) return null;
+      const k = j + 2, same = id === view.a ? ' (same as lap A)' : id === view.b ? ' (same as lap B)' : '';
+      return h('li', { class: 'chip' }, lineKey(k), h('b', { text: LETTERS[k] }), h('span', { text: l.name + same }),
+        h('button', { type: 'button', 'data-slot': j, 'aria-label': 'Remove lap ' + LETTERS[k] + ', ' + l.name, text: '×', onclick: () => { const next = slots().slice(); next[j] = null; setSlots(next); $('add-lap').focus(); } }));
+    }).filter(Boolean);
+    $('lap-chips').replaceChildren(...chips);
+    $('clear-laps').disabled = !chips.length;
+  }
+  /* a short sample of a lap's line */
+  function lineKey(k) {
+    const el = document.createElementNS('http://www.w3.org/2000/svg', 'svg'), line = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+    el.setAttribute('class', 'line-key'); el.setAttribute('width', 22); el.setAttribute('height', 8); el.setAttribute('aria-hidden', 'true');
+    line.setAttribute('x1', 0); line.setAttribute('x2', 22); line.setAttribute('y1', 4); line.setAttribute('y2', 4);
+    line.style.stroke = COLORS[k]; if (DASH[k]) line.style.strokeDasharray = DASH[k];
+    el.append(line);
+    return el;
+  }
+  const gearText = (v) => (Number.isNaN(v) ? '—' : v < 0 ? 'R' : v === 0 ? 'N' : String(v));
+  /* readout with a row per lap: columns [heading, value(set, i)] that the panels shown ask for. per: also each lap's gap and line */
+  function lapColumns(sets, per, chosen) {
+    const cols = [], P = sets[0].l.prep;
+    const grid = (key, dp, scale) => (s, i) => num(s.l.prep.grid[key] ? s.l.prep.grid[key][i] * (scale || 1) : null, dp);
+    if (per) cols.push(['Δ s', (s, i) => (s.k ? (Number.isNaN(s.delta(i)) ? '—' : signed(s.delta(i), 2)) : '')]);
+    cols.push([speedUnit() === 'mph' ? 'mph' : 'km/h', grid('speed', 0, speedFactor())], ['Thr', grid('thr', 0)], ['Brk', grid('brk', 0)]);
+    if (chosen('gear') && P.grid.gearStep) cols.push(['Gear', (s, i) => (s.l.prep.grid.gearStep ? gearText(s.l.prep.grid.gearStep[i]) : '—')]);
+    if (chosen('steer') && P.grid.steer) cols.push(['Str°', grid('steer', 0)]);
+    const g = (key, dp) => (s, i) => num(s.g && s.g[key] ? s.g[key][i] : null, dp);
+    if (chosen('g') && sets.some((s) => s.g)) cols.push(['Lat', g('lat', 1)], ['Lon', g('lon', 1)]);
+    if (chosen('grip') && sets.some((s) => s.g && s.g.use)) cols.push(['Grip', g('use', 0)]);
+    if (per && chosen('line') && sets[0].off) cols.push(['Line', (s, i) => (s.k ? (!s.off || Number.isNaN(s.off[i]) ? '—' : signed(s.off[i], 1)) : '')]);
+    return cols;
+  }
+  /* the shift that puts each set's positions in lap A's frame and its line offset from A; null where that can't be known */
+  function placeSets(sets) {
+    const A0 = sets[0].l;
+    for (const s of sets) {
+      s.shift = !A0.session.hasLatLon || !s.l.session.hasLatLon ? null : s.k ? A.originShift(s.l.session, A0.session) : { x: 0, y: 0 };
+      s.off = s.shift ? A.lineOffset(A0.prep, s.l.prep, s.shift) : null;
+    }
+  }
+
+
 
   /* ---------- map colouring ---------- */
   const mix = (a, pct, b) => 'color-mix(in srgb, var(' + a + ') ' + Math.round(pct) + '%, var(' + b + '))';
@@ -568,35 +639,50 @@
 
   /* ---------- the enlarged map ---------- */
   function enlarge(from) {
-    const A0 = lapById(view.a), B0 = lapById(view.b), P = A0.prep, Q = B0.prep, r = model.result, L = model.L;
-    const shift = A0.session.hasLatLon && B0.session.hasLatLon && A.originShift(B0.session, A0.session);
-    if (!shift) return;
-    const offset = A.lineOffset(P, Q, shift), edges = trackEdges(), kv = speedFactor();
-    const lap = (l, by, j) => ({ color: COLORS[j], x: l.prep.grid.x.map((v) => v + by.x), y: l.prep.grid.y.map((v) => v + by.y),
-      brakes: A.brakeOnsets(l.prep, l.session.fs, l.partial ? l.lap.from : 0, l.partial ? l.lap.to : L).map((d) => Math.round(d)) });
-    const laps = [lap(A0, { x: 0, y: 0 }, 0), lap(B0, shift, 1)];
+    const all = compared(), A0 = all[0].l, B0 = all[1].l, P = A0.prep, Q = B0.prep, r = model.result, L = model.L;
+    placeSets(all);
+    if (!all[1].shift) return;
+    const sets = all.filter((s) => s.shift), extra = sets.length > 2;
+    const offset = sets[1].off, edges = trackEdges(), kv = speedFactor();
+    const laps = sets.map(({ l, k, shift }) => ({ color: COLORS[k], dash: DASH[k], letter: LETTERS[k], main: k < 2, x: l.prep.grid.x.map((v) => v + shift.x), y: l.prep.grid.y.map((v) => v + shift.y),
+      brakes: k > 1 ? [] : A.brakeOnsets(l.prep, l.session.fs, l.partial ? l.lap.from : 0, l.partial ? l.lap.to : L).map((d) => Math.round(d)) }));
     /* each lap's distance from the edges, measured square to the line the edges were built on */
-    const sides = [[A0, laps[0]], [B0, laps[1]]].map(([l, q]) => {
-      const to = edges && edges.E && A.originShift(A0.session, edges.session);
+    const sides = sets.map(({ l }, j) => {
+      const q = laps[j], to = edges && edges.E && A.originShift(A0.session, edges.session);
       return (i) => {
         const p = to && !Number.isNaN(q.x[i]) && A.locate(edges.frame, q.x[i] + to.x, q.y[i] + to.y, i);
         if (!p) return [null, null];
-        const j = Math.round(p[0]) % edges.frame.n;
-        return [edges.E.left[j] - p[1], p[1] - edges.E.right[j]];
+        const n = Math.round(p[0]) % edges.frame.n;
+        return [edges.E.left[n] - p[1], p[1] - edges.E.right[n]];
       };
     });
+    for (const s of sets) {
+      const R = s.l.prep;
+      let j = 0;
+      while (j < P.D.length - 1 && Number.isNaN(R.grid.t[j] - P.grid.t[j])) j++;
+      const from = [A0, s.l].every((l) => !l.partial || l.lap.from === 0) || !model.bare ? 0 : R.grid.t[j] - P.grid.t[j];
+      const counted = model.bare || [A0, s.l].every((l) => !l.partial || l.lap.from === 0);
+      s.delta = (i) => (counted ? R.grid.t[i] - P.grid.t[i] - from : NaN);
+      s.g = gripOf(s.l).lap;
+    }
     const fromLine = [A0, B0].every((l) => !l.partial || l.lap.from === 0);
     /* with no complete lap anywhere the gap starts, as on the traces, at the first metre both cover */
     let k0 = 0;
     while (k0 < P.D.length - 1 && Number.isNaN(Q.grid.t[k0] - P.grid.t[k0])) k0++;
     const since = !fromLine && model.bare ? k0 : null, base = since === null ? 0 : Q.grid.t[k0] - P.grid.t[k0];
     const read = (i) => {
+      if (extra) {
+        const cols = lapColumns(sets, true, () => true);
+        if (edges && edges.E) cols.push(['L m', (s, n) => num(sides[sets.indexOf(s)](n)[0], 1)], ['R m', (s, n) => num(sides[sets.indexOf(s)](n)[1], 1)]);
+        return { head: Math.round(P.D[i]) + ' m' + (since === null ? '' : ' · gaps from ' + Math.round(P.D[since]) + ' m'), header: ['', ...cols.map((c) => c[0])],
+          rows: sets.map((s) => [LETTERS[s.k], ...cols.map((c) => c[1](s, i))]), keys: sets.map((s) => [COLORS[s.k], !!DASH[s.k]]) };
+      }
       const both = [P, Q], cell = (key, dp, scale) => both.map((p) => num(p.grid[key][i] * scale, dp));
       const gear = () => both.map((p) => { const v = p.grid.gearStep[i]; return Number.isNaN(v) ? '—' : v < 0 ? 'R' : v === 0 ? 'N' : String(v); });
       const rows = [[speedUnit(), ...cell('speed', 1, kv)], ['Throttle %', ...cell('thr', 0, 1)], ['Brake %', ...cell('brk', 0, 1)]];
       if (P.grid.gearStep && Q.grid.gearStep) rows.push(['Gear', ...gear()]);
       if (P.grid.steer && Q.grid.steer) rows.push(['Steer °', ...cell('steer', 0, 1)]);
-      rows.push(...gRows([A0, B0].map((l) => gripOf(l).lap), i, true, true));
+      rows.push(...gRows(sets.map((s) => s.g), i, true, true));
       const e = sides.map((f) => f(i));
       if (edges && edges.E) rows.push(['Left edge m', ...e.map((v) => num(v[0], 1))], ['Right edge m', ...e.map((v) => num(v[1], 1))]);
       const delta = Q.grid.t[i] - P.grid.t[i] - base;
@@ -608,7 +694,7 @@
     let mid = view.at !== null && view.at >= x0 && view.at <= x1 ? view.at : Math.round((x0 + x1) / 2);
     /* the whole lap starts at the line, or where the data does */
     if (view.zoom === 'all' && view.at === null) mid = Math.max(0, laps[0].x.findIndex((v, i) => !Number.isNaN(v) || !Number.isNaN(laps[1].x[i])));
-    window.MapView.show({ laps, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: mid, names: [A0.name, B0.name], read,
+    window.MapView.show({ laps, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: mid, names: sets.map((s) => s.l.name), read,
       done: (i) => {
         if (i !== null) view.at = i;
         drawTraces();
@@ -619,10 +705,10 @@
   const enlargeButton = (from) => h('button', { type: 'button', class: 'map-enlarge', 'data-from': from, text: 'Enlarge', 'aria-label': 'Enlarge the racing lines', onclick: () => enlarge(from) });
 
   /* ---------- the two racing lines over the zoomed range, equal scale both ways, north up ---------- */
-  function drawLineMap(box, a, b, shift, edges, i0, i1, W, maxH) {
-    const ids = d3.range(i0, i1 + 1);
-    const laps = [[a, { x: 0, y: 0 }], [b, shift]].map(([l, s]) => {
-      const q = { l, x: (i) => l.prep.grid.x[i] + s.x, y: (i) => l.prep.grid.y[i] + s.y };
+  function drawLineMap(box, sets, edges, i0, i1, W, maxH) {
+    const ids = d3.range(i0, i1 + 1), extra = sets.length > 2;
+    const laps = sets.map(({ l, k, shift: s }) => {
+      const q = { l, k, x: (i) => l.prep.grid.x[i] + s.x, y: (i) => l.prep.grid.y[i] + s.y };
       /* the part of the range this lap covers */
       const has = ids.filter((i) => !Number.isNaN(q.x(i)));
       q.lo = has[0]; q.hi = has[has.length - 1];
@@ -642,7 +728,7 @@
     const H = Math.round(Math.max(110, (ey[1] - ey[0]) * k + 56));
     const mx = (v) => W / 2 + (v - (ex[0] + ex[1]) / 2) * k, my = (v) => (H - 24) / 2 - (v - (ey[0] + ey[1]) / 2) * k;
     const svg = box.append('svg').attr('class', 'sf-svg sf-line').attr('width', W).attr('height', H).attr('role', 'img')
-      .attr('aria-label', 'Racing lines of lap A, ' + a.name + ', and lap B, ' + b.name + ', over the zoomed part, north up');
+      .attr('aria-label', 'Racing lines of ' + listed(sets.map((s) => 'lap ' + LETTERS[s.k] + ', ' + s.l.name)) + ', over the zoomed part, north up');
     /* screen position and unit direction of travel at a distance the lap covers */
     const at = (q, d) => {
       const i = Math.max(q.lo, Math.min(q.hi - 1, Math.floor(d))), j = Math.min(q.hi, i + 1), f = Math.max(0, Math.min(1, d - i));
@@ -651,14 +737,15 @@
     };
     for (const [x, y] of edges || []) svg.append('path').attr('class', 'edge').attr('d', d3.line().defined((i) => !Number.isNaN(x[i])).x((i) => mx(x[i])).y((i) => my(y[i]))(ids));
     svg.on('click', () => enlarge('line'));
-    laps.forEach((q, j) => {
-      svg.append('path').attr('class', 'lap-line').attr('d', d3.line().defined((i) => !Number.isNaN(q.x(i))).x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(ids)).style('stroke', COLORS[j]);
+    for (const q of laps.filter((q) => q.k > 1).concat(laps.filter((q) => q.k < 2))) {
+      svg.append('path').attr('class', extra ? 'lap-line ' + (q.k < 2 ? 'main' : 'extra') : 'lap-line').attr('d', d3.line().defined((i) => !Number.isNaN(q.x(i))).x((i) => mx(q.x(i))).y((i) => my(q.y(i)))(ids))
+        .style('stroke', COLORS[q.k]).style('stroke-dasharray', DASH[q.k]);
       /* a tick to one side where the brakes went on: A left of travel, B right */
-      for (const d of q.lo === undefined ? [] : A.brakeOnsets(q.l.prep, q.l.session.fs, q.lo, q.hi)) {
-        const p = at(q, d), side = j ? -1 : 1;
-        svg.append('line').attr('class', 'tick').attr('x1', p.x).attr('y1', p.y).attr('x2', p.x + side * 9 * p.ty).attr('y2', p.y - side * 9 * p.tx).style('stroke', COLORS[j]);
+      for (const d of q.lo === undefined || q.k > 1 ? [] : A.brakeOnsets(q.l.prep, q.l.session.fs, q.lo, q.hi)) {
+        const p = at(q, d), side = q.k ? -1 : 1;
+        svg.append('line').attr('class', 'tick').attr('x1', p.x).attr('y1', p.y).attr('x2', p.x + side * 9 * p.ty).attr('y2', p.y - side * 9 * p.tx).style('stroke', COLORS[q.k]);
       }
-    });
+    }
     const start = laps.find((q) => q.lo !== undefined), s = at(start, start.lo);
     svg.append('path').attr('class', 'start').style('fill', 'var(--fg)')
       .attr('d', 'M' + (s.x + 7 * s.tx) + ' ' + (s.y + 7 * s.ty) + 'L' + (s.x - 4 * s.tx - 5 * s.ty) + ' ' + (s.y - 4 * s.ty + 5 * s.tx) + 'L' + (s.x - 4 * s.tx + 5 * s.ty) + ' ' + (s.y - 4 * s.ty - 5 * s.tx) + 'Z');
@@ -666,7 +753,7 @@
     for (const v of [2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) if (v * k <= W * 0.35) len = v;
     svg.append('path').attr('class', 'bar').attr('d', 'M8 ' + (H - 12) + 'v6h' + len * k + 'v-6');
     svg.append('text').attr('x', 14 + len * k).attr('y', H - 5).text(len + ' m');
-    const marks = laps.map((q, j) => svg.append('circle').attr('class', 'marker').attr('r', 4.5).style('fill', COLORS[j]).style('display', 'none'));
+    const marks = laps.map((q) => svg.append('circle').attr('class', 'marker').attr('r', 4.5).style('fill', COLORS[q.k]).style('display', 'none'));
     return {
       show: (i) => laps.forEach((q, j) => (Number.isNaN(q.x(i)) ? marks[j].style('display', 'none') : marks[j].attr('cx', mx(q.x(i))).attr('cy', my(q.y(i))).style('display', null))),
       hide: () => marks.forEach((m) => m.style('display', 'none'))
@@ -678,7 +765,11 @@
     const el = $('traces');
     if (!model || !(model.result || model.bare)) return;
     const A0 = lapById(view.a), B0 = lapById(view.b);
-    staleNote([['A', A0], ['B', B0]]);
+    const sets = compared(), extra = sets.length > 2;
+    /* extras first, so that A and B are drawn on top */
+    const drawn = sets.slice(2).concat(sets.slice(0, 2));
+    staleNote(sets.map((s) => [LETTERS[s.k], s.l]));
+    renderExtras();
     const P = A0.prep, Q = B0.prep, d = P.D, L = model.L, r = model.result, corners = r ? r.turns : [];
     const [x0, x1] = zoomRange();
     let i0 = Math.max(0, Math.floor(x0)); const i1 = Math.min(d.length - 1, x1 >= L ? d.length - 1 : Math.floor(x1));
@@ -700,6 +791,16 @@
     const base = zoomed || !lineStart ? Q.grid.t[k0] - P.grid.t[k0] || 0 : 0;
     const since = k0 > i0 || (!lineStart && !zoomed) ? ', from ' + Math.round(d[k0]) + ' m' : zoomed ? ', from left edge' : '';
     const delta = (i) => Q.grid.t[i] - P.grid.t[i] - base;
+    /* every other lap against A, each from where it can first be counted */
+    for (const s of sets) {
+      const R = s.l.prep;
+      let j = i0;
+      while (j < i1 && Number.isNaN(R.grid.t[j] - P.grid.t[j])) j++;
+      const from = zoomed || ![A0, s.l].every((l) => !l.partial || l.lap.from === 0) ? R.grid.t[j] - P.grid.t[j] || 0 : 0;
+      s.delta = (i) => R.grid.t[i] - P.grid.t[i] - from;
+      s.g = gripOf(s.l).lap;
+    }
+    placeSets(sets);
     const kv = speedFactor();
     el.replaceChildren();
 
@@ -756,26 +857,27 @@
     let shift = null, why = '';
     if (!A0.session.hasLatLon || !B0.session.hasLatLon) why = 'The recording has no GPS position, so the racing lines can’t be compared.';
     else if (!(shift = A.originShift(B0.session, A0.session))) why = 'Import these sessions again to compare lines across sessions: they were imported before the app kept their position.';
-    const offset = shift && A.lineOffset(P, Q, shift);
+    const offset = shift && sets[1].off;
     const edges = shift && zoomed ? trackEdges() : null;
-    const lines = shift && zoomed ? drawLineMap(column, A0, B0, shift, edgePoints(edges, A0.session), i0, i1, mapW, wide ? mapW : 240) : null;
+    const lines = shift && zoomed ? drawLineMap(column, sets.filter((s) => s.shift), edgePoints(edges, A0.session), i0, i1, mapW, wide ? mapW : 240) : null;
     if (shift) column.node().append(enlargeButton(lines ? 'line' : 'overview'));
     /* say so when the zoomed or whole lap holds ground one of the incomplete laps never covered */
     const none = [P, Q].map((p) => idx.every((i) => Number.isNaN(p.grid.t[i])));
     const gap = none[0] && none[1] ? 'Neither lap has any data in this range. ' : none[0] ? 'Lap A has no data in this range. ' : none[1] ? 'Lap B has no data in this range. '
       : idx.every((i) => Number.isNaN(Q.grid.t[i] - P.grid.t[i])) ? 'The two laps don’t cover any of the same ground here. '
         : [A0, B0].some((l) => l.partial) ? 'Gaps are ground an incomplete lap didn’t cover. ' : '';
-    $('line-note').textContent = gap + (why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). ' + edgeNote(edges)
+    $('line-note').textContent = gap + (extra ? 'The coloured map compares A and B only. ' + (shift && sets.some((s) => !s.shift) ? 'A lap without a position that can be matched to A’s has no line here. ' : '') : '') + (why || (zoomed ? 'The second map shows the racing lines: the arrow marks the start, and a short tick beside a line is where that lap’s brakes went on (A to the left of travel, B to the right). ' + (extra ? 'Other laps are dashed, without ticks. ' : '') + edgeNote(edges)
       : r ? 'Zoom to a corner or segment to compare the two racing lines.' : 'Drag across a trace to zoom in and compare the two racing lines, or press Enlarge.'));
 
     /* stacked panels */
-    const laps = [A0, B0], gs = laps.map((l) => gripOf(l).lap);
+    const laps = sets.map((s) => s.l), gs = sets.map((s) => s.g);
+    const narrow = full < 560;
     const m = { l: 38, r: 8 };
     const x = d3.scaleLinear([x0, x1], [m.l, W - m.r]);
     const holder = d3.select(el).append('div').style('position', 'relative').style('width', W + 'px');
     const svg = holder.append('svg').attr('class', 'sf-svg sf-plot').attr('width', W).attr('role', 'group').attr('tabindex', 0)
       .attr('aria-label', 'Time delta, speed, throttle, brake' + (showing('gear') && P.grid.gearStep && Q.grid.gearStep ? ', gear' : '') + (showing('steer') ? ', steering' : '') + (showing('g') && gs.some(Boolean) ? ', g-forces' : '')
-        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + A0.name + ' and ' + B0.name + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
+        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
     svg.append('defs').append('clipPath').attr('id', 'clip').append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', 2000);
 
     /* corner labels, in as many rows as needed */
@@ -799,26 +901,34 @@
     const dext = d3.extent([0, ...dvals]);
     if (dext[1] - dext[0] < 0.1) { dext[0] -= 0.05; dext[1] += 0.05; }
     const hasSteer = !!(P.grid.steer && Q.grid.steer);
+    /* a series per lap: [values, colour, where they are if not on idx, set] */
+    const per = (get, from) => drawn.filter((s) => !from || s.k >= from).map((s) => [get(s), COLORS[s.k], undefined, s]);
+    if (extra) {
+      const all = sets.slice(1).flatMap((s) => idx.map(s.delta));
+      const e = d3.extent([0, ...all]);
+      dext[0] = Math.min(dext[0], e[0]); dext[1] = Math.max(dext[1], e[1]);
+    }
     const panels = [
-      { title: 'Delta B − A (s), up = B losing' + since, h: 100, dom: pad(dext, 0.08), zero: true, ticks: 4, series: [[dvals, 'var(--fg)']] },
+      { title: extra ? 'Delta to A (s), up = slower than A' + since : 'Delta B − A (s), up = B losing' + since, h: 100, dom: pad(dext, 0.08), zero: true, ticks: 4,
+        series: extra ? per((s) => idx.map(s.delta), 1) : [[dvals, 'var(--fg)']] },
       { title: 'Speed (' + speedUnit() + ')', h: 130, key: 'speed', scale: kv, ticks: 4 },
       { title: 'Throttle (%)', h: 66, dom: [0, 104], ticks: 2, key: 'thr', scale: 1 },
       { title: 'Brake (%)', h: 66, dom: [0, 104], ticks: 2, key: 'brk', scale: 1 }
     ];
     if (showing('gear') && P.grid.gearStep && Q.grid.gearStep) {
       /* from every metre where it changes, so a shift sits where it was made */
-      const series = [P, Q].map((p, j) => {
-        const g = p.grid.gearStep, at = d3.range(i0, i1 + 1).filter((i) => i === i0 || i === i1 || g[i] !== g[i - 1] || g[i] !== g[i + 1]);
-        return [at.map((i) => g[i]), COLORS[j], at];
+      const series = drawn.filter((s) => s.l.prep.grid.gearStep).map((s) => {
+        const g = s.l.prep.grid.gearStep, at = d3.range(i0, i1 + 1).filter((i) => i === i0 || i === i1 || g[i] !== g[i - 1] || g[i] !== g[i + 1]);
+        return [at.map((i) => g[i]), COLORS[s.k], at, s];
       });
       const [lo, hi] = d3.extent(series.flatMap((v) => v[0]));
       const low = lo === undefined ? 1 : lo, high = hi === undefined ? 1 : hi;
-      const marks = [A0, B0].flatMap((l, j) => shiftsOf(l.lap).filter((v) => v.m >= x0 && v.m <= x1 && A.classifyShift(v, corneringLimit()) === 'turning-braking').map((v) => ({ m: v.m, to: v.to, j })));
+      const marks = laps.slice(0, 2).flatMap((l, j) => shiftsOf(l.lap).filter((v) => v.m >= x0 && v.m <= x1 && A.classifyShift(v, corneringLimit()) === 'turning-braking').map((v) => ({ m: v.m, to: v.to, j })));
       if (marks.length) $('line-note').textContent += ' A dot on the gear trace marks a downshift made while turning and braking.';
       panels.push({ title: 'Gear', h: 66, dom: [low - 0.3, high + 0.3], tickValues: d3.range(low, high + 1), format: (v) => (v < 0 ? 'R' : v === 0 ? 'N' : String(v)), series, step: true, marks });
     }
     if (showing('steer') && hasSteer) panels.push({ title: 'Steering (°), + = left', h: 90, zero: true, ticks: 3, key: 'steer', scale: 1 });
-    const gSeries = (key) => gs.map((g, j) => [g && g[key] ? idx.map((i) => g[key][i]) : [], COLORS[j]]);
+    const gSeries = (key) => per((s) => (s.g && s.g[key] ? idx.map((i) => s.g[key][i]) : []));
     const top1 = (series, least) => Math.max(least, d3.max(series.flatMap((v) => v[0]), Math.abs) || 0) * 1.08;
     if (showing('g') && gs.some(Boolean)) {
       const lat = gSeries('lat'), lon = gSeries('lon'), a = top1(lat, 1), b = top1(lon, 1);
@@ -830,14 +940,14 @@
       panels.push({ title: 'Grip used (%)', h: 80, ticks: 3, dom: [0, top1(series, 105)], limit: 100, series });
     }
     if (showing('line') && offset) {
-      const v = idx.map((i) => offset[i]), max = Math.max(1, d3.max(v, Math.abs) || 0) * 1.08;
-      panels.push({ title: 'Line B − A (m), + = B further left', h: 80, dom: [-max, max], zero: true, ticks: 3, series: [[v, 'var(--fg)']] });
+      const series = extra ? per((s) => (s.off ? idx.map((i) => s.off[i]) : []), 1) : [[idx.map((i) => offset[i]), 'var(--fg)']], max = top1(series, 1);
+      panels.push({ title: extra ? 'Line against A (m), + = further left' : 'Line B − A (m), + = B further left', h: 80, dom: [-max, max], zero: true, ticks: 3, series });
     }
     let top = head;
     for (const p of panels) {
-      const series = p.series || [[vals(P, p.key, p.scale), COLORS[0]], [vals(Q, p.key, p.scale), COLORS[1]]];
+      const series = p.series || per((s) => (s.l.prep.grid[p.key] ? vals(s.l.prep, p.key, p.scale) : []));
       if (!p.dom) {
-        const all = series[0][0].concat(series[1][0]);
+        const all = series.flatMap((v) => v[0]);
         if (p.key === 'speed') p.dom = pad(d3.extent(all), 0.06);
         else { const max = Math.max(10, d3.max(all, Math.abs) || 0) * 1.08; p.dom = [-max, max]; }
       }
@@ -850,10 +960,11 @@
       for (const u of turns) svg.append('line').attr('x1', x(u.apexLap)).attr('x2', x(u.apexLap)).attr('y1', top + 20).attr('y2', top + 20 + p.h).attr('class', 'apex');
       if (p.zero) svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(0)).attr('y2', y(0)).attr('class', 'zero');
       if (p.limit) svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(p.limit)).attr('y2', y(p.limit)).attr('class', 'limit');
-      for (const [v, color, at] of series) {
+      for (const [v, color, at, s] of series) {
         const line = d3.line().defined((q) => !Number.isNaN(q)).x((q, j) => x(d[(at || idx)[j]])).y((q) => y(q));
         if (p.step) line.curve(d3.curveStepAfter);
-        svg.append('path').attr('class', p.step ? 'series gear' : 'series').attr('clip-path', 'url(#clip)').attr('d', line(v)).style('stroke', color);
+        const path = svg.append('path').attr('class', p.step ? 'series gear' : 'series').attr('clip-path', 'url(#clip)').attr('d', line(v)).style('stroke', color);
+        if (extra && s) path.classed(s.k < 2 ? 'main' : 'extra', true).attr('data-lap', LETTERS[s.k]).style('stroke-dasharray', DASH[s.k]);
       }
       for (const s of p.marks || []) svg.append('circle').attr('class', 'shift-mark').attr('cx', x(s.m)).attr('cy', y(s.to)).attr('r', 4).style('fill', COLORS[s.j]);
       top += 20 + p.h + 10;
@@ -870,9 +981,14 @@
     let gg = null;
     const brush = svg.append('rect').attr('class', 'brush').attr('y', head).attr('height', top - 8 - head).style('display', 'none');
     const cross = svg.append('line').attr('y1', head).attr('y2', top - 8).attr('class', 'cross').style('display', 'none');
-    const tip = holder.append('div').attr('class', 'sf-tip').style('display', 'none');
+    /* narrow screens: a strip of one height that stays above the traces; otherwise a box beside the crosshair */
+    const rowsPerLap = narrow || extra;
+    const tip = holder.insert('div', narrow ? 'svg' : null).attr('class', narrow ? 'sf-tip sf-strip' : 'sf-tip');
+    const idle = () => { if (narrow) tip.text('Touch or point at a trace to read the laps.'); else tip.style('display', 'none'); };
+    if (narrow) tip.style('height', (sets.length + 2) * 16 + 10 + 'px');
+    idle();
     let current = null;
-    const hide = () => { current = null; view.at = null; cross.style('display', 'none'); tip.style('display', 'none'); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
+    const hide = () => { current = null; view.at = null; cross.style('display', 'none'); idle(); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
     const show = (i, py) => {
       i = Math.max(i0, Math.min(i1, i));
       current = i; view.at = i;
@@ -882,24 +998,34 @@
       if (lines) lines.show(i);
       if (gg) gg.show(i);
       tip.style('display', null).text('');
-      tip.append('div').text(Math.round(d[i]) + ' m · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s'));
+      const lineText = offset && showing('line') ? 'Line B − A ' + (Number.isNaN(offset[i]) ? '—' : signed(offset[i], 1) + ' m') : '';
+      tip.append('div').text(Math.round(d[i]) + ' m' + (extra ? '' : ' · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s') + (narrow && lineText ? ' · ' + lineText : '')));
       const table = tip.append('table');
       const line = (cells, tag) => { const tr = table.append('tr'); cells.forEach((c, j) => tr.append(j === 0 ? 'th' : tag).text(c)); return tr; };
-      const hr = line(['', A0.name, B0.name], 'th');
-      hr.selectAll('th').filter((c, j) => j > 0).style('border-bottom', (c, j) => '2px solid ' + COLORS[j]);
-      for (const [name, key, dp, scale] of [[speedUnit(), 'speed', 1, kv], ['Throttle %', 'thr', 0, 1], ['Brake %', 'brk', 0, 1], ['Steer °', 'steer', 0, 1], ['Gear', 'gearStep', 0, 1]]) {
-        if (!P.grid[key] || !Q.grid[key] || (key === 'steer' && !showing('steer')) || (key === 'gearStep' && !showing('gear'))) continue;
-        line([name, ...[P, Q].map((q) => (Number.isNaN(q.grid[key][i]) ? '—' : key === 'gearStep' && q.grid[key][i] <= 0 ? (q.grid[key][i] < 0 ? 'R' : 'N') : (q.grid[key][i] * scale).toFixed(dp)))], 'td');
+      if (rowsPerLap) {
+        const cols = lapColumns(sets, extra, showing);
+        line(['', ...cols.map((c) => c[0])], 'th');
+        for (const s of sets) line([LETTERS[s.k], ...cols.map((c) => c[1](s, i))], 'td').attr('title', s.l.name).select('th').style('border-left', '4px ' + (DASH[s.k] ? 'dashed ' : 'solid ') + COLORS[s.k]);
+      } else {
+        const hr = line(['', A0.name, B0.name], 'th');
+        hr.selectAll('th').filter((c, j) => j > 0).style('border-bottom', (c, j) => '2px solid ' + COLORS[j]);
+        for (const [name, key, dp, scale] of [[speedUnit(), 'speed', 1, kv], ['Throttle %', 'thr', 0, 1], ['Brake %', 'brk', 0, 1], ['Steer °', 'steer', 0, 1], ['Gear', 'gearStep', 0, 1]]) {
+          if (!P.grid[key] || !Q.grid[key] || (key === 'steer' && !showing('steer')) || (key === 'gearStep' && !showing('gear'))) continue;
+          line([name, ...[P, Q].map((q) => (key === 'gearStep' ? gearText(q.grid[key][i]) : num(q.grid[key][i] * scale, dp)))], 'td');
+        }
+        for (const [name, cells] of gRows(gs, i, showing('g'), showing('grip'))) line([name, ...cells], 'td');
+        if (lineText) tip.append('div').text(lineText);
       }
-      for (const [name, cells] of gRows(gs, i, showing('g'), showing('grip'))) line([name, ...cells], 'td');
-      if (offset && showing('line')) tip.append('div').text('Line B − A ' + (Number.isNaN(offset[i]) ? '—' : signed(offset[i], 1) + ' m'));
+      if (narrow) return;
       const w = tip.node().offsetWidth, th = tip.node().offsetHeight;
       let left = px + 14;
       if (left + w > W) left = px - 14 - w;
       left = Math.max(0, Math.min(W - w, left));
       let y = py - th - 24;
       if (y < 0) y = py + 28;
-      tip.style('left', left + 'px').style('top', Math.max(0, Math.min(H - th, y)) + 'px');
+      /* and inside the part of the plot that is in the window */
+      const top1 = holder.node().getBoundingClientRect().top, low = Math.max(0, -top1), high = Math.max(low, Math.min(H - th, window.innerHeight - top1 - th));
+      tip.style('left', left + 'px').style('top', Math.max(low, Math.min(high, y)) + 'px');
     };
     const nearest = (px) => Math.max(0, Math.min(d.length - 1, Math.round(x.invert(Math.max(m.l, Math.min(W - m.r, px))))));
     let drag = null;
@@ -947,7 +1073,7 @@
         show(current === null ? i0 : current + by, head + 120);
       });
     hideCross = hide;
-    gg = drawGG(laps, gs, i0, i1, (i) => show(i, head + 180));
+    gg = drawGG(sets, i0, i1, (i) => show(i, head + 180));
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
   }
 
@@ -961,9 +1087,10 @@
   }
 
   /* lateral against longitudinal g over the zoomed stretch, with a marker that follows the traces' crosshair */
-  function drawGG(laps, gs, i0, i1, point) {
+  function drawGG(sets, i0, i1, point) {
+    const laps = sets.map((s) => s.l), gs = sets.map((s) => s.g), extra = sets.length > 2;
     const box = $('gg'), limits = gripLimits(), on = showing('g') || showing('grip');
-    const why = laps.map((l, j) => (gs[j] ? '' : 'Lap ' + 'AB'[j] + ': ' + noG(l))).filter(Boolean);
+    const why = sets.map((s, j) => (gs[j] ? '' : 'Lap ' + LETTERS[s.k] + ': ' + noG(s.l))).filter(Boolean);
     $('g-note').textContent = !on ? '' : why.join(' ') + (gs.some(Boolean) ? (why.length ? ' ' : '') + 'G-forces are the car’s own readings, smoothed over 0.15 s. '
       + (limits ? 'Grip used is measured against the most this car has shown on this track, not the tyre’s limit; gaps in its trace are where the car was neither braking nor cornering much.'
         : 'There is no grip figure yet: it needs complete laps with G-force data.') : '');
@@ -975,7 +1102,7 @@
     for (const g of gs) if (g) for (let i = i0; i <= i1; i++) max = Math.max(max, Math.abs(g.lat[i]) || 0, Math.abs(g.lon[i]) || 0);
     /* the limit is drawn at the speed typical of where these laps brake or corner */
     const speeds = [];
-    laps.forEach((l, j) => { const g = gs[j]; if (g) for (let i = i0; i <= i1; i++) if (g.kind[i]) speeds.push(l.prep.grid.speed[i]); });
+    laps.slice(0, 2).forEach((l, j) => { const g = gs[j]; if (g) for (let i = i0; i <= i1; i++) if (g.kind[i]) speeds.push(l.prep.grid.speed[i]); });
     const at = limits && speeds.length ? d3.median(speeds) : null;
     if (at !== null) max = Math.max(max, A.limitAt(limits.lat, at), A.limitAt(limits.brake, at));
     const R = Math.ceil(max * 2.1) / 2;
@@ -991,18 +1118,30 @@
     svg.append('text').attr('x', S).attr('y', y(0) - 5).attr('text-anchor', 'end').text('Right');
     svg.append('text').attr('x', x(0) + 4).attr('y', 11).text('Speeding up');
     svg.append('text').attr('x', x(0) + 4).attr('y', S - 2).text('Braking');
-    gs.forEach((g, j) => {
-      if (!g) return;
-      let path = '';
-      for (let i = i0; i <= i1; i++) if (!Number.isNaN(g.lat[i])) path += 'M' + x(g.lat[i]).toFixed(1) + ' ' + y(g.lon[i]).toFixed(1) + 'h0';
-      svg.append('path').attr('class', 'gg-dots').attr('d', path).style('stroke', COLORS[j]);
-    });
+    /* A and B as dots on top; the others as thin dashed paths */
+    for (const s of sets.slice(2).concat(sets.slice(0, 2))) {
+      const g = s.g;
+      if (!g) continue;
+      const main = s.k < 2;
+      let path = '', on = false;
+      for (let i = i0; i <= i1; i++) {
+        if (Number.isNaN(g.lat[i])) { on = false; continue; }
+        path += (main || !on ? 'M' : 'L') + x(g.lat[i]).toFixed(1) + ' ' + y(g.lon[i]).toFixed(1) + (main ? 'h0' : '');
+        on = true;
+      }
+      svg.append('path').attr('class', main ? 'gg-dots' : 'gg-path').attr('d', path).style('stroke', COLORS[s.k]).style('stroke-dasharray', DASH[s.k]);
+    }
     if (at !== null) {
       const a = A.limitAt(limits.lat, at), b = A.limitAt(limits.brake, at);
       const pts = d3.range(0, 61).map((k) => [a * Math.cos(Math.PI * k / 60), -b * Math.sin(Math.PI * k / 60)]);
       svg.append('path').attr('class', 'gg-limit').attr('d', d3.line().x((p) => x(p[0])).y((p) => y(p[1]))([[a, 0.5], ...pts, [-a, 0.5]]));
     }
-    const marks = gs.map((g, j) => svg.append('circle').attr('class', 'marker').attr('r', 5).style('fill', COLORS[j]).style('display', 'none'));
+    const marks = sets.map((s) => {
+      const m = svg.append('g').attr('class', 'gg-at').style('display', 'none');
+      m.append('circle').attr('class', 'marker').attr('r', 5).style('fill', COLORS[s.k]);
+      if (extra) m.append('text').attr('x', 7).attr('y', -5).text(LETTERS[s.k]);
+      return m;
+    });
     const nearest = (ev) => {
       const [px, py] = d3.pointer(ev, svg.node());
       let best = null, near = 24;
@@ -1010,16 +1149,16 @@
       if (best !== null) point(best);
     };
     svg.on('pointerdown', nearest).on('pointermove', nearest);
-    d3.select(box).append('p').attr('class', 'note').text('Dots are one per metre of ' + (view.zoom === 'all' ? 'the lap' : 'the zoomed stretch') + ' (A and B in their colours).'
+    d3.select(box).append('p').attr('class', 'note').text('Dots are one per metre of ' + (view.zoom === 'all' ? 'the lap' : 'the zoomed stretch') + ' (A and B in their colours' + (extra ? '; other laps as dashed lines' : '') + ').'
       + (at === null ? '' : ' The dashed outline is the grip limit at ' + Math.round(at * speedFactor()) + ' ' + speedUnit() + '; it has no top, as speeding up is limited by the engine.'));
-    const sums = gs.map((g) => g && A.gripSummary(g, i0, i1));
+    const sums = gs.slice(0, 2).map((g) => g && A.gripSummary(g, i0, i1));
     const row = (name, key, dp) => h('tr', null, h('th', { scope: 'row', text: name }), ...sums.map((s) => h('td', { text: num(s ? s[key] : null, dp) })));
     const table = h('table', { class: 'data gg-table' }, h('thead', null, h('tr', null, h('th', { scope: 'col', text: '' }), ...['A', 'B'].map((n, j) => h('th', { scope: 'col', title: laps[j].name }, h('span', { class: 'key key' + j }), 'Lap ' + n)))),
       h('tbody', null, row('Peak lateral left, g', 'left', 2), row('Peak lateral right, g', 'right', 2), row('Peak braking, g', 'braking', 2),
         ...(limits ? [row('Grip used braking, %', 'whileBraking', 0), row('Braking and turning, %', 'whileBoth', 0), row('Turning, %', 'whileTurning', 0)] : [])));
     box.append(table);
     return {
-      show: (i) => gs.forEach((g, j) => { if (g && !Number.isNaN(g.lat[i])) marks[j].attr('cx', x(g.lat[i])).attr('cy', y(g.lon[i])).style('display', null); else marks[j].style('display', 'none'); }),
+      show: (i) => gs.forEach((g, j) => { if (g && !Number.isNaN(g.lat[i])) marks[j].attr('transform', 'translate(' + x(g.lat[i]) + ' ' + y(g.lon[i]) + ')').style('display', null); else marks[j].style('display', 'none'); }),
       hide: () => marks.forEach((c) => c.style('display', 'none'))
     };
   }
@@ -1546,6 +1685,9 @@
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };
     for (const [id, value] of [['sort-corner', 'corner'], ['sort-lap', 'lap']]) $(id).onchange = () => { prefs.cornerSort = value; savePrefs(); renderCorners(); };
     for (const key of ['gear', 'steer', 'g', 'grip', 'line']) $('show-' + key).onchange = (e) => { prefs.show = Object.assign({}, prefs.show, { [key]: e.target.checked }); savePrefs(); drawTraces(); };
+    $('add-lap').onchange = (e) => addSlot(e.target.value);
+    $('quickest').onclick = () => setSlots(model.byTime.filter((l) => l.id !== view.a && l.id !== view.b).slice(0, 3).map((l) => l.id).concat([null, null, null]).slice(0, 3));
+    $('clear-laps').onclick = () => setSlots([null, null, null]);
     $('all-shifts').onchange = (e) => { prefs.allShifts = e.target.checked; savePrefs(); renderCorners(); };
     $('mapColor').onchange = (e) => { prefs.mapColor = e.target.value; savePrefs(); drawTraces(); };
     $('consist-laps').onchange = (e) => { view.consist = e.target.value; renderConsistency(); };
@@ -1565,7 +1707,7 @@
       const b = e.target;
       if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = 'Remove all'; }, 4000); return; }
       clearTimeout(armed); armed = null; b.textContent = 'Remove all';
-      sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.group = null; prefs.navClosed = {}; resetView();
+      sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.extras = {}; prefs.group = null; prefs.navClosed = {}; resetView();
       await store.clearSessions(); await savePrefs();
       $('jobs').replaceChildren(); $('jobs-card').hidden = true;
       render();

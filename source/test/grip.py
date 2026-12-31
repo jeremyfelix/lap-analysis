@@ -60,7 +60,8 @@ with sync_playwright() as p:
         pg.locator('.sf-plot').focus(); pg.keyboard.press('ArrowRight')
         for _ in range(30): pg.keyboard.press('Shift+ArrowRight')
         tip = pg.inner_text('.sf-tip')
-        check('Lat G' in tip and 'Long G' in tip and 'Grip used %' in tip, 'readout has g and grip')
+        # a narrow screen has a strip with a row per lap and short headings
+        check(all(k in tip for k in (('Lat', 'Lon', 'Grip') if touch else ('Lat G', 'Long G', 'Grip used %'))), 'readout has g and grip')
         check(pg.locator('.sf-gg .marker:visible').count() == 2, 'marker on the diagram')
         pg.evaluate("() => { const s = document.querySelector('.sf-gg'); s.scrollIntoView({ block: 'center' }); }")
         a = pg.eval_on_selector('.sf-gg .gg-dots', "p => { const q = p.getPointAtLength(0).matrixTransform(p.getScreenCTM()); return [q.x, q.y]; }")

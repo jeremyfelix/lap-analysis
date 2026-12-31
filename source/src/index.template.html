@@ -83,6 +83,12 @@
           </select></label>
           <button type="button" id="reset-zoom">Reset zoom</button>
         </div>
+        <div class="extras">
+          <label class="control"><span>Add lap</span><select id="add-lap"></select></label>
+          <button type="button" id="quickest" title="Adds the three quickest ticked laps that aren’t A or B">Quickest 5</button>
+          <button type="button" id="clear-laps">Clear</button>
+          <ul id="lap-chips" aria-label="Laps added to the traces"></ul>
+        </div>
         <fieldset class="show-panels"><legend>Show</legend>
           <label><input type="checkbox" id="show-gear"> Gear</label>
           <label><input type="checkbox" id="show-steer"> Steering</label>
@@ -200,6 +206,7 @@
           <dt>Downshift</dt><dd>A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
           <dt>Cornering (estimated)</dt><dd>Speed times how fast the direction of travel turns, in g, over 0.15 s either side. It is an estimate of the sideways load, from GPS position. Without GPS it comes from the yaw rate, which misreads a sliding car.</dd>
           <dt>Turning and braking downshift</dt><dd>Turning means the estimate is at least 50% of the 95th percentile reached in bends on the complete laps of this track and car; braking means over 5% brake. It is a sign of risk at the moment of the shift, not proof of what caused a spin.</dd>
+          <dt>More than two laps</dt><dd>Up to three more laps can be added to the traces as C, D and E, dashed, each keeping its letter while it stays. Deltas and line offsets are then each lap against A. Quickest 5 adds the three quickest ticked laps that aren’t A or B. The coloured map, the tables, the brake ticks and the G-G figures stay with A and B.</dd>
           <dt>G-forces</dt><dd>The car’s own accelerometer readings, smoothed by a centred 0.15 s average: lateral (+ to the left) and longitudinal (+ speeding up). Gravity is in them, so slopes and banking count. They are never estimated: a lap without them shows nothing.</dd>
           <dt>Grip limit</dt><dd>Not the tyre’s true limit, only what this car has shown on this track: by speed, the 98th percentile of lateral g and of braking g over all complete laps, ticked or not, leaving out kerbs, running off, slides, the pits, incidents and speeds under 40 km/h. It never falls as speed rises, because a speed with few quick corners shows only what was asked for. Braking includes aerodynamic drag.</dd>
           <dt>Grip used</dt><dd>Lateral and braking g as shares of the limit at that speed, combined as the root of the sum of squares. Off the brakes only the lateral share counts, as the engine limits how hard the car can speed up. The trace and averages count only braking (over 5%) or cornering at 30% of the limit or more. In the corner tables it is the average from the brake onset (or turn-in) to throttle pickup (or minimum speed). Over 100% happens: the limit is a high percentile, not the maximum. Peak lateral g is the highest reading, kerbs and bumps included, so it can pass the limit. More grip used doesn’t always mean a quicker corner.</dd>
@@ -217,7 +224,7 @@
 <div class="drop" id="drop" hidden>Drop .ibt or zipped files to import them</div>
 <dialog id="mapview" aria-label="Racing lines, enlarged">
   <div class="mv-top">
-    <span class="mv-title">Racing lines <span class="key key0"></span>A <span class="key key1"></span>B</span>
+    <span class="mv-title">Racing lines <span id="mv-keys"><span class="key key0"></span>A <span class="key key1"></span>B</span></span>
     <button type="button" id="mv-close">Close</button>
   </div>
   <div class="mv-tools">

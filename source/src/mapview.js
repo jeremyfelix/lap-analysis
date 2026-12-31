@@ -5,8 +5,8 @@
   const MAX_SCALE = 60;
   let open = null;
 
-  /* cfg: laps [{color, x, y, brakes}], edges [[x, y], [x, y]] or null, corners [{label, dir, at, range}], n grid points,
-   * range and at to start with, read(i) -> {head, rows: [[label, a, b]]}, names, done(i or null) */
+  /* cfg: laps [{color, dash, letter, main, x, y, brakes}], edges [[x, y], [x, y]] or null, corners [{label, dir, at, range}], n grid points,
+   * range and at to start with, read(i) -> {head, rows: [[label, a, b]]} or, a row per lap, {head, header, rows, keys: [[colour, dashed]]}, names, done(i or null) */
   function show(cfg) {
     const dlg = $('mapview'), box = $('mv-map'), slider = $('mv-at'), corner = $('mv-corner');
     const meta = document.querySelector('meta[name=viewport]'), was = meta.content;
@@ -21,7 +21,16 @@
     const world = svg.append('g'), over = svg.append('g');
     const line = (x, y) => d3.line().defined((i) => !Number.isNaN(x[i])).x((i) => x[i]).y((i) => Y(y[i]))(ids);
     for (const [x, y] of cfg.edges || []) world.append('path').attr('class', 'edge').attr('d', line(x, y));
-    for (const q of cfg.laps) world.append('path').attr('class', 'lap-line').attr('d', line(q.x, q.y)).style('stroke', q.color);
+    const extra = cfg.laps.length > 2;
+    $('mv-keys').replaceChildren(...cfg.laps.flatMap((q) => {
+      const key = document.createElement('span');
+      key.className = 'key';
+      key.style.background = q.dash ? 'repeating-linear-gradient(90deg,' + q.color + ' 0 4px,transparent 4px 6px)' : q.color;
+      return [key, q.letter + ' '];
+    }));
+    for (const q of cfg.laps.slice(2).concat(cfg.laps.slice(0, 2))) {
+      world.append('path').attr('class', extra ? 'lap-line ' + (q.main ? 'main' : 'extra') : 'lap-line').attr('d', line(q.x, q.y)).style('stroke', q.color).style('stroke-dasharray', q.dash);
+    }
 
     /* unit direction of travel on screen at grid point i */
     const dir = (q, i) => {
@@ -53,7 +62,12 @@
       const [tx, ty] = dir(q, i), side = c.dir === 'L' ? 1 : -1, el = over.append('text').attr('class', 'corner').attr('text-anchor', 'middle').text(c.label);
       pin(el, q.x[i], q.y[i], (px, py) => el.attr('x', px - side * 26 * ty).attr('y', py + side * 26 * tx + 4));
     }
-    const marks = cfg.laps.map((q) => over.append('circle').attr('class', 'marker').attr('r', 6).style('fill', q.color));
+    const marks = cfg.laps.map((q) => {
+      const m = over.append('g').attr('class', 'mv-mark');
+      m.append('circle').attr('class', 'marker').attr('r', 6).style('fill', q.color);
+      if (extra) m.append('text').attr('x', 8).attr('y', -6).text(q.letter);
+      return m;
+    });
     const scale = over.append('g'), scalePath = scale.append('path').attr('class', 'bar'), scaleText = scale.append('text');
 
     let w = 1, h = 1, t = d3.zoomIdentity, at = null, moved = false, target = cfg.range;
@@ -78,7 +92,7 @@
       scaleText.attr('x', 16 + len * t.k).attr('y', h - 7).text(len + ' m');
       cfg.laps.forEach((q, j) => {
         if (at === null || !has(q, at)) marks[j].style('display', 'none');
-        else marks[j].style('display', null).attr('cx', t.applyX(q.x[at])).attr('cy', t.applyY(Y(q.y[at])));
+        else marks[j].style('display', null).attr('transform', 'translate(' + t.applyX(q.x[at]) + ' ' + t.applyY(Y(q.y[at])) + ')');
       });
     }
     const zoom = d3.zoom().extent(() => [[0, 0], [w, h]]).clickDistance(8).tapDistance(12)
@@ -111,8 +125,12 @@
       slider.setAttribute('aria-valuetext', r.head);
       const row = (tag, cells) => { const tr = document.createElement('tr'); cells.forEach((c, j) => { const e = document.createElement(j ? tag : 'th'); e.textContent = c; tr.append(e); }); return tr; };
       const table = document.createElement('table');
-      table.createTHead().append(row('th', ['', ...cfg.names]));
+      table.createTHead().append(row('th', r.header || ['', ...cfg.names]));
       table.createTBody().append(...r.rows.map((c) => row('td', c)));
+      if (r.keys) {
+        table.className = 'by-lap';
+        [...table.tBodies[0].rows].forEach((tr, j) => { tr.cells[0].style.borderLeft = '4px ' + (r.keys[j][1] ? 'dashed ' : 'solid ') + r.keys[j][0]; tr.title = cfg.names[j]; });
+      }
       const head = document.createElement('p');
       head.textContent = r.head;
       read.replaceChildren(head, table);
