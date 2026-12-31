@@ -1059,7 +1059,19 @@
     return { laps: n, litres: (n + spare) * perLap };
   }
 
-  const Analysis = { lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  /* ---------- the same recording again ---------- */
+  /* how much of a recording a session holds: its complete laps, then the samples of its laps and incomplete laps */
+  function holds(session) {
+    const all = session.laps.concat(session.partials || []);
+    return { laps: session.laps.length, samples: all.reduce((n, l) => n + l.n1 - l.n0 + 1, 0) };
+  }
+  /* an import takes the stored session's place only if it holds at least as much, so a cut-off copy can't */
+  function replaces(stored, incoming) {
+    const a = holds(stored), b = holds(incoming);
+    return b.laps > a.laps || (b.laps === a.laps && b.samples >= a.samples);
+  }
+
+  const Analysis = { holds, replaces, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);

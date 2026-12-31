@@ -1264,7 +1264,14 @@
   const failure = (e) => (e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + ((e && e.message) || e) + ').');
   async function addSession(s, row) {
     try {
-      const again = sessions.has(s.id);
+      const stored = sessions.get(s.id), again = !!stored;
+      if (again && !A.replaces(stored, s)) {
+        const had = stored.laps.length, now = s.laps.length;
+        row.fail('Not imported: a fuller copy of this recording is already here ' + (now < had
+          ? '(' + had + ' complete lap' + (had === 1 ? '' : 's') + ', this file has ' + (now || 'none') + ').'
+          : '(it covers more of the recording than this file).'));
+        return;
+      }
       sessions.set(s.id, s);
       dataRev++;
       setGroup(s, true);

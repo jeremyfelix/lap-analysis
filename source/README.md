@@ -8,7 +8,7 @@ Offline lap telemetry for iRacing `.ibt` files. One HTML file; nothing is sent a
 - Windows and Linux: open `lap-analysis.html` in Chrome, Edge or Firefox.
 
 ## Import
-Use the button or drop files on the window. iRacing writes `.ibt` files to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it, however it was compressed.
+Use the button or drop files on the window. iRacing writes `.ibt` files to `Documents/iRacing/telemetry` when logging is on (Alt+L). Importing the same recording again replaces it, however it was compressed, unless the new copy holds less of it (fewer complete laps, or as many and less driving, as a file cut short does): then the stored one is kept and the import list says so.
 
 A recording with no complete lap is imported too, if it holds an incomplete lap covering at least a tenth of the track and its header gives the track length. While no session of a track and car has a complete lap, only Sessions and laps and Lap traces are shown, comparing the incomplete laps (lap A starts as the one covering most, lap B as the next); there is no reference lap, corners, segments, consistency or fuel view. A recording with a complete lap of that track and car brings everything back.
 

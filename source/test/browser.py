@@ -20,6 +20,7 @@ with sync_playwright() as p:
     engine = p.chromium if NAME in ('chromium', 'chrome') else getattr(p, NAME)
     opts = dict(viewport={'width': 1200, 'height': 900}, color_scheme='light', timezone_id='America/Los_Angeles')
     if NAME == 'chrome': opts['channel'] = 'chrome'
+    if NAME == 'chromium' and os.environ.get('CHROMIUM'): opts['executable_path'] = os.environ['CHROMIUM']
     errors, requests = [], []
 
     def launch():
@@ -160,6 +161,9 @@ with sync_playwright() as p:
     msgs = pg.eval_on_selector_all('.job', 'e => e.map(j => j.className + ": " + j.innerText.replace(/\\s+/g, " "))')
     print('  ', msgs)
     check(pg.locator('.job.failed').count() == 2 and pg.locator('.session').count() == 2, 'bad files reported one by one')
+    cut_row = pg.locator('.job', has_text='cut.ibt').inner_text()
+    check('Not imported: a fuller copy of this recording is already here (4 complete laps, this file has none)' in cut_row, 'the cut copy is refused: ' + cut_row)
+    check(pg.locator('.session').first.locator('.lap input').count() == 4 and pg.locator('.lap input').count() == 17, 'and the stored session keeps its 4 laps')
     pg.screenshot(path=SHOTS / f'{NAME}-errors.png')
     pg.locator('.session .remove').first.click()
     expect(pg.locator('.session')).to_have_count(1)
