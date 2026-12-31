@@ -14,7 +14,7 @@
   };
 
   const sessions = new Map();
-  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {}, mapColor: 'time', raceLength: '', raceUnit: 'laps', spareLaps: '1', allShifts: false };
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {}, mapColor: 'time', cornerSort: 'corner', raceLength: '', raceUnit: 'laps', spareLaps: '1', allShifts: false };
   let store = null;
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null, consist: null, fuel: null };
   const preps = new WeakMap(), cache = {};
@@ -907,7 +907,7 @@
 
   /* [metric, heading, is a speed, decimals] */
   const CORNER_COLS = [['board', 'Brake board (m)', false, 0], ['brake_onset_m', 'Brake point (m)'], ['peak_brake_pct', 'Peak brake (%)'], ['brake_release_m', 'Brake release (m)'], ['turn_in_m', 'Turn-in (m)'],
-    ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'], ['exit_speed_kmh', 'Exit speed', true]];
+    ['entry_speed_kmh', 'Entry speed', true], ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'], ['exit_speed_kmh', 'Exit speed', true]];
   const cornerHead = ([, name, sp]) => (sp ? name + ' (' + speedUnit() + ')' : name);
   function cornerCell(l, t, [key, , sp, dp]) {
     const m = metricsOf(l).turns[t.name];
@@ -915,6 +915,8 @@
     const v = key === 'board' ? A.brakeBoard(t, m, model.L) : m[key];
     return num(v === null ? null : v * (sp ? speedFactor() : 1), dp === undefined ? 1 : dp);
   }
+
+  const cornerTime = (l, t) => metricsOf(l).times[t.name];
 
   /* the two laps of the traces side by side: every segment and corner, with the zoomed part highlighted */
   function renderPair() {
@@ -944,9 +946,10 @@
     $('pair-corners-wrap').hidden = !r.turns.length;
     $('pair-corners').replaceChildren(
       h('thead', null,
-        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), ...CORNER_COLS.map((c) => h('th', { colspan: 2, scope: 'colgroup', class: 'pair-a', text: cornerHead(c) }))),
-        h('tr', null, ...CORNER_COLS.flatMap(() => [lapHead(a, 0, 'A'), lapHead(b, 1, 'B')]))),
+        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), h('th', { colspan: 3, scope: 'colgroup', class: 'pair-a', text: 'Corner time (s)' }), ...CORNER_COLS.map((c) => h('th', { colspan: 2, scope: 'colgroup', class: 'pair-a', text: cornerHead(c) }))),
+        h('tr', null, lapHead(a, 0, 'A'), lapHead(b, 1, 'B'), h('th', { scope: 'col', text: 'B − A' }), ...CORNER_COLS.flatMap(() => [lapHead(a, 0, 'A'), lapHead(b, 1, 'B')]))),
       h('tbody', null, ...r.turns.map((t) => h('tr', { class: turnOn(t) ? 'sf-ref' : null }, h('th', { scope: 'row', text: t.label }),
+        h('td', { class: 'pair-a', text: num(cornerTime(a, t), 3) }), h('td', { text: num(cornerTime(b, t), 3) }), gap(minus(cornerTime(b, t), cornerTime(a, t))),
         ...CORNER_COLS.flatMap((c) => [h('td', { class: 'pair-a', text: cornerCell(a, t, c) }), h('td', { text: cornerCell(b, t, c) })])))));
   }
 
@@ -960,14 +963,29 @@
     $('nocorners').hidden = !!t;
     const table = $('corners-table');
     renderDownshifts(t);
+    $('corner-sort').hidden = !t;
+    $('corner-best').textContent = '';
     if (!t) { table.replaceChildren(); return; }
-    const head = h('tr', null, h('th', { text: 'Lap' }), h('th', { text: 'Lap time (s)' }), ...CORNER_COLS.map((c) => h('th', { text: cornerHead(c) })));
-    const rows = model.byTime.map((l) => {
-      return h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }), h('td', { text: l.time.toFixed(3) }),
+    const byCorner = prefs.cornerSort !== 'lap';
+    $('sort-corner').checked = byCorner; $('sort-lap').checked = !byCorner;
+    /* quickest first through the corner; laps without a time go last, and equal times keep lap-time order */
+    const ranked = model.byTime.filter((l) => cornerTime(l, t) !== null).sort((a, b) => cornerTime(a, t) - cornerTime(b, t));
+    const best = ranked.length ? cornerTime(ranked[0], t) : null;
+    const order = byCorner ? ranked.concat(model.byTime.filter((l) => cornerTime(l, t) === null)) : model.byTime;
+    if (ranked.length) $('corner-best').textContent = 'Quickest through ' + t.label + ': ' + ranked[0].name + ', ' + best.toFixed(3) + ' s'
+      + (ranked.length > 1 ? ', ' + (cornerTime(ranked[1], t) - best).toFixed(3) + ' s ahead of the next.' : '.');
+    const head = h('tr', null, ...['Lap', 'Corner time (s)', 'Gap to best (s)', 'Lap time (s)', ...CORNER_COLS.map(cornerHead)].map((text) => h('th', { scope: 'col', text })));
+    const rows = order.map((l) => {
+      const v = cornerTime(l, t), fastest = v !== null && v - best < 0.0005;
+      return h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
+        h('td', { class: fastest ? 'quickest' : null }, num(v, 3), fastest ? h('span', { class: 'best-mark', text: 'best' }) : null),
+        h('td', { text: v === null ? '—' : signed(v - best, 3) }), h('td', { text: l.time.toFixed(3) }),
         ...CORNER_COLS.map((c) => h('td', { text: cornerCell(l, t, c) })));
     });
     table.replaceChildren(h('thead', null, head), h('tbody', null, ...rows));
-    $('corners-note').textContent = 'Rows are sorted by lap time; the reference lap, ' + model.ref.name + ', is highlighted. Brake board is the brake point as a distance board: metres left to '
+    $('corners-note').textContent = 'Rows are sorted by ' + (byCorner ? 'corner time' : 'lap time') + '; the reference lap, ' + model.ref.name + ', is highlighted. '
+      + (t.gate ? 'Corner time runs from ' + Math.round(((t.gate[0] % model.L) + model.L) % model.L) + ' m to ' + Math.round(((t.gate[1] % model.L) + model.L) % model.L) + ' m, the same for every lap. A lap can be quickest through a corner and still lose it on the next straight with a slow exit, so read it with exit speed. ' : '')
+      + 'Entry speed is at ' + Math.round(((t.entry % model.L) + model.L) % model.L) + ' m, where the bend begins on the reference lap. Brake board is the brake point as a distance board: metres left to '
       + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m, so a smaller number means later braking. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
   }
@@ -1032,7 +1050,7 @@
   }
 
   /* ---------- consistency ---------- */
-  const CONSIST_COLS = [['board', 'Brake point', false], ['turn_in_m', 'Turn-in', false], ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup', false], ['exit_speed_kmh', 'Exit speed', true]];
+  const CONSIST_COLS = [['corner_s', 'Corner time', false, 's', 3], ['board', 'Brake point', false], ['turn_in_m', 'Turn-in', false], ['entry_speed_kmh', 'Entry speed', true], ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup', false], ['exit_speed_kmh', 'Exit speed', true]];
   function renderConsistency() {
     const r = model.result;
     const used = model.list.map((s) => ({ s, laps: model.selected.filter((l) => l.session === s) })).filter((u) => u.laps.length);
@@ -1066,10 +1084,10 @@
 
     $('consist-corners-wrap').hidden = !r.turns.length;
     $('consist-corners').replaceChildren(
-      h('thead', null, h('tr', null, h('th', { scope: 'col', text: model.profile ? 'Turn' : 'Detected corner' }), ...CONSIST_COLS.map(([, name, sp]) => h('th', { scope: 'col', text: name + ' ± (' + (sp ? speedUnit() : 'm') + ')' })))),
-      h('tbody', null, ...r.turns.map((t, i) => h('tr', null, h('th', { scope: 'row', text: t.label }), ...CONSIST_COLS.map(([key, , sp]) => {
+      h('thead', null, h('tr', null, h('th', { scope: 'col', text: model.profile ? 'Turn' : 'Detected corner' }), ...CONSIST_COLS.map(([, name, sp, unit]) => h('th', { scope: 'col', text: name + ' ± (' + (sp ? speedUnit() : unit || 'm') + ')' })))),
+      h('tbody', null, ...r.turns.map((t, i) => h('tr', null, h('th', { scope: 'row', text: t.label }), ...CONSIST_COLS.map(([key, , sp, , dp]) => {
         const v = c.corners[i][key], part = v.n < laps.length;
-        return h('td', { text: num(v.sd === null ? null : v.sd * (sp ? speedFactor() : 1), 1) + (part ? ' *' : ''), title: part ? 'Found on ' + v.n + ' of ' + laps.length + ' laps' : null });
+        return h('td', { text: num(v.sd === null ? null : v.sd * (sp ? speedFactor() : 1), dp || 1) + (part ? ' *' : ''), title: part ? 'Found on ' + v.n + ' of ' + laps.length + ' laps' : null });
       })))));
   }
 
@@ -1332,6 +1350,7 @@
     $('zoom').onchange = (e) => setZoom(e.target.value, view.range);
     $('reset-zoom').onclick = () => setZoom('all');
     $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };
+    for (const [id, value] of [['sort-corner', 'corner'], ['sort-lap', 'lap']]) $(id).onchange = () => { prefs.cornerSort = value; savePrefs(); renderCorners(); };
     $('all-shifts').onchange = (e) => { prefs.allShifts = e.target.checked; savePrefs(); renderCorners(); };
     $('mapColor').onchange = (e) => { prefs.mapColor = e.target.value; savePrefs(); drawTraces(); };
     $('consist-laps').onchange = (e) => { view.consist = e.target.value; renderConsistency(); };

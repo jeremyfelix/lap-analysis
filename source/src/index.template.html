@@ -107,6 +107,11 @@
         <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
         <p class="note" id="corners-detected">Corner numbers are detected by this app, not the circuit’s official ones.</p>
         <p class="note" id="nocorners" hidden>No corners were detected on the reference lap.</p>
+        <p id="corner-best"></p>
+        <fieldset class="nav-by sort" id="corner-sort"><legend>Sort by</legend>
+          <label><input type="radio" name="corner-sort" id="sort-corner"> Corner time</label>
+          <label><input type="radio" name="corner-sort" id="sort-lap"> Lap time</label>
+        </fieldset>
         <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics"><table class="data" id="corners-table"></table></div>
         <p class="note" id="corners-note"></p>
         <div id="shifts">
@@ -156,6 +161,8 @@
       <details class="card" id="definitions">
         <summary>Definitions and caveats</summary>
         <dl>
+          <dt>Corner time and gates</dt><dd>The time between two places that are the same for every lap. The start is the earlier of where the corner’s window begins and 20 m before the reference lap first braked for it, but never before the previous corner’s exit, so no ground is counted twice. The end is the corner’s exit: the point where exit speed is read. The note under the table gives both in metres. A lap can be quickest through a corner and still lose the time on the straight after it with a slow exit, so read it with exit speed. An incomplete lap has a corner time only if it covers both places.</dd>
+          <dt>Entry speed</dt><dd>Speed where the bend begins on the reference lap, the same place for every lap.</dd>
           <dt>Brake point</dt><dd>Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
           <dt>Brake board</dt><dd>The brake point counted down to the corner, as on 200, 100 and 50 m boards. Zero is the reference lap’s turn-in, or the start of the bend if no turn-in was found, and is the same for every lap. Negative means braking began after that point. The recording doesn’t hold the positions of the circuit’s real boards, so those can differ by a fixed amount at each corner.</dd>
           <dt>Brake release</dt><dd>Brake back under 5%.</dd>

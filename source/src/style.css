@@ -121,6 +121,9 @@ table.data{border-collapse:separate;border-spacing:0;width:100%;font-variant-num
 #shift-table .session-row th{font-weight:600;border-right:0}.session-row span{position:sticky;left:8px}
 #shift-table td.risk{background:color-mix(in srgb,var(--bad) 22%,transparent);font-weight:600}#shift-table .flag{margin-right:4px}
 #shifts p{margin-bottom:0}
+#corner-best{margin:4px 0}.sort{margin:0 0 6px}
+#corners-table thead th{white-space:normal}#corners-table th,#corners-table td{padding-left:6px;padding-right:6px}
+#corners-table td.quickest{font-weight:700}.best-mark{display:inline-block;margin-left:4px;padding:0 4px;border:1px solid currentColor;border-radius:6px;font-size:10px;line-height:1.4}
 #consist-segments{width:auto;min-width:min(100%,560px)}#stint-table{width:auto;min-width:min(100%,560px);margin-top:8px}
 .rename{margin-top:10px}.rename summary{font-weight:400;font-size:12px}
 .rename-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px}

@@ -87,6 +87,7 @@ with sync_playwright() as p:
     opt = lambda sel: pg.eval_on_selector(sel, 'e => e.options[e.selectedIndex].text')
     check(opt('#lapA').startswith('15:00 lap 2') and opt('#lapB').startswith('15:13 lap 6'), 'default A/B as on the original page')
     check(opt('#turn') == 'T7', 'default corner T7')
+    pg.check('#sort-lap')  # the corner table starts sorted by corner time
     row = pg.inner_text('#corners-table tbody tr:first-child').split()
     check('1840.2' in row and '95.6' in row and '1954.1' in row and '83.0' in row and '150.7' in row, 'T7 reference row: ' + ' '.join(row))
     segs = pg.inner_text('#segments-table tbody')

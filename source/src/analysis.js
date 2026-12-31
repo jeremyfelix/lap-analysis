@@ -428,7 +428,7 @@
     const out = {
       speed_at_apex_kmh: finite(val('speed', ap)), min_speed_kmh: rd(vmin), min_speed_m: Math.round(norm(im)),
       min_speed_at_window_edge: im === Math.floor(win[0]) || im === last,
-      exit_speed_kmh: finite(val('speed', ex)), brake_onset_m: null, brake_release_m: null, peak_brake_pct: null,
+      entry_speed_kmh: finite(val('speed', turn.entry)), exit_speed_kmh: finite(val('speed', ex)), brake_onset_m: null, brake_release_m: null, peak_brake_pct: null,
       brake_applications: null, brake_short_taps: null, turn_in_m: null, throttle_pickup_m: null, pickup_after: null,
       full_throttle_m: null, throttle_lifts: null, throttle_brake_overlap_s: null, min_throttle_pct: rd(thrMin),
       gear_at_min_speed: P.grid.gear ? Math.round(val('gear', im)) : null
@@ -501,6 +501,34 @@
       }
     }
     return out;
+  }
+
+  /* ---------- time through a corner ---------- */
+  /* the same two places for every lap: from the earlier of the window's start and 20 m before the reference lap first braked,
+   * but never before the previous corner's exit (round the lap too), to this corner's exit */
+  const GATE_LEAD = 20;
+  function cornerGates(turns, ref) {
+    const L = ref.L, fs = ref.fs, order = turns.slice().sort((a, b) => a.apexLap - b.apexLap), n = order.length;
+    order.forEach((t, i) => {
+      let start = t.win[0];
+      if (t.bw) {
+        const [v0, v1] = ref.view(t.wraps), d = ref.raw.d;
+        const first = ref.brakeRuns().find(([a, b]) => Math.min(b, v1) - Math.max(a, v0) >= samples(0.1, fs) && d[Math.max(a, v0)] >= t.bw[0] && d[Math.max(a, v0)] < t.bw[1]);
+        if (first) start = Math.min(start, d[Math.max(first[0], v0)] - GATE_LEAD);
+      }
+      const p = order[(i + n - 1) % n];
+      /* the previous corner, moved by whole laps so that it comes just before this one */
+      let by = 0;
+      while (p.apex + by >= t.apex) by -= L;
+      while (p.apex + by < t.apex - L) by += L;
+      start = Math.floor(Math.max(start, p.exit + by));
+      t.gate = start < t.exit ? [start, t.exit] : null;
+    });
+  }
+  function cornerTime(P, gate) {
+    if (!gate) return null;
+    const s = P.val('t', gate[1]) - P.val('t', gate[0]);
+    return Number.isFinite(s) ? s : null;
   }
 
   /* ---------- brake point as a distance board ---------- */
@@ -636,6 +664,8 @@
       };
     }
     for (const t of turns) t.board = boardZero(t, perLap[ref.id].turns[t.name], L);
+    cornerGates(turns, Object.assign({ fs }, ref.prep));
+    for (const l of laps) perLap[l.id].times = Object.fromEntries(turns.map((t) => [t.name, cornerTime(l.prep, t.gate)]));
     const refSeg = perLap[ref.id].segments;
     const bests = segments.map((s, i) => {
       let b = null, clean = null;
@@ -967,12 +997,13 @@
     const { L } = P, { from, to } = P.lap, d = P.raw.d;
     /* ground beyond the line counts where the recording runs on across it */
     const covers = (a, b) => (a < 0 ? from === 0 && d[0] <= a : from <= a) && (b > L ? to === L && d[d.length - 1] >= b : to >= b);
-    const turns = {};
+    const turns = {}, times = {};
     for (const t of result.turns) {
+      times[t.name] = t.gate && covers(t.gate[0], t.gate[1]) ? cornerTime(P, t.gate) : null;
       const a = Math.min(t.win[0], t.bw ? t.bw[0] : t.win[0]), b = Math.max(t.exit, t.win[1]);
       turns[t.name] = covers(a, b) ? turnMetrics(P, t, fs) : null;
     }
-    return { segments: result.segments.map((s) => (covers(s.start, s.end) ? { time: P.time(s.end) - P.time(s.start) } : null)), turns };
+    return { segments: result.segments.map((s) => (covers(s.start, s.end) ? { time: P.time(s.end) - P.time(s.start) } : null)), turns, times };
   }
 
   /* ---------- consistency over several laps ---------- */
@@ -1002,6 +1033,7 @@
         return st;
       };
       return {
+        corner_s: spread(ids.map((id) => (result.perLap[id].times || {})[t.name]).filter(Number.isFinite)), entry_speed_kmh: spread(of((m) => m.entry_speed_kmh).filter(Number.isFinite)),
         board: spread(of((m) => brakeBoard(t, m, L))), turn_in_m: along('turn_in_m'), min_speed_kmh: spread(of((m) => m.min_speed_kmh)),
         throttle_pickup_m: along('throttle_pickup_m'), exit_speed_kmh: spread(of((m) => m.exit_speed_kmh))
       };
@@ -1071,7 +1103,7 @@
     return b.laps > a.laps || (b.laps === a.laps && b.samples >= a.samples);
   }
 
-  const Analysis = { holds, replaces, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
