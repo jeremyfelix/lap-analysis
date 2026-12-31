@@ -5,6 +5,8 @@ const VARS = [
   ['SessionTime', 5], ['SessionTick', 2], ['SessionNum', 2], ['Lap', 2], ['LapDistPct', 4], ['Speed', 4], ['ThrottleRaw', 4], ['Throttle', 4], ['Brake', 4],
   ['SteeringWheelAngle', 4], ['Gear', 2], ['YawRate', 4], ['Yaw', 4], ['Lat', 5], ['Lon', 5], ['FuelLevel', 4], ['TrackTemp', 4], ['TrackTempCrew', 4],
   ['AirTemp', 4], ['WindVel', 4], ['WindDir', 4], ['PlayerCarMyIncidentCount', 2], ['LapLastLapTime', 4], ['OnPitRoad', 1], ['PlayerTrackSurface', 2]];
+/* only with opts.accel */
+const ACCEL = [['LatAccel', 4], ['LongAccel', 4]];
 /* only with opts.surface */
 const SURFACE = [['PlayerTrackSurfaceMaterial', 2], ['TireLF_RumblePitch', 4], ['TireLR_RumblePitch', 4], ['TireRF_RumblePitch', 4], ['TireRR_RumblePitch', 4]];
 const SIZE = { 1: 1, 2: 4, 4: 4, 5: 8 };
@@ -35,11 +37,12 @@ function centreline(k) {
  * offset: metres the car runs to the left of the layout, a number or (distance in lap, lap) => number. With it, positions
  * come from the layout itself (closing error spread round the lap), so every lap and file follows the same road.
  * surface: {half: metres from the layout to each white line, paint: false for none, kerbs: metres wide (0 for none),
- * wheel: how far from the middle of the car a kerb is felt}; adds what is under the car and which wheels are on a kerb */
+ * wheel: how far from the middle of the car a kerb is felt}; adds what is under the car and which wheels are on a kerb.
+ * accel: adds LatAccel and LongAccel matching the motion */
 function makeIbt(layout, opts = {}) {
   const hz = opts.hz || 60, laps = opts.laps || 3, decel = 18, accel = 7;
   const { k, v, L } = profile(layout, opts.vmax || 65, opts.aLat || 18, accel, decel);
-  const omit = new Set(opts.omit || []), vars = VARS.concat(opts.surface ? SURFACE : []).filter(([n]) => !omit.has(n));
+  const omit = new Set(opts.omit || []), vars = VARS.concat(opts.surface ? SURFACE : [], opts.accel ? ACCEL : []).filter(([n]) => !omit.has(n));
   const rows = [];
   const road = opts.offset === undefined && !opts.surface ? null : centreline(k);
   let s = opts.from === undefined ? -150 : opts.from, t = 100, x = 0, y = 0, heading = 0, last = -1, lineT = null, pendingAt = null, pending = null, i = 0;
@@ -58,6 +61,8 @@ function makeIbt(layout, opts = {}) {
       Lat: 45 + y / 111195, Lon: 7 + x / (111195 * Math.cos(45 * Math.PI / 180)), FuelLevel: 40 - s / 2000, TrackTemp: opts.trackTemp || 30, TrackTempCrew: opts.trackTemp || 30,
       AirTemp: 20, WindVel: 2, WindDir: 1, PlayerCarMyIncidentCount: 0, LapLastLapTime: last, OnPitRoad: 0, PlayerTrackSurface: 3
     };
+    /* accelerometer readings for the motion above: m/s², left and speeding up positive */
+    if (opts.accel) { row.LatAccel = speed * speed * c; row.LongAccel = a * pace * pace; }
     if (road) {
       const o = (typeof opts.offset === 'function' ? opts.offset(at, lapNo) : opts.offset) || 0, p = road[m], q = road[m + 1];
       const h = p.h + (q.h - p.h) * f, px = p.x + (q.x - p.x) * f - Math.sin(h) * o, py = p.y + (q.y - p.y) * f + Math.cos(h) * o;

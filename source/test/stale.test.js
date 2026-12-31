@@ -25,11 +25,15 @@ test('a parsed session carries the data version; staleness goes by it alone', as
 });
 
 test('only what a session lacks is named', async () => {
-  const full = await parse(new Blob([makeIbt(TRACKS.oval, { laps: 2, surface: {} }).buffer]));
+  const full = await parse(new Blob([makeIbt(TRACKS.oval, { laps: 2, surface: {}, accel: true }).buffer]));
   assert.ok(full.hasLatLon);
   assert.deepEqual(A.missingData(without(full)), []);
   assert.deepEqual(A.missingData(without(full, 'surface')), ['track edges']);
   assert.deepEqual(A.missingData(without(full, 'surface', 'origin', 'partials')), ['track edges', 'line comparison across sessions', 'incomplete laps']);
+  const old = without(full);
+  old.laps = old.laps.map((l) => Object.assign({}, l, { s: Object.assign({}, l.s, { gLat: null }) }));
+  old.partials = [];
+  assert.deepEqual(A.missingData(old), ['G-forces']);
 });
 
 test('the current version replaces a stale copy of the same length, a shorter one does not', async () => {

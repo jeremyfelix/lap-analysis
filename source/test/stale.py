@@ -25,6 +25,7 @@ AGE = """([names, drop, version]) => new Promise((ok) => { const r = indexedDB.o
 with sync_playwright() as p:
     work = pathlib.Path(tempfile.mkdtemp())
     subprocess.run(['node', '-e', MAKE, str(APP / 'test' / 'make-ibt.js'), str(work)], check=True)
+    NOW = int(subprocess.run(['node', '-p', 'require(process.argv[1]).DATA_VERSION', str(APP / 'src' / 'ibt.js')], check=True, capture_output=True, text=True).stdout)
     opts = {}
     if os.environ.get('CHROMIUM'): opts['executable_path'] = os.environ['CHROMIUM']
     browser = p.chromium.launch(**opts)
@@ -50,7 +51,7 @@ with sync_playwright() as p:
 
         load(); add('other', 'one', 'two')
         check(banner.is_hidden() and pg.locator('.stale-badge:visible').count() == 0, 'fresh imports are not marked')
-        age(['two'], drop=True, version=1)
+        age(['two'], drop=True, version=NOW)
         check(banner.is_hidden(), 'the current number without surface or incomplete laps is not stale')
         picks = lambda: (pg.input_value('#lapA'), pg.input_value('#lapB'), pg.input_value('#ref'))
         def pick():
@@ -59,7 +60,7 @@ with sync_playwright() as p:
             values = pg.eval_on_selector_all('#lapA option', 'o => o.map(x => x.value)')
             one = [v for v in values if v.startswith(pg.input_value('#ref').split('#')[0])]
             pg.select_option('#lapA', one[-1]); pg.select_option('#lapB', one[-2])
-        age(['one']); age(['other'], version=0)
+        age(['one']); age(['other'], version=NOW - 1)
         check(banner.is_visible() and banner.get_attribute('role') == 'status', 'banner, as a status')
         text = pg.inner_text('#stale-text')
         check(text.startswith('2 sessions were imported by an older version of the app. Import their files again to see ') and 'track edges' in text and 'incomplete laps' in text, text)
