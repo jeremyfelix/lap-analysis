@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Locks, wheelspin and slides in dist/lap-analysis.html opened from file://.
+"""Locks, wheelspin, slides and understeer in dist/lap-analysis.html opened from file://.
 usage: python3 test/slip.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
@@ -12,7 +12,8 @@ def check(cond, what):
     if not cond: raise AssertionError(what)
     print('  ok', what)
 
-# three laps that each lock the left front (inside) into the long left-hander, one with a rear lock, wheelspin and a slide too;
+# three laps that each lock the left front (inside) into the long left-hander and then understeer in it, one with a rear lock,
+# wheelspin and a slide too;
 # a day later a file without the wheel speeds; and one with only an incomplete lap
 MAKE = """const fs = require('fs'), { makeIbt, TRACKS } = require(process.argv[1]);
 const put = (n, o) => fs.writeFileSync(`${process.argv[2]}/${n}.ibt`, makeIbt(TRACKS.chicane, o).buffer);
@@ -20,11 +21,12 @@ const marks = (row, { lap, s, L }) => {
   const m = s - lap * L, on = (a, b) => m >= a && m < b;
   if (on(860, 892)) { row.Brake = .8; row.ThrottleRaw = 0; row.LFspeed *= .4; if (lap === 1) row.LRspeed *= .75; }
   if (lap === 1 && on(1200, 1230)) { row.Brake = 0; row.ThrottleRaw = 1; row.RRspeed *= 1.2; }
+  if (on(1000, 1030)) { const sg = Math.sign(row.YawRate); row.SteeringWheelAngle = sg * 50 * Math.PI / 180; row.LatAccel = sg * 1.5 * 9.80665; }
   if (lap === 2 && on(1400, 1440)) row.VelocityY = row.VelocityX * Math.tan(12 * Math.PI / 180) + 1.2 * row.YawRate;
 };
-put('slip', { laps: 3, slip: true, accel: true, pace: [1, .995, .99], mutate: marks });
+put('slip', { laps: 3, slip: true, accel: true, tyre: true, pace: [1, .995, .99], mutate: marks });
 put('plain', { laps: 2, startDate: 1780100000, pace: [.95, .94], accel: true });
-put('part', { laps: 1, from: 200, slip: true, startDate: 1780200000, mutate: marks, car: 'Part Car', carPath: 'part' });"""
+put('part', { laps: 1, from: 200, slip: true, accel: true, startDate: 1780200000, mutate: marks, car: 'Part Car', carPath: 'part' });"""
 UNSTAMP = """() => new Promise((ok) => { const r = indexedDB.open('lap-analysis'); r.onsuccess = () => { const t = r.result.transaction('sessions', 'readwrite'), st = t.objectStore('sessions');
   st.getAll().onsuccess = (e) => { for (const s of e.target.result) if (s.fileName === 'plain.ibt') { s.dataVersion = 2; st.put(s); } }; t.oncomplete = () => { r.result.close(); ok(); }; }; })"""
 
@@ -65,9 +67,9 @@ with sync_playwright() as p:
         check(pg.is_checked('#show-slip') and 'Locks and slides' in titles(), 'on by default where there is data')
         lane = lambda k: pg.eval_on_selector_all(f'.slip-lane[data-lap="{k}"] .slip-bar', 'e => e.map(b => [b.classList[1], +b.getAttribute("width"), +b.getAttribute("y")])')
         a, b = lane('A'), lane('B')
-        check(sorted(x[0] for x in a) == ['front-lock', 'rear-lock', 'spin'] and sorted(x[0] for x in b) == ['front-lock', 'slide'], f'bars {a} {b}')
-        check(all(x[1] >= 3 for x in a + b) and len({x[2] for x in a}) == 3, 'never too thin to see, and a row each')
-        check(all(k in pg.text_content('.sf-plot') for k in ('F front lock', 'R rear lock', 'W wheelspin', 'S slide')), 'the kinds have letters as well as colours')
+        check(sorted(x[0] for x in a) == ['front-lock', 'rear-lock', 'spin', 'understeer'] and sorted(x[0] for x in b) == ['front-lock', 'slide', 'understeer'], f'bars {a} {b}')
+        check(all(x[1] >= 3 for x in a + b) and len({x[2] for x in a}) == 4, 'never too thin to see, and a row each')
+        check(all(k in pg.text_content('.sf-plot') for k in ('F front lock', 'R rear lock', 'W wheelspin', 'S slide', 'U understeer')), 'the kinds have letters as well as colours')
         check('isn’t a slide by itself' in text('#g-note') and 'marked separately' in text('#g-note'), 'what over 100% means')
         check('isn’t a slide by itself' in pg.text_content('#how-g') + pg.text_content('#definitions') and all(k in pg.text_content('#definitions') for k in ('Locking', 'Wheelspin', 'Understeer')), 'definitions')
         def point(locator):
@@ -81,6 +83,9 @@ with sync_playwright() as p:
         check('B: Slide 12°' in text('.sf-tip') and 'A:' not in text('.sf-tip').split(' m ', 1)[1].split('B: Slide')[1], 'a slide')
         point(pg.locator('.slip-lane[data-lap="A"] .slip-bar.spin'))
         check('A: Wheelspin RR 20%' in text('.sf-tip'), 'wheelspin')
+        point(pg.locator('.slip-lane[data-lap="A"] .slip-bar.understeer'))
+        check('A: Understeer, 79% more steering than usual for the grip' in text('.sf-tip'), 'understeer: ' + text('.sf-tip')[-120:])
+        check(count('.slip-unsure') == 0 and 'unknown' not in text('#slip-why'), 'known for both')
         check(overflow() <= 0, 'no horizontal overflow')
         shot('traces')
 
@@ -94,7 +99,7 @@ with sync_playwright() as p:
         check(pg.eval_on_selector_all('.sf-line .lap-line', 'e => e.map(x => x.style.stroke)') == ['var(--s0)', 'var(--s1)'], 'the lines keep the lap colours')
         shot('linemap')
         pg.click('.map-enlarge')
-        check(count('.sf-big .slip-run') == 5 and count('.sf-big .slip-letter') == 5 and pg.locator('#mv-slips').is_visible(), 'every mark on the enlarged map')
+        check(count('.sf-big .slip-run') == 7 and count('.sf-big .slip-letter') == 7 and pg.locator('#mv-slips').is_visible(), 'every mark on the enlarged map')
         size_of = lambda: pg.eval_on_selector('.sf-big .slip-letter', 'e => e.getBoundingClientRect().height')
         width_of = lambda: pg.eval_on_selector('.sf-big .slip-run', 'e => [getComputedStyle(e).vectorEffect, getComputedStyle(e).strokeWidth]')
         small = (size_of(), width_of())
@@ -116,6 +121,10 @@ with sync_playwright() as p:
         check('3 of 3 LF' in over and '1 of 3 LR' in over and '1 of 3 RR' in over, over)
         lead = text('#slip-lead')
         check(lead.startswith('The front wheels locked most at C') and 'on 3 of 3 laps, LF the most' in lead and 'inside front' in lead, lead)
+        under = text('#under-lead')
+        check(under.startswith('Understeer lasted longest at C') and 'on 3 of 3 laps' in under and 'usually from entering too fast or adding steering' in under, under)
+        check(pg.locator('#slip-over thead th').all_inner_texts()[-1].strip().endswith('Understeer') and '3 of 3' in over, 'a column of its own')
+        check(pg.eval_on_selector('#slip-over-scroll', 'e => e.scrollWidth <= e.clientWidth'), 'all five columns fit, on a phone too')
         rows = pg.locator('#slip-over tbody tr')
         check(rows.count() >= 2, 'a row per corner that had any')
         other = pg.locator('#slip-over button:not([aria-current])').first
@@ -125,6 +134,9 @@ with sync_playwright() as p:
         pg.locator('#slip-over button', has_text=lead.split(' at ')[1].split(':')[0]).click()
         each = pg.locator('#slip-laps tbody tr')
         check(each.count() == 5 and sum('s LF' in t for t in each.all_inner_texts()) == 3, f'a row per complete lap {each.all_inner_texts()}')
+        pg.locator('#slip-over button', has_text=under.split(' at ')[1].split(':')[0]).click()
+        check(sum('+79%' in t for t in each.all_inner_texts()) == 3, f'seconds and share on each lap {each.all_inner_texts()}')
+        pg.locator('#slip-over button', has_text=lead.split(' at ')[1].split(':')[0]).click()
         check(sum('No wheel speed data' in t for t in each.all_inner_texts()) == 2 and '2 laps without wheel speed data are left out.' in text('#slip-summary'), 'laps without data say so')
         check(overflow() <= 0, 'no horizontal overflow')
         pg.locator('#slips').scroll_into_view_if_needed(); shot('corners')
@@ -166,6 +178,9 @@ with sync_playwright() as p:
         pg.click('.map-enlarge')
         check(count('.sf-big .slip-run') > 0, 'on the map too')
         pg.click('#mv-close')
+        # one incomplete lap teaches nothing: understeer is unknown, not none
+        check(count('.slip-unsure') > 0 and 'is unknown: it needs more laps of this car here' in text('#slip-why'), text('#slip-why'))
+        check('Understeer is unknown: it needs more laps' in text('#slip-summary') or pg.locator('#slips').is_hidden(), 'and the tables say so: ' + text('#slip-summary'))
         check(overflow() <= 0, 'no horizontal overflow')
         ctx.close()
     check(not errors, f'no console errors or warnings {errors}')

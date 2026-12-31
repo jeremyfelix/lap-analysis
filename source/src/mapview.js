@@ -31,7 +31,7 @@
       return [key, q.letter + ' '];
     }));
     /* what locked, spun or slid: a band under the lap's own line, widest first */
-    const widest = ['slide', 'spin', 'rear-lock', 'front-lock'];
+    const widest = ['slide', 'understeer', 'spin', 'rear-lock', 'front-lock'];
     const slips = cfg.laps.flatMap((q, j) => q.slips.map((e) => ({ q, j, e }))).sort((u, v) => widest.indexOf(u.e.kind) - widest.indexOf(v.e.kind));
     for (const { q, e } of slips) {
       const a = Math.max(0, Math.min(cfg.n - 2, Math.floor(e.from))), b = Math.min(cfg.n - 1, Math.max(a + 1, Math.ceil(e.to)));

@@ -1,5 +1,5 @@
-:root{color-scheme:light dark;--fg:#1a1a19;--muted:#66655f;--bg:#faf9f5;--panel:#fff;--line:#e3e1d9;--ok:#2e7d32;--warn:#8a5200;--bad:#c62828;--grid:#e8e6df;--axis:#c9c7bf;--s0:#2a78d6;--s1:#eb6834;--s2:#1baf7a;--c2:#4a3aa7;--c3:#1baf7a;--c4:#b0126e;--seq0:#b7a8ee;--seq1:#2c1a78;--lock-f:#c4123c;--lock-r:#8b2fc9;--spin:#00796b;--slide:#8f6b00}
-@media(prefers-color-scheme:dark){:root{--fg:#f0efe9;--muted:#a5a39b;--bg:#1f1e1d;--panel:#2a2a28;--line:#44433f;--ok:#66bb6a;--warn:#ffb74d;--bad:#ef5350;--grid:#3a3936;--axis:#55544f;--s0:#5a9ff0;--s1:#f08050;--s2:#35c592;--c2:#7a4fd0;--c3:#1baf7a;--c4:#d03a8c;--seq0:#5a4a9c;--seq1:#ddd4ff;--lock-f:#ff5d73;--lock-r:#c98bff;--spin:#2fd6c0;--slide:#f2c230}}
+:root{color-scheme:light dark;--fg:#1a1a19;--muted:#66655f;--bg:#faf9f5;--panel:#fff;--line:#e3e1d9;--ok:#2e7d32;--warn:#8a5200;--bad:#c62828;--grid:#e8e6df;--axis:#c9c7bf;--s0:#2a78d6;--s1:#eb6834;--s2:#1baf7a;--c2:#4a3aa7;--c3:#1baf7a;--c4:#b0126e;--seq0:#b7a8ee;--seq1:#2c1a78;--lock-f:#c4123c;--lock-r:#8b2fc9;--spin:#00796b;--slide:#8f6b00;--under:#5c2751}
+@media(prefers-color-scheme:dark){:root{--fg:#f0efe9;--muted:#a5a39b;--bg:#1f1e1d;--panel:#2a2a28;--line:#44433f;--ok:#66bb6a;--warn:#ffb74d;--bad:#ef5350;--grid:#3a3936;--axis:#55544f;--s0:#5a9ff0;--s1:#f08050;--s2:#35c592;--c2:#7a4fd0;--c3:#1baf7a;--c4:#d03a8c;--seq0:#5a4a9c;--seq1:#ddd4ff;--lock-f:#ff5d73;--lock-r:#c98bff;--spin:#2fd6c0;--slide:#f2c230;--under:#f7b8ff}}
 *{box-sizing:border-box}
 [hidden]{display:none!important}
 body{margin:0;background:var(--bg);color:var(--fg);font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -10,7 +10,7 @@ h2{margin:0 0 8px;font-size:16px;font-weight:600}
 h3{margin:12px 0 4px;font-size:13px;font-weight:600}
 .lead{margin:4px 0 0}.lead b{font-weight:600;font-variant-numeric:tabular-nums}
 .note{margin:8px 0 0;color:var(--muted);font-size:12px}
-#line-note:empty,#g-note:empty,#slip-why:empty,#slip-lead:empty,#slip-summary:empty,#slip-note:empty,#how-map:empty,#how-g:empty{display:none}
+#line-note:empty,#g-note:empty,#slip-why:empty,#slip-lead:empty,#under-lead:empty,#slip-summary:empty,#slip-note:empty,#how-map:empty,#how-g:empty{display:none}
 .how{margin-top:8px}.how summary{font-weight:400;font-size:12px}
 .muted{color:var(--muted)}.small{font-size:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
@@ -75,7 +75,7 @@ details[open]>summary .when-closed{display:none}
 .sf-gg .gg-dots{fill:none;stroke-width:3px;stroke-linecap:round;stroke-opacity:.55}.sf-gg .gg-limit{fill:none;stroke:var(--fg);stroke-width:1.5px;stroke-dasharray:6 4}.sf-gg .marker{stroke:var(--fg);stroke-width:2px}
 #gg .gg-table{width:auto;min-width:min(100%,440px);margin:0 auto}
 #corner-grip:empty{display:none}
-.slip-run{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:.8;stroke-width:7px}.slip-run.slide{stroke-width:12px;stroke-opacity:.6}.slip-run.spin{stroke-width:10px}.slip-run.rear-lock{stroke-width:9px}
+.slip-run{fill:none;stroke-linecap:round;stroke-linejoin:round;stroke-opacity:.8;stroke-width:7px}.slip-run.slide{stroke-width:12px;stroke-opacity:.6}.slip-run.understeer{stroke-width:11px}.slip-run.spin{stroke-width:10px}.slip-run.rear-lock{stroke-width:9px}
 .sf-big .slip-run{vector-effect:non-scaling-stroke}
 .sf-svg text.slip-letter{font-weight:700;font-size:11px;stroke:var(--panel);stroke-width:3px;paint-order:stroke}
 .sf-svg.sf-big text.slip-letter{stroke:var(--bg)}
@@ -162,3 +162,4 @@ table.data{border-collapse:separate;border-spacing:0;width:100%;font-variant-num
 .rename-row{display:flex;flex-direction:column;gap:2px;font-size:12px;min-width:0}
 dt{font-weight:600;margin-top:8px}dd{margin:0}
 @media(max-width:500px){main{padding:8px;gap:10px}#loaded,.content{gap:10px}.card{padding:10px}h1{font-size:22px}}
+@media(max-width:480px){.slip-table{font-size:12px}.data.slip-table th,.data.slip-table td{padding-left:2px;padding-right:2px}.slip-table .slip-turn{min-width:36px;padding-left:4px;padding-right:4px}.slip-table .slip-item i{display:none}}

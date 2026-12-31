@@ -41,7 +41,9 @@ function centreline(k) {
  * surface: {half: metres from the layout to each white line, paint: false for none, kerbs: metres wide (0 for none),
  * wheel: how far from the middle of the car a kerb is felt}; adds what is under the car and which wheels are on a kerb.
  * accel: adds LatAccel and LongAccel matching the motion
- * slip: adds wheel speeds and VelocityX/Y for a car that neither locks, spins nor slides; mutate can make it do so */
+ * slip: adds wheel speeds and VelocityX/Y for a car that neither locks, spins nor slides; mutate can make it do so
+ * tyre: in bends the steering goes up and down from 8 to 34 degrees and LatAccel follows it until 28, as a front tyre does,
+ * so that the usual steering can be learned; with accel. mutate can steer past it */
 function makeIbt(layout, opts = {}) {
   const hz = opts.hz || 60, laps = opts.laps || 3, decel = 18, accel = 7;
   const { k, v, L } = profile(layout, opts.vmax || 65, opts.aLat || 18, accel, decel);
@@ -66,6 +68,11 @@ function makeIbt(layout, opts = {}) {
     };
     /* accelerometer readings for the motion above: m/s², left and speeding up positive */
     if (opts.accel) { row.LatAccel = speed * speed * c; row.LongAccel = a * pace * pace; }
+    if (opts.tyre && c) {
+      const turned = 8 + 26 * (((s % 80) + 80) % 80) / 80, sg = Math.sign(c);
+      row.SteeringWheelAngle = sg * turned * Math.PI / 180;
+      row.LatAccel = sg * 1.8 * 9.80665 * Math.min(turned, 28) / 28;
+    }
     /* wheels 0.75 m either side of the middle roll at these speeds, and the rear axle 1.2 m back doesn't move sideways */
     if (opts.slip) {
       row.VelocityX = speed; row.VelocityY = 1.2 * row.YawRate;

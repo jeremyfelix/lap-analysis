@@ -186,19 +186,32 @@
   /* why a lap has no g-forces */
   const noG = (l) => (stale(l.session) ? 'import this session again to see G-forces.' : 'this recording has no G-force data.');
 
-  /* ---------- locks, wheelspin and slides ---------- */
+  /* ---------- locks, wheelspin, slides and understeer ---------- */
+  /* what is usual steering, learned like the grip limit from every complete lap of the track and car */
+  let underKey = '', underUsual = null;
+  function usualSteering() {
+    const key = dataRev + '|' + model.laps.map((l) => l.id).join();
+    if (key !== underKey) { underKey = key; underUsual = A.understeerCurve(model.laps.map((l) => l.lap), model.first.fs); }
+    return underUsual;
+  }
+  const slipsOf = (lap) => A.slipEvents(lap, usualSteering());
+  /* why understeer on a lap is unknown, or null if it isn't */
+  const noUnder = (l) => (A.understeerKnown(l.lap, usualSteering()) ? null
+    : !l.lap.s.steer || !l.lap.s.gLat ? 'this recording has no steering or G-force data' : 'it needs more laps of this car here');
   /* kind: letter, colour, heading. The letter or the row tells them apart without colour */
-  const SLIPS = { 'front lock': ['F', 'var(--lock-f)', 'Front lock'], 'rear lock': ['R', 'var(--lock-r)', 'Rear lock'], spin: ['W', 'var(--spin)', 'Wheelspin'], slide: ['S', 'var(--slide)', 'Slide'] };
+  const SLIPS = { 'front lock': ['F', 'var(--lock-f)', 'Front lock'], 'rear lock': ['R', 'var(--lock-r)', 'Rear lock'], spin: ['W', 'var(--spin)', 'Wheelspin'], slide: ['S', 'var(--slide)', 'Slide'],
+    understeer: ['U', 'var(--under)', 'Understeer'] };
   const slideText = (deg) => (deg >= 90 ? 'Spun round, ' : 'Slide ') + Math.round(deg) + '°';
   function slipText(e) {
     const who = e.wheels.join('+'), pct = Math.round(Math.abs(e.worst) * 100);
     if (e.kind === 'slide') return slideText(e.worst);
+    if (e.kind === 'understeer') return 'Understeer, ' + Math.round((e.worst - 1) * 100) + '% more steering than usual for the grip';
     if (e.kind === 'spin') return 'Wheelspin ' + who + ' ' + pct + '%';
     return who + ' locking, ' + pct + '% slow' + (e.worst < A.SLIP.stopped ? ', nearly stopped turning' : '');
   }
   const noSlip = (l) => (stale(l.session) ? 'import this session again to see locks and slides.' : 'this recording has no wheel speed data, so locks and slides can’t be marked.');
   const slipKey = (kind, text) => h('span', { class: 'slip-item' }, swatch(SLIPS[kind][1]), h('span', { class: 'slip-letter-key', text: SLIPS[kind][0] }), ' ' + (text || SLIPS[kind][2].toLowerCase()));
-  const slipLegend = () => A.SLIP_KINDS.map((k) => slipKey(k));
+  const slipLegend = (unknown) => A.SLIP_KINDS.map((k) => slipKey(k, k === 'understeer' && unknown ? 'understeer (unknown here)' : null));
   /* the events at a distance, give or take `near` metres, one line per lap. sets carry .slip */
   function slipsAt(sets, d, near) {
     return sets.map((s) => {
@@ -689,7 +702,7 @@
       const counted = model.bare || [A0, s.l].every((l) => !l.partial || l.lap.from === 0);
       s.delta = (i) => (counted ? R.grid.t[i] - P.grid.t[i] - from : NaN);
       s.g = gripOf(s.l).lap;
-      s.slip = showing('slip') ? A.slipEvents(s.l.lap) : null;
+      s.slip = showing('slip') ? slipsOf(s.l.lap) : null;
     }
     const marked = sets.slice(0, 2).some((s) => s.slip);
     laps.forEach((q, j) => {
@@ -726,7 +739,7 @@
     let mid = view.at !== null && view.at >= x0 && view.at <= x1 ? view.at : Math.round((x0 + x1) / 2);
     /* the whole lap starts at the line, or where the data does */
     if (view.zoom === 'all' && view.at === null) mid = Math.max(0, laps[0].x.findIndex((v, i) => !Number.isNaN(v) || !Number.isNaN(laps[1].x[i])));
-    window.MapView.show({ laps, slipLegend: marked ? slipLegend() : null, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: mid, names: sets.map((s) => s.l.name), read,
+    window.MapView.show({ laps, slipLegend: marked ? slipLegend(sets.slice(0, 2).every((s) => noUnder(s.l))) : null, edges: edgePoints(edges, A0.session), corners, n: P.D.length, range: [x0, x1], at: mid, names: sets.map((s) => s.l.name), read,
       done: (i) => {
         if (i !== null) view.at = i;
         drawTraces();
@@ -851,10 +864,18 @@
       s.delta = (i) => R.grid.t[i] - P.grid.t[i] - from;
       s.g = gripOf(s.l).lap;
     }
-    for (const s of sets) s.slip = s.l.slip = showing('slip') ? A.slipEvents(s.l.lap) : null;
+    for (const s of sets) {
+      s.slip = s.l.slip = showing('slip') ? slipsOf(s.l.lap) : null;
+      s.unsure = s.slip ? noUnder(s.l) : null;
+    }
     const slipOn = sets.some((s) => s.slip);
     const unmarked = showing('slip') ? sets.filter((s) => !s.slip).map((s) => 'Lap ' + LETTERS[s.k] + ': ' + noSlip(s.l)) : [];
-    $('slip-why').textContent = unmarked.join(' ');
+    /* laps that share a reason share a sentence */
+    const doubts = [...new Set(sets.map((s) => s.unsure).filter(Boolean))].map((reason) => {
+      const who = sets.filter((s) => s.unsure === reason).map((s) => LETTERS[s.k]);
+      return 'Understeer on lap ' + listed(who) + ' is unknown: ' + reason + '.';
+    });
+    $('slip-why').textContent = unmarked.concat(doubts).join(' ');
     placeSets(sets);
     const kv = speedFactor();
     el.replaceChildren();
@@ -915,7 +936,7 @@
     const offset = shift && sets[1].off;
     const edges = shift && zoomed ? trackEdges() : null;
     const lines = shift && zoomed ? drawLineMap(column, sets.filter((s) => s.shift), edgePoints(edges, A0.session), i0, i1, mapW, wide ? mapW : 240) : null;
-    if (lines && slipOn) column.node().append(h('div', { class: 'slip-legend' }, ...slipLegend()));
+    if (lines && slipOn) column.node().append(h('div', { class: 'slip-legend' }, ...slipLegend(sets.slice(0, 2).every((s) => s.unsure))));
     if (shift) column.node().append(enlargeButton(lines ? 'line' : 'overview'));
     /* say so when the zoomed or whole lap holds ground one of the incomplete laps never covered */
     const none = [P, Q].map((p) => idx.every((i) => Number.isNaN(p.grid.t[i])));
@@ -1175,6 +1196,7 @@
       lane.append('line').attr('x1', 0).attr('x2', 10).attr('y1', y + LANE / 2 + 8).attr('y2', y + LANE / 2 + 8).style('stroke', COLORS[s.k]).style('stroke-width', '3px').style('stroke-dasharray', DASH[s.k]);
       A.SLIP_KINDS.forEach((kind, k) => lane.append('text').attr('class', 'slip-row').attr('x', m.l - 5).attr('y', y + k * ROW + 8).attr('text-anchor', 'end').text(SLIPS[kind][0]));
       if (!s.slip) lane.append('text').attr('x', (m.l + W - m.r) / 2).attr('y', y + LANE / 2 + 4).attr('text-anchor', 'middle').text('no data');
+      if (s.unsure) lane.append('text').attr('class', 'slip-row slip-unsure').attr('x', (m.l + W - m.r) / 2).attr('y', y + A.SLIP_KINDS.indexOf('understeer') * ROW + 8).attr('text-anchor', 'middle').text('unknown');
       const bars = lane.append('g').attr('clip-path', 'url(#clip)');
       for (const e of s.slip || []) {
         const a = x(e.from), k = A.SLIP_KINDS.indexOf(e.kind);
@@ -1440,7 +1462,7 @@
     if (!t) return;
     const r = model.result, L = model.L;
     const laps = model.laps.slice().sort((a, b) => model.list.indexOf(a.session) - model.list.indexOf(b.session) || a.lap.num - b.lap.num)
-      .map((l) => ({ l, events: A.slipEvents(l.lap) }));
+      .map((l) => ({ l, events: slipsOf(l.lap), unsure: noUnder(l) }));
     const have = laps.filter((x) => x.events).map((x) => Object.assign(x, { corners: A.slipCorners(x.events, r.turns, L) }));
     const lack = laps.filter((x) => !x.events), old = lack.filter((x) => stale(x.l.session)).length;
     const over = A.slipOverview(have.map((x) => x.corners), r.turns), any = over.some(Boolean);
@@ -1448,12 +1470,19 @@
     const rest = [];
     if (old) rest.push(have.length ? 'Import again to see locks and slides on ' + count(old) + '.' : 'Import these sessions again to see locks and slides: they were imported by an older version of the app.');
     if (lack.length > old) rest.push(have.length ? count(lack.length - old) + ' without wheel speed data ' + (lack.length - old === 1 ? 'is' : 'are') + ' left out.' : 'These recordings don’t hold the wheel speeds and velocity needed to find locks and slides.');
-    if (have.length && !any) rest.unshift('No wheel locked or spun, and the car didn’t slide, past these thresholds on ' + (have.length === 1 ? 'the lap' : 'the ' + have.length + ' laps') + ' checked.');
+    /* understeer can be unknown on laps that have everything else */
+    const judged = have.filter((x) => !x.unsure).length, unjudged = have.filter((x) => x.unsure);
+    if (have.length && !judged) rest.push('Understeer is unknown: ' + unjudged[0].unsure + '.');
+    else if (unjudged.length) rest.push('Understeer is unknown on ' + count(unjudged.length) + ': ' + unjudged[0].unsure + '.');
+    if (have.length && !any) rest.unshift('No wheel locked or spun, and the car didn’t slide' + (judged ? ' or understeer' : '') + ', past these thresholds on ' + (have.length === 1 ? 'the lap' : 'the ' + have.length + ' laps') + ' checked.');
     $('slip-summary').textContent = rest.join(' ');
 
     const lead = A.slipLead(over, r.turns, have.length);
     $('slip-lead').textContent = !lead ? '' : 'The front wheels locked most at ' + r.turns[lead.turn].label + ': on ' + lead.laps + ' of ' + count(have.length) + ', ' + lead.wheel + ' the most, ' + secs(lead.seconds) + ' in all.'
       + (lead.inside ? ' That is the inside front there, which carries the least load, so this usually means still braking hard while turning in.' : '');
+
+    const under = A.understeerLead(over);
+    $('under-lead').textContent = !under ? '' : 'Understeer lasted longest at ' + r.turns[under.turn].label + ': on ' + under.laps + ' of ' + count(judged) + ', ' + secs(under.seconds) + ' in all. It is usually from entering too fast or adding steering after the front has let go; slower in, or less steering, often turns the car better.';
 
     const head = (first) => h('thead', null, h('tr', null, h('th', { scope: 'col', text: first }), ...A.SLIP_KINDS.map((k) => h('th', { scope: 'col' }, slipKey(k, SLIPS[k][2])))));
     const focused = document.activeElement && document.activeElement.getAttribute('data-slip-turn');
@@ -1461,21 +1490,22 @@
     $('slip-over').replaceChildren(head(model.profile ? 'Turn' : 'Corner'), h('tbody', null, ...r.turns.map((u, i) => over[i] && h('tr', { class: u === t ? 'sf-ref' : null },
       h('th', { scope: 'row' }, h('button', { type: 'button', class: 'slip-turn', 'data-slip-turn': u.name, 'aria-current': u === t ? 'true' : null, text: u.label, onclick: () => { view.turn = u.name; view.pickedTurn = true; renderCorners(); } })),
       ...A.SLIP_KINDS.map((k) => {
-        const c = over[i][k];
-        if (!c) return h('td', { text: '—' });
-        return h('td', null, c.laps + ' of ' + have.length, h('span', { class: 'muted small slip-sub', text: (c.wheel ? c.wheel + ', ' : '') + secs(c.seconds) }));
+        const c = over[i][k], of = k === 'understeer' ? judged : have.length;
+        if (!c) return h('td', { text: of ? '—' : 'unknown' });
+        return h('td', null, c.laps + ' of ' + of, h('span', { class: 'muted small slip-sub', text: (c.wheel ? c.wheel + ', ' : '') + secs(c.seconds) }));
       }))).filter(Boolean)));
     if (focused) { const again = [...$('slip-over').querySelectorAll('button')].find((e) => e.getAttribute('data-slip-turn') === focused); if (again) again.focus({ preventScroll: true }); }
 
     const turn = r.turns.indexOf(t);
     $('slip-title').textContent = t.label + ', lap by lap';
     $('slip-title').hidden = $('slip-laps-scroll').hidden = !have.length;
-    $('slip-laps').replaceChildren(head('Lap'), h('tbody', null, ...laps.map(({ l, corners }) => h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
+    $('slip-laps').replaceChildren(head('Lap'), h('tbody', null, ...laps.map(({ l, corners, unsure }) => h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
       ...(!corners ? [h('td', { colspan: A.SLIP_KINDS.length, class: 'slip-none', text: stale(l.session) ? 'Import again' : 'No wheel speed data' })] : A.SLIP_KINDS.map((k) => {
         const c = (corners[turn] || {})[k];
+        if (k === 'understeer') return h('td', { title: unsure ? 'Unknown: ' + unsure : null, text: unsure ? 'unknown' : !c ? '—' : secs(c.seconds) + ' +' + Math.round((c.worst - 1) * 100) + '%' });
         return h('td', { text: !c ? '—' : secs(c.seconds) + (c.wheel ? ' ' + c.wheel : (c.worst >= 90 ? ', spun ' : ', ') + Math.round(c.worst) + '°') });
       }))))));
-    $('slip-note').textContent = !have.length ? '' : 'Every complete lap, ticked or not. An event counts for the first corner whose exit comes after it starts. Each cell gives the laps it happened on, then the wheel that did it longest and the time in all. Thresholds are in Definitions.';
+    $('slip-note').textContent = !have.length ? '' : 'Every complete lap, ticked or not. An event counts for the first corner whose exit comes after it starts. Each cell gives the laps it happened on, then the wheel that did it longest, where one did, and the time in all. For one lap, understeer’s percentage is the most extra steering. Thresholds are in Definitions.';
   }
 
   /* ---------- downshifts into one corner, on every lap of the track and car ---------- */

@@ -1144,6 +1144,105 @@
     return out;
   }
 
+  /* ---------- understeer ---------- */
+  /* More steering than the car usually needs at that speed for its best cornering, without more cornering. "Usual" is learned
+   * from how this car was driven on this track, so these are judgement values too */
+  const UNDER = {
+    speed: 40, /* km/h, the slowest that is looked at */
+    surface: 9, /* the highest material that is tarmac or paint; kerbs are left out */
+    tailIn: -2, tailOut: 8, /* degrees of body angle at the rear axle, tail out positive: beyond these it is sliding */
+    lat: 0.3, /* g, the least cornering that says anything */
+    from: 50, band: 20, /* km/h: the speed bands learned */
+    bin: 8, /* degrees of steering to a bin */
+    hold: 0.5, bins: 3, /* s a bin needs, and bins a band needs */
+    peak: 0.97, /* usual peak steering: the first bin reaching this share of the band's highest typical g */
+    steer: 1.25, /* understeer: more than this times the peak steering ... */
+    least: 0.6, most: 1.0, /* ... while the lateral g is between these shares of the plateau */
+    min: 0.2, join: 0.1 /* s: the least time in an event, and the longest gap inside one */
+  };
+  /* per sample: steering in degrees and lateral g, both + into the turn, and whether it says anything. Null without the channels */
+  const underCache = new WeakMap();
+  function underSamples(lap) {
+    const s = lap.s;
+    if (!s.steer || !s.wheels || !s.vx || !s.vy || !gForces(lap)) return null;
+    let out = underCache.get(s);
+    if (out) return out;
+    const m = s.d.length, g = gForces(lap).lat, turned = smooth(s.steer, s.t, G_HALF), yaw = smooth(s.yaw, s.t, G_HALF);
+    const steer = new Float64Array(m), lat = new Float64Array(m), ok = new Uint8Array(m);
+    for (let i = 0; i < m; i++) {
+      const sg = Math.sign(yaw[i]) || 1;
+      steer[i] = turned[i] * sg * 180 / Math.PI;
+      lat[i] = g[i] * sg;
+      if (offRoad(s, i) || (s.mat && s.mat[i] > UNDER.surface) || (s.kerb && s.kerb[i]) || s.speed[i] * 3.6 < UNDER.speed) continue;
+      const tail = -rearAngle(s, i, yaw[i]) * sg;
+      if (!(tail > UNDER.tailIn && tail < UNDER.tailOut && steer[i] > 0 && lat[i] > UNDER.lat)) continue;
+      /* a locked front wheel pushes the car wide too, and is marked as what it is */
+      if (s.brk[i] * 100 > SLIP.brake && [0, 1].some((w) => { const v = wheelSlip(s, w, i); return v !== null && v < SLIP.lock; })) continue;
+      ok[i] = 1;
+    }
+    underCache.set(s, (out = { steer, lat, ok }));
+    return out;
+  }
+  /* what is usual, from the complete laps of one track and car: by speed [{v (km/h, band centre), steer (degrees at the
+   * peak), lat (the g there)}], or null if no band was driven with enough different amounts of steering */
+  function understeerCurve(laps, fs) {
+    const bands = [];
+    for (const lap of laps) {
+      const u = underSamples(lap);
+      for (let i = lap.n0; u && i <= lap.n1; i++) {
+        const k = Math.floor((lap.s.speed[i] * 3.6 - UNDER.from) / UNDER.band);
+        if (!u.ok[i] || k < 0) continue;
+        const bins = bands[k] || (bands[k] = []), b = Math.floor(u.steer[i] / UNDER.bin);
+        (bins[b] || (bins[b] = [])).push(u.lat[i]);
+      }
+    }
+    const out = [];
+    bands.forEach((bins, k) => {
+      const have = [];
+      bins.forEach((v, b) => {
+        if (v.length >= samples(UNDER.hold, fs)) have.push({ steer: (b + 0.5) * UNDER.bin, lat: Float64Array.from(v).sort()[(v.length - 1) >> 1] });
+      });
+      if (have.length < UNDER.bins) return;
+      const top = Math.max(...have.map((x) => x.lat)), peak = have.find((x) => x.lat >= UNDER.peak * top);
+      out.push({ v: UNDER.from + (k + 0.5) * UNDER.band, steer: peak.steer, lat: peak.lat });
+    });
+    return out.length ? out : null;
+  }
+  const understeerKnown = (lap, curve) => !!curve && !!underSamples(lap);
+  /* between band centres in a straight line; null outside the bands learned */
+  function usualAt(curve, v) {
+    const half = UNDER.band / 2;
+    if (v < curve[0].v - half || v > curve[curve.length - 1].v + half) return null;
+    let i = 0;
+    while (i < curve.length && curve[i].v < v) i++;
+    if (i === 0 || i === curve.length) return curve[Math.min(i, curve.length - 1)];
+    const a = curve[i - 1], b = curve[i], f = (v - a.v) / (b.v - a.v);
+    return { steer: a.steer + (b.steer - a.steer) * f, lat: a.lat + (b.lat - a.lat) * f };
+  }
+  /* worst: the steering as a multiple of the usual peak */
+  function understeerEvents(lap, curve) {
+    const s = lap.s, u = underSamples(lap), m = s.d.length, dt = sampleTime(s), bad = new Float64Array(m), out = [];
+    for (let i = 0; i < m; i++) {
+      const at = u.ok[i] ? usualAt(curve, s.speed[i] * 3.6) : null;
+      if (at && u.steer[i] > UNDER.steer * at.steer && u.lat[i] > UNDER.least * at.lat && u.lat[i] < UNDER.most * at.lat) bad[i] = u.steer[i] / at.steer;
+    }
+    for (const [a, b] of spans(s, bad, dt, UNDER.join)) {
+      let at = a, held = 0;
+      for (let i = a; i < b; i++) { if (bad[i] > bad[at]) at = i; if (bad[i]) held += dt; }
+      /* the time it was so, not counting the gaps */
+      if (held < UNDER.min - 1e-6 || a < lap.n0 || a > lap.n1) continue;
+      out.push({ kind: 'understeer', from: s.d[a], to: s.d[b - 1], at: s.d[at], seconds: s.t[b - 1] - s.t[a] + dt, each: [0, 0, 0, 0], wheels: [], worst: bad[at] });
+    }
+    return out;
+  }
+  /* the corner with the most time understeering, if it happened there on at least 3 laps: {turn, laps, seconds} */
+  function understeerLead(overview) {
+    let best = -1;
+    overview.forEach((o, i) => { if (o && o.understeer && (best < 0 || o.understeer.seconds > overview[best].understeer.seconds)) best = i; });
+    const u = best < 0 ? null : overview[best].understeer;
+    return u && u.laps >= 3 ? { turn: best, laps: u.laps, seconds: u.seconds } : null;
+  }
+
   /* The grip limit is what this driver has shown in this car on this track, not what the tyre can do: by speed, a high
    * quantile of the lateral g and, on the brakes, of the slowing g (aero drag included) */
   const GRIP = { quantile: 0.98, from: 40, band: 28.8, seconds: 2, slide: 0.5, brake: 5, turning: 0.3 };
@@ -1284,7 +1383,7 @@
     return worst;
   }
 
-  /* ---------- locks, wheelspin and slides ---------- */
+  /* ---------- locks, wheelspin, slides and understeer ---------- */
   /* Judgement values, the same for every car */
   const SLIP = {
     half: 0.75, /* m, half a typical track width: the inside wheels roll less far in a bend, the outside ones further */
@@ -1295,32 +1394,66 @@
     wheelSpeed: 30, vx: 5, spun: 20, /* km/h, m/s forwards and degrees: outside these, wheel speeds say nothing */
     min: 0.1, join: 0.1 /* s: the shortest event, and the longest gap inside one */
   };
-  const WHEELS = ['LF', 'RF', 'LR', 'RR'], SLIP_KINDS = ['front lock', 'rear lock', 'spin', 'slide'];
+  const WHEELS = ['LF', 'RF', 'LR', 'RR'], SLIP_KINDS = ['front lock', 'rear lock', 'spin', 'slide', 'understeer'];
+  /* after a reset to further back the distance stands still until the car is past where it was, so nothing driven then has a
+   * place on the lap: samples where it holds for over a second while the car moves */
+  const heldCache = new WeakMap();
+  function held(s) {
+    let out = heldCache.get(s);
+    if (out) return out;
+    heldCache.set(s, (out = new Uint8Array(s.d.length)));
+    for (const [a, b] of runs((i) => i > 0 && s.d[i] === s.d[i - 1] && s.speed[i] * 3.6 > 5, 0, s.d.length)) if (s.t[b - 1] - s.t[a] > 1) out.fill(1, a, b);
+    return out;
+  }
+  const offRoad = (s, i) => (!!s.mat && (s.mat[i] < 0 || s.mat[i] >= 64)) || !!held(s)[i];
+  const wheelSlip = (s, w, i) => {
+    const rolling = s.vx[i] / 100 + (w % 2 ? 1 : -1) * s.yaw[i] * SLIP.half;
+    return rolling > 0 ? s.wheels[w][i] / 100 / rolling - 1 : null;
+  };
+  const rearAngle = (s, i, yaw) => Math.atan2(s.vy[i] / 100 - yaw * SLIP.rear, s.vx[i] / 100) * 180 / Math.PI;
+  /* sample ranges where bad is above 0, those no more than `join` s apart as one */
+  function spans(s, bad, dt, join) {
+    const out = [];
+    for (const [a, b] of runs((i) => bad[i] > 0, 0, s.d.length)) {
+      const p = out[out.length - 1];
+      if (p && s.t[a] - s.t[p[1] - 1] - dt <= join + 1e-6) p[1] = b; else out.push([a, b]);
+    }
+    return out;
+  }
+  const sampleTime = (s) => (s.d.length > 1 ? (s.t[s.d.length - 1] - s.t[0]) / (s.d.length - 1) : 0);
   /* a lap's events in order of where they start: {kind, from, to, at (m, at the worst), seconds, wheels (most time first),
    * each (seconds per wheel), worst (slip as a share, or degrees for a slide)}. An event belongs to the lap it starts in.
    * Null without wheel speeds and velocity: that is not the same as none */
-  const slipCache = new WeakMap();
-  function slipEvents(lap) {
+  const slipCache = new WeakMap(), bothCache = new WeakMap();
+  /* curve: from understeerCurve. Without one there are no understeer events, which understeerKnown tells apart from none */
+  function slipEvents(lap, curve) {
+    const base = wheelEvents(lap);
+    if (!base || !understeerKnown(lap, curve)) return base;
+    let c = bothCache.get(lap.s);
+    if (!c || c.curve !== curve) bothCache.set(lap.s, (c = { curve, out: base.concat(understeerEvents(lap, curve)).sort((p, q) => p.from - q.from) }));
+    return c.out;
+  }
+  /* the events that don't need anything learned */
+  function wheelEvents(lap) {
     const s = lap.s;
     if (!s.wheels || !s.vx || !s.vy) return null;
     let out = slipCache.get(s);
     if (out) return out;
-    const m = s.d.length, dt = m > 1 ? (s.t[m - 1] - s.t[0]) / (m - 1) : 0;
+    const m = s.d.length, dt = sampleTime(s), kinds = SLIP_KINDS.slice(0, 4);
     /* per kind: how bad each sample is, 0 where it isn't happening, and which wheels (bits) */
-    const bad = SLIP_KINDS.map(() => new Float64Array(m)), who = SLIP_KINDS.map(() => new Uint8Array(m));
+    const bad = kinds.map(() => new Float64Array(m)), who = kinds.map(() => new Uint8Array(m));
     for (let i = 0; i < m; i++) {
       /* off track (64 and up), in the pits or out of the world (-1) */
-      if (s.mat && (s.mat[i] < 0 || s.mat[i] >= 64)) continue;
-      const speed = s.speed[i] * 3.6, vx = s.vx[i] / 100, yaw = s.yaw[i], brake = s.brk[i] * 100;
-      const angle = Math.abs(Math.atan2(s.vy[i] / 100 - yaw * SLIP.rear, vx)) * 180 / Math.PI;
+      if (offRoad(s, i)) continue;
+      const speed = s.speed[i] * 3.6, vx = s.vx[i] / 100, brake = s.brk[i] * 100;
+      const angle = Math.abs(rearAngle(s, i, s.yaw[i]));
       if (angle > SLIP.angle && speed >= SLIP.angleSpeed) bad[3][i] = angle;
       if (speed < SLIP.wheelSpeed || !(vx > SLIP.vx) || !(angle < SLIP.spun)) continue;
       const braking = brake > SLIP.brake, driving = !braking && s.thr[i] * 100 > SLIP.throttle;
       if (!braking && !driving) continue;
       for (let w = 0; w < 4; w++) {
-        const rolling = vx + (w % 2 ? 1 : -1) * yaw * SLIP.half;
-        if (!(rolling > 0)) continue;
-        const slip = s.wheels[w][i] / 100 / rolling - 1;
+        const slip = wheelSlip(s, w, i);
+        if (slip === null) continue;
         const k = braking && slip < SLIP.lock ? w >> 1 : driving && slip > SLIP.spin ? 2 : -1;
         if (k < 0) continue;
         who[k][i] |= 1 << w;
@@ -1328,13 +1461,8 @@
       }
     }
     out = [];
-    SLIP_KINDS.forEach((kind, k) => {
-      const joined = [];
-      for (const [a, b] of runs((i) => bad[k][i] > 0, 0, m)) {
-        const p = joined[joined.length - 1];
-        if (p && s.t[a] - s.t[p[1] - 1] - dt <= SLIP.join + 1e-6) p[1] = b; else joined.push([a, b]);
-      }
-      for (const [a, b] of joined) {
+    kinds.forEach((kind, k) => {
+      for (const [a, b] of spans(s, bad[k], dt, SLIP.join)) {
         const seconds = s.t[b - 1] - s.t[a] + dt;
         if (seconds < SLIP.min - 1e-6 || a < lap.n0 || a > lap.n1) continue;
         let at = a;
@@ -1420,7 +1548,7 @@
     return out;
   }
 
-  const Analysis = { SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);

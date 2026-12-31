@@ -103,6 +103,15 @@ test('nothing counts off track or on the pit road', async () => {
   assert.equal((await events({ surface: {}, offset: 0, mutate: from(300, [[0, 30]], lock('RF', 0.4)) })).length, 1);
 });
 
+test('driving the same ground again after a reset has no place on the lap, so nothing there counts', async () => {
+  const lap = (await read({ mutate: from(300, [[0, 30]], lock('LF', 0.4)) })).laps[1], locks = (l) => A.slipEvents(l).filter((e) => e.kind === 'front lock').length;
+  assert.equal(locks(lap), 1);
+  const at = lap.s.d.findIndex((d) => d >= 299), hold = (n) => ({ ...lap, s: { ...lap.s, d: lap.s.d.map((d, i) => (i >= at && i < at + n ? lap.s.d[at] : d)) } });
+  assert.equal(locks(hold(90)), 0);
+  /* a moment's standstill in the distance, as in a spin, is no reset */
+  assert.equal(locks(hold(20)), 1);
+});
+
 test('an incomplete lap has its events too', async () => {
   const session = await read({ laps: 1, from: 200, mutate: (row, { s }) => { if (s > 300 && s < 330) lock('RF', 0.4)(row); } });
   assert.equal(session.laps.length, 0);
@@ -134,4 +143,70 @@ test('a session from version 2 is stale and lacks locks and slides; a current fi
   const old = Object.assign({}, bare, { dataVersion: 2 });
   assert.ok(A.isStale(old, DATA_VERSION) && A.missingData(old).includes('locks and slides'));
   assert.ok(!A.missingData(await read({})).includes('locks and slides'));
+});
+
+/* two bends the same way; `tyre` steers up and down in them so that 28 degrees is the usual peak, at 1.8 g */
+const RIGHT = [[400, 0], arc(-180, 150), [400, 0], arc(-180, 150)];
+const tyre = (o, t) => read(Object.assign({ tyre: true, accel: true }, o), t);
+const usual = (session) => A.understeerCurve(session.laps, session.fs);
+const under = (session) => session.laps.map((l) => A.slipEvents(l, usual(session)).filter((e) => e.kind === 'understeer'));
+/* 50 degrees of steering for no more cornering than 1.5 g */
+const push = (row) => { const sg = Math.sign(row.YawRate); row.SteeringWheelAngle = sg * 50 * Math.PI / 180; row.LatAccel = sg * 1.5 * 9.80665; };
+
+test('understeer: the usual steering is learned by speed, and more than that without more g is found, either way round', async () => {
+  for (const track of [TRACKS.oval, RIGHT]) {
+    const session = await tyre({ mutate: from(500, [[0, 30]], push) }, track), curve = usual(session);
+    assert.equal(curve.length, 1);
+    near(curve[0].steer, 28, 0.1); near(curve[0].lat, 1.8, 0.05);
+    const [a, b] = under(session);
+    assert.equal(a.length, 0);
+    assert.equal(b.length, 1);
+    near(b[0].seconds, 0.5, 0.1); near(b[0].worst, 50 / 28, 0.01); near(b[0].from, 500, 5);
+    assert.deepEqual([b[0].wheels, b[0].each], [[], [0, 0, 0, 0]]);
+  }
+});
+
+test('not understeer while a front wheel locks, in a slide, on a kerb, or for under 0.2 s', async () => {
+  const of = async (more, spans = [[0, 30]], o) => under(await tyre(Object.assign({ mutate: from(500, spans, (row) => { push(row); if (more) more(row); }) }, o)))[1].length;
+  assert.equal(await of(), 1);
+  assert.equal(await of(lock('RF', 0.4)), 0);
+  /* the tail 12 degrees out, then 4 degrees in: a left-hander, where out is to the right */
+  for (const deg of [-12, 4]) assert.equal(await of((row) => { row.VelocityY = row.VelocityX * Math.tan(deg * Math.PI / 180) + 1.2 * row.YawRate; }), 0, String(deg));
+  assert.equal(await of(null, [[0, 30]], { surface: {}, offset: 0 }), 1);
+  assert.equal(await of((row) => { row.TireLF_RumblePitch = 1; }, [[0, 30]], { surface: {}, offset: 0 }), 0);
+  assert.equal(await of(null, [[0, 8]]), 0);
+  /* a short gap is joined */
+  assert.equal(await of(null, [[0, 15], [18, 15]]), 1);
+  assert.equal(await of(null, [[0, 15], [40, 15]]), 2);
+});
+
+test('understeer unknown is not none; the other kinds come out the same either way', async () => {
+  /* a single steering angle in each bend: nothing to learn from */
+  const flat = await read({ accel: true });
+  assert.equal(usual(flat), null);
+  assert.equal(A.understeerKnown(flat.laps[0], null), false);
+  const session = await tyre({ mutate: from(500, [[0, 30]], (row) => { row.Brake = 0; row.ThrottleRaw = 1; row.LRspeed *= 1.14; }) });
+  assert.ok(session.laps.every((l) => A.understeerKnown(l, usual(session))));
+  assert.deepEqual(under(session).flat(), []);
+  assert.deepEqual(A.slipEvents(session.laps[1], usual(session)), A.slipEvents(session.laps[1]));
+  const blind = await tyre({ omit: ['SteeringWheelAngle'] });
+  assert.equal(A.understeerKnown(blind.laps[0], usual(session)), false);
+  assert.equal(usual(blind), null);
+});
+
+test('an incomplete lap is judged by what the complete laps of the car taught', async () => {
+  const curve = usual(await tyre({}));
+  const part = await tyre({ laps: 1, from: 200, mutate: (row, { s }) => { if (s > 500 && s < 530) push(row); } });
+  assert.equal(usual(part), null);
+  assert.deepEqual(A.slipEvents(part.partials[0], curve).map((e) => e.kind), ['understeer']);
+  /* and again without one: the cache goes by the curve */
+  assert.deepEqual(A.slipEvents(part.partials[0]), []);
+  assert.deepEqual(A.slipEvents(part.partials[0], curve).length, 1);
+});
+
+test('the corner with most understeer is worth a sentence from 3 laps', () => {
+  const u = (laps, seconds) => ({ understeer: { laps, seconds } });
+  assert.deepEqual(A.understeerLead([u(5, 1), null, u(3, 2)]), { turn: 2, laps: 3, seconds: 2 });
+  assert.equal(A.understeerLead([u(5, 1), u(2, 2)]), null);
+  assert.equal(A.understeerLead([null, {}]), null);
 });
