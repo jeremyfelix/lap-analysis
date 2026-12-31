@@ -11,6 +11,8 @@ const ACCEL = [['LatAccel', 4], ['LongAccel', 4]];
 const SURFACE = [['PlayerTrackSurfaceMaterial', 2], ['TireLF_RumblePitch', 4], ['TireLR_RumblePitch', 4], ['TireRF_RumblePitch', 4], ['TireRR_RumblePitch', 4]];
 /* only with opts.slip */
 const SLIP = [['LFspeed', 4], ['RFspeed', 4], ['LRspeed', 4], ['RRspeed', 4], ['VelocityX', 4], ['VelocityY', 4]];
+/* only with opts.wet */
+const WET = [['TrackWetness', 2], ['Precipitation', 4], ['PlayerTireCompound', 2]];
 const SIZE = { 1: 1, 2: 4, 4: 4, 5: 8 };
 const arc = (deg, r) => [Math.abs(deg) * Math.PI / 180 * Math.abs(r), Math.sign(deg) * r];
 
@@ -43,11 +45,12 @@ function centreline(k) {
  * accel: adds LatAccel and LongAccel matching the motion
  * slip: adds wheel speeds and VelocityX/Y for a car that neither locks, spins nor slides; mutate can make it do so
  * tyre: in bends the steering goes up and down from 8 to 34 degrees and LatAccel follows it until 28, as a front tyre does,
- * so that the usual steering can be learned; with accel. mutate can steer past it */
+ * so that the usual steering can be learned; with accel. mutate can steer past it
+ * wet: TrackWetness, a number or (lap) => number; from 3 up it rains and the car is on the Wet compound, else the Hard */
 function makeIbt(layout, opts = {}) {
   const hz = opts.hz || 60, laps = opts.laps || 3, decel = 18, accel = 7;
   const { k, v, L } = profile(layout, opts.vmax || 65, opts.aLat || 18, accel, decel);
-  const omit = new Set(opts.omit || []), vars = VARS.concat(opts.surface ? SURFACE : [], opts.accel ? ACCEL : [], opts.slip ? SLIP : []).filter(([n]) => !omit.has(n));
+  const omit = new Set(opts.omit || []), vars = VARS.concat(opts.surface ? SURFACE : [], opts.accel ? ACCEL : [], opts.slip ? SLIP : [], opts.wet === undefined ? [] : WET).filter(([n]) => !omit.has(n));
   const rows = [];
   const road = opts.offset === undefined && !opts.surface ? null : centreline(k);
   let s = opts.from === undefined ? -150 : opts.from, t = 100, x = 0, y = 0, heading = 0, last = -1, lineT = null, pendingAt = null, pending = null, i = 0;
@@ -66,6 +69,10 @@ function makeIbt(layout, opts = {}) {
       Lat: 45 + y / 111195, Lon: 7 + x / (111195 * Math.cos(45 * Math.PI / 180)), FuelLevel: 40 - s / 2000, TrackTemp: opts.trackTemp || 30, TrackTempCrew: opts.trackTemp || 30,
       AirTemp: 20, WindVel: 2, WindDir: 1, PlayerCarMyIncidentCount: 0, LapLastLapTime: last, OnPitRoad: 0, PlayerTrackSurface: 3
     };
+    if (opts.wet !== undefined) {
+      const w = typeof opts.wet === 'function' ? opts.wet(lapNo) : opts.wet;
+      row.TrackWetness = w; row.Precipitation = w >= 3 ? 0.17 : 0; row.PlayerTireCompound = w >= 3 ? 1 : 0;
+    }
     /* accelerometer readings for the motion above: m/s², left and speeding up positive */
     if (opts.accel) { row.LatAccel = speed * speed * c; row.LongAccel = a * pace * pace; }
     if (opts.tyre && c) {
@@ -108,7 +115,8 @@ function makeIbt(layout, opts = {}) {
   const tr = opts.track || {};
   const yaml = Buffer.from(['---', 'WeekendInfo:', ` TrackName: ${tr.name || 'synthetic'}`, ' TrackID: 1', ` TrackLength: ${(L / 1000).toFixed(4)} km`,
     ` TrackDisplayName: "${tr.display || 'Synthetic Ring'}"`, ` TrackDisplayShortName: "${tr.short || 'Synth'}"`, ` TrackConfigName: "${tr.config || 'Full'}"`,
-    'SessionInfo:', ' Sessions:', ' - SessionNum: 0', '   SessionType: Practice', 'DriverInfo:', ' DriverCarIdx: 0', ' Drivers:', ' - CarIdx: 0',
+    'SessionInfo:', ' Sessions:', ' - SessionNum: 0', '   SessionType: Practice', 'DriverInfo:', ' DriverCarIdx: 0',
+    ...(opts.wet === undefined ? [] : [' DriverTires:', ' - TireIndex: 0', '   TireCompoundType: "Hard"', ' - TireIndex: 1', '   TireCompoundType: "Wet"']), ' Drivers:', ' - CarIdx: 0',
     `   CarScreenName: "${opts.car || 'Test Car'}"`, `   CarPath: ${opts.carPath || 'testcar'}`, '...', ''].join('\n'));
   const varOff = 144, infoOff = varOff + vars.length * 144, bufOff = infoOff + yaml.length;
   const out = Buffer.alloc(bufOff + rows.length * bufLen);

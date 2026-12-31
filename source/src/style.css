@@ -176,6 +176,7 @@ table.data{border-collapse:separate;border-spacing:0;width:100%;font-variant-num
 dt{font-weight:600;margin-top:8px}dd{margin:0}
 /* a word that explains itself: a dotted rule under it and nothing else, so nothing moves. On a touch screen the area to hit is taller */
 button.term,#mapview button.term,button.term.slip-item{-webkit-appearance:none;appearance:none;display:inline;position:relative;font:inherit;line-height:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;text-align:inherit;background:none;border:0;border-radius:2px;padding:0;margin:0;min-width:0;min-height:0;cursor:pointer;text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+button.term.wet-badge{font-size:12px;font-weight:600;border:1px solid var(--s0);border-radius:4px;padding:0 5px;white-space:nowrap}
 @media(pointer:coarse){button.term::after{content:'';position:absolute;left:-4px;right:-4px;top:50%;height:32px;transform:translateY(-50%)}
 /* in a table, not past the cell, or the table would scroll sideways to it */
 .data button.term::after{left:0;right:0}.slip-legend button.term::after{height:22px}}

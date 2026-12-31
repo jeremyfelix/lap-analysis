@@ -185,6 +185,7 @@ table.data{border-collapse:separate;border-spacing:0;width:100%;font-variant-num
 dt{font-weight:600;margin-top:8px}dd{margin:0}
 /* a word that explains itself: a dotted rule under it and nothing else, so nothing moves. On a touch screen the area to hit is taller */
 button.term,#mapview button.term,button.term.slip-item{-webkit-appearance:none;appearance:none;display:inline;position:relative;font:inherit;line-height:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;text-align:inherit;background:none;border:0;border-radius:2px;padding:0;margin:0;min-width:0;min-height:0;cursor:pointer;text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+button.term.wet-badge{font-size:12px;font-weight:600;border:1px solid var(--s0);border-radius:4px;padding:0 5px;white-space:nowrap}
 @media(pointer:coarse){button.term::after{content:'';position:absolute;left:-4px;right:-4px;top:50%;height:32px;transform:translateY(-50%)}
 /* in a table, not past the cell, or the table would scroll sideways to it */
 .data button.term::after{left:0;right:0}.slip-legend button.term::after{height:22px}}
@@ -246,7 +247,7 @@ button.term,#mapview button.term,button.term.slip-item{-webkit-appearance:none;a
 
       <details class="card" id="sessions-card" open>
         <summary><h2>Sessions and laps</h2></summary>
-        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset, incident or slow (over 107% of the best) start unticked. With the box below ticked, incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way.</p>
+        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset, incident or slow (over 107% of the best) start unticked, as does a lap flagged wet or dry: one driven in the other condition from the rest of its group. With the box below ticked, incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way.</p>
         <label class="option"><input type="checkbox" id="incidents"> Include laps with incidents</label>
         <div id="sessions"></div>
       </details>
@@ -412,7 +413,8 @@ button.term,#mapview button.term,button.term.slip-item{-webkit-appearance:none;a
           <dt id="d-slide">Slide</dt><dd id="dd-slide">The car pointing more than 8° away from the way its rear axle (taken as 1.2 m behind the middle) is travelling, at 40 km/h or more. From 90° it is called spun. The direction of a slide is not detected.</dd>
           <dt id="d-under">Understeer</dt><dd id="dd-under"><span class="short">More steering than this car usually needs at that speed for its best cornering, without more cornering. It is judged against how the car was driven here.</span> It is over 1.25 times that steering, for 0.2 s or more, with the lateral g between 60% and 100% of what it usually reaches. “Usual” is learned from every complete lap of this track and car, in 20 km/h speed bands, so a car that understeers everywhere can look normal. It is left out while a front wheel is locking, which also pushes the car wide and is marked as a lock, and on kerbs, off the track, under 40 km/h and in slides (the tail more than 8° out or 2° in). Where it can’t be learned, for want of laps with enough different amounts of steering, or a lap has no steering or G-force data, it is shown as unknown, which is not the same as none.</dd>
           <dt id="d-events">Locks, wheelspin, slides and understeer</dt><dd id="dd-events"><span class="short">Where a wheel locked or spun, or the car slid or understeered. The tables count every complete lap, ticked or not.</span> A cell gives the laps it happened on, then the wheel that did it longest, where one did, and the time in all. For one lap, understeer’s percentage is the most extra steering. An event belongs to the lap it starts in and to the first corner whose exit comes after it starts. Each lock, wheelspin or slide lasts 0.1 s or more; gaps of up to 0.1 s are joined, for understeer too. Nothing is counted off the track, in the pits, or on ground driven again after a reset. Locks and wheelspin need 30 km/h or more and are left out while the car is over 20° sideways, as wheel speeds mean nothing in a spin. The thresholds are fixed judgement values, the same for every car, not measured limits of its tyres. A recording without the wheel speeds shows none, which is not the same as none happening.</dd>
-          <dt id="d-flags">Flags</dt><dd id="dd-flags">Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap.</dd>
+          <dt id="d-flags">Flags</dt><dd id="dd-flags">Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap. Wet, in a dry group, or dry, in a wet one: the lap was driven in the other condition, and is not judged slow or counted as the best.</dd>
+          <dt id="d-wet">Wet and dry</dt><dd id="dd-wet"><span class="short">A lap is wet if the track was “very lightly wet” or wetter on average over it, and a session is wet if most of its laps are.</span> Wet and dry sessions of a track and car are kept in separate groups, so their laps can’t be compared with each other. The grip limit, usual steering and cornering limit of a group come from its laps in its own condition. A recording that doesn’t say how wet the track was counts as dry.</dd>
         </dl>
         <p id="def-conditions"></p>
         <p id="def-laps"></p>
@@ -948,7 +950,8 @@ SOFTWARE.*/
     'SteeringWheelAngle', 'Gear', 'YawRate', 'Yaw', 'Lat', 'Lon', 'FuelLevel', 'TrackTemp', 'TrackTempCrew', 'AirTemp',
     'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface',
     'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch', 'LatAccel', 'LongAccel',
-    'LFspeed', 'RFspeed', 'LRspeed', 'RRspeed', 'VelocityX', 'VelocityY'];
+    'LFspeed', 'RFspeed', 'LRspeed', 'RRspeed', 'VelocityX', 'VelocityY',
+    'TrackWetness', 'Precipitation', 'PlayerTireCompound'];
 
   /* Raise DATA_VERSION whenever the parser stores something new in a session, say here what it added, and name it in
    * missingData (analysis.js). Sessions stored with a lower number, or none, are marked in the app to be imported again.
@@ -956,8 +959,9 @@ SOFTWARE.*/
    *         the surface under the car (track edges)
    *   1: the number itself
    *   2: G-forces (LatAccel, LongAccel)
-   *   3: wheel speeds and the car's velocity in its own frame, for locks and slides */
-  const DATA_VERSION = 3;
+   *   3: wheel speeds and the car's velocity in its own frame, for locks and slides
+   *   4: how wet the track was, the rain and the tyres, to keep wet and dry apart */
+  const DATA_VERSION = 4;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -1030,6 +1034,13 @@ SOFTWARE.*/
       setup: yget(yaml, 'DriverSetupName'),
       subSession: yget(yaml, 'SubSessionID')
     };
+  }
+
+  /* compound names by the number PlayerTireCompound gives, from DriverInfo.DriverTires */
+  function tyreNames(yaml) {
+    const out = {};
+    for (const m of yaml.matchAll(/TireIndex:[ \t]*(\d+)\s*\n[ \t]*TireCompoundType:[ \t]*(.*)/g)) out[m[1]] = unquote(m[2]);
+    return out;
   }
 
   async function readChannels(blob, hd, onProgress) {
@@ -1172,11 +1183,12 @@ SOFTWARE.*/
   }
 
   /* flags, incidents and conditions over i0..i1 */
-  function summarise(ch, L, i0, i1, jump) {
+  function summarise(ch, L, i0, i1, jump, tyres) {
     const P = ch.LapDistPct, V = ch.Speed;
     const flags = { pit: false, stop: false, reset: jump };
     const incidents = [], inc = ch.PlayerCarMyIncidentCount, surf = ch.PlayerTrackSurface;
-    const sum = { trackTemp: 0, airTemp: 0, windVel: 0, ws: 0, wc: 0 };
+    const sum = { trackTemp: 0, airTemp: 0, windVel: 0, ws: 0, wc: 0, wet: 0, wetted: 0, rain: 0 };
+    const wetness = ch.TrackWetness, compound = ch.PlayerTireCompound;
     for (let i = i0; i <= i1; i++) {
       if (onPit(ch, i)) flags.pit = true;
       if (surf && surf[i] === -1) flags.reset = true;
@@ -1186,6 +1198,9 @@ SOFTWARE.*/
       if (ch.AirTemp) sum.airTemp += ch.AirTemp[i];
       if (ch.WindVel) sum.windVel += ch.WindVel[i];
       if (ch.WindDir) { sum.ws += Math.sin(ch.WindDir[i]); sum.wc += Math.cos(ch.WindDir[i]); }
+      /* 0 is unknown, 1 dry, up to 7, extremely wet */
+      if (wetness && wetness[i] > 0) { sum.wet += wetness[i]; sum.wetted++; }
+      if (ch.Precipitation) sum.rain += ch.Precipitation[i];
     }
     const c = i1 - i0 + 1, fuel = ch.FuelLevel;
     const cond = {
@@ -1194,12 +1209,15 @@ SOFTWARE.*/
       windVel: ch.WindVel ? sum.windVel / c : null,
       windDir: ch.WindDir ? (Math.atan2(sum.ws, sum.wc) * 180 / Math.PI + 360) % 360 : null,
       fuelStart: fuel ? fuel[i0] : null,
-      fuelUsed: fuel ? fuel[i0] - fuel[i1] : null
+      fuelUsed: fuel ? fuel[i0] - fuel[i1] : null,
+      wetness: sum.wetted ? sum.wet / sum.wetted : null,
+      rain: ch.Precipitation ? sum.rain / c : null,
+      tyres: (compound && tyres[compound[i1]]) || null
     };
     return { flags, incidents, cond };
   }
 
-  function buildLap(ch, n, fs, L, link, lap, origin) {
+  function buildLap(ch, n, fs, L, link, lap, origin, tyres) {
     const P = ch.LapDistPct, { i0, i1 } = lap;
     const t0 = crossingTime(ch, i0 - 1), t1 = crossingTime(ch, i1);
     const a = padBefore(ch, link, i0 - 1, L), b = padAfter(ch, n, link, i1 + 1, L);
@@ -1219,11 +1237,11 @@ SOFTWARE.*/
     official = Math.round(official * 1e4) / 1e4;
 
     const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : lap.seq;
-    return Object.assign({ num, official, computed, timeSource }, summarise(ch, L, i0, i1, lap.jump), { n0, n1, s });
+    return Object.assign({ num, official, computed, timeSource }, summarise(ch, L, i0, i1, lap.jump, tyres), { n0, n1, s });
   }
 
   /* Incomplete laps: unbroken running that belongs to no complete lap, covering a tenth of the track or more. */
-  function extractPieces(ch, n, L, link, laps, originAt) {
+  function extractPieces(ch, n, L, link, laps, originAt, tyres) {
     const P = ch.LapDistPct, V = ch.Speed, surf = ch.PlayerTrackSurface;
     const used = new Uint8Array(n);
     for (const l of laps) used.fill(1, l.i0, l.i1 + 1);
@@ -1253,7 +1271,7 @@ SOFTWARE.*/
       const a = fromLine ? padBefore(ch, link, i0 - 1, L) : i0, b = toLine ? padAfter(ch, n, link, i1 + 1, L) : i1;
       const s = readSamples(ch, a, b, fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0], (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), originAt(i0));
       const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : laps.filter((l) => l.i1 < i0).length + 1;
-      out.push(Object.assign({ num, partial: true, from, to, official: null }, summarise(ch, L, i0, i1, false), { n0: i0 - a, n1: i1 - a, s }));
+      out.push(Object.assign({ num, partial: true, from, to, official: null }, summarise(ch, L, i0, i1, false, tyres), { n0: i0 - a, n1: i1 - a, s }));
     }
     return out;
   }
@@ -1291,8 +1309,9 @@ SOFTWARE.*/
       if (!placed) { placed = true; const k = laps.length ? laps[0].i0 : i; origin = ch.Lat && ch.Lon && (ch.Lat[k] || ch.Lon[k]) ? { lat: ch.Lat[k], lon: ch.Lon[k] } : null; }
       return origin;
     };
-    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0)));
-    const partials = extractPieces(ch, n, L, link, laps, originAt);
+    const tyres = tyreNames(hd.yaml);
+    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0), tyres));
+    const partials = extractPieces(ch, n, L, link, laps, originAt, tyres);
     if (!out.length && !partials.length) refuse({ truncated: 'usable lap', whole: 'No usable laps' }, 'it never covers a tenth of the track in one unbroken run.');
     const seen = {};
     for (const l of [...out, ...partials]) { seen[l.num] = (seen[l.num] || 0) + 1; l.key = seen[l.num] > 1 ? l.num + '.' + seen[l.num] : String(l.num); }
@@ -1998,20 +2017,35 @@ SOFTWARE.*/
     });
   }
 
+  /* ---------- wet and dry ---------- */
+  /* TrackWetness as irsdk numbers it. A lap is wet from "very lightly wet" up, on average. Without a value it is dry:
+   * iRacing had no rain before the channel */
+  const WET = 3;
+  const WETNESS = ['unknown', 'dry', 'mostly dry', 'very lightly wet', 'lightly wet', 'moderately wet', 'very wet', 'extremely wet'];
+  const wetnessName = (mean) => WETNESS[Math.round(mean)] || WETNESS[0];
+  const isWetLap = (lap) => lap.cond.wetness >= WET;
+  /* most of its complete laps, or of its incomplete ones if it has no complete lap; a tie is dry */
+  function isWetSession(session) {
+    const laps = session.laps.length ? session.laps : session.partials || [];
+    return laps.filter(isWetLap).length * 2 > laps.length;
+  }
+
   /* ---------- flags and default selection ---------- */
   const PACE_SLOW = 1.07, PACE_INCIDENT = 1.03;
-  function flagLaps(laps, withIncidents) {
+  /* wet: whether the laps' group is a wet one. A lap in the other condition is flagged as such, and is neither the best nor slow */
+  function flagLaps(laps, withIncidents, wet) {
+    const other = (l) => typeof wet === 'boolean' && isWetLap(l) !== wet;
     const hard = (l) => l.flags.pit || l.flags.stop || l.flags.reset;
     let best = Infinity;
-    for (const l of laps) if (!hard(l)) best = Math.min(best, l.official);
+    for (const l of laps) if (!hard(l) && !other(l)) best = Math.min(best, l.official);
     return laps.map((l) => {
       const f = [];
       if (l.flags.pit) f.push('pit');
       if (l.flags.stop) f.push('stop');
       if (l.flags.reset) f.push('reset');
       if (l.incidents.length) f.push('incident');
-      const slow = l.official > best * PACE_SLOW;
-      if (slow) f.push('slow');
+      if (other(l)) f.push(wet ? 'dry' : 'wet');
+      else if (l.official > best * PACE_SLOW) f.push('slow');
       const incidentOk = !!withIncidents && f.length === 1 && f[0] === 'incident' && l.official <= best * PACE_INCIDENT;
       return { flags: f, defaultSelected: f.length === 0 || incidentOk };
     });
@@ -2900,13 +2934,15 @@ SOFTWARE.*/
     if (laps.length && !laps.some((l) => l.s.mat)) out.push('track edges');
     if (s.hasLatLon && !s.origin) out.push('line comparison across sessions');
     if (!s.partials) out.push('incomplete laps');
+    /* null: the file never had it */
+    if (laps.length && !laps.some((l) => l.cond.wetness !== undefined)) out.push('wet or dry track');
     /* before the G-forces: at the end of the list, its own "and" would run into the sentence's */
     if (laps.length && !laps.some((l) => l.s.wheels && l.s.vx)) out.push('locks and slides');
     if (laps.length && !laps.some((l) => l.s.gLat)) out.push(...(laps.some((l) => l.s.gear) ? ['G-forces', 'downshift checks'] : ['G-forces']));
     return out;
   }
 
-  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
@@ -3356,10 +3392,12 @@ SOFTWARE.*/
   };
 
   /* ---------- grouping ---------- */
-  const groupKey = (s) => [s.track.name, s.track.config, s.car.path].join('|');
+  /* wet sessions of a track and car are a group of their own; dry keys carry nothing extra, as saved choices use them */
+  const groupKey = (s) => [s.track.name, s.track.config, s.car.path].join('|') + (A.isWetSession(s) ? '|wet' : '');
   const trackKey = (s) => [s.track.name, s.track.config].join('|');
   const trackName = (s) => s.track.display + (s.track.config ? ', ' + s.track.config : '');
-  const groupName = (s) => trackName(s) + ' · ' + s.car.name;
+  const wetName = (s) => (A.isWetSession(s) ? ', wet' : '');
+  const groupName = (s) => trackName(s) + ' · ' + s.car.name + wetName(s);
   /* the navigator's outer level: track or car */
   const outerKey = (s) => (prefs.navBy === 'car' ? s.car.path : trackKey(s));
   const closedKey = (s) => prefs.navBy + ':' + outerKey(s);
@@ -3447,7 +3485,7 @@ SOFTWARE.*/
     for (const s of list) for (const lap of s.laps) {
       laps.push({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key, short: 'Lap ' + lap.key, time: lap.official, incidents: lap.incidents, gps: s.hasLatLon });
     }
-    const flags = A.flagLaps(laps.map((l) => l.lap), prefs.incidents);
+    const flags = A.flagLaps(laps.map((l) => l.lap), prefs.incidents, A.isWetSession(list[0]));
     laps.forEach((l, i) => {
       l.flags = flags[i].flags;
       const o = prefs.overrides[l.session.id] && prefs.overrides[l.session.id][l.lap.key];
@@ -3476,11 +3514,11 @@ SOFTWARE.*/
   }
   const metricsOf = (l) => (l.partial ? A.partialMetrics(model.result, l.prep, model.first.fs) : model.result.perLap[l.id]);
 
-  /* g-forces and grip, from measured readings only. The limit comes from every complete lap of the track and car that has them */
+  /* g-forces and grip, from measured readings only. The limit comes from every complete lap of the group, in its condition, that has them */
   let gripKey = '', gripLimit = null;
   function gripLimits() {
-    const key = dataRev + '|' + model.laps.map((l) => l.id).join();
-    if (key !== gripKey) { gripKey = key; gripLimit = A.gripLimits(model.laps, model.first.fs); }
+    const key = dataRev + '|' + model.own.map((l) => l.id).join();
+    if (key !== gripKey) { gripKey = key; gripLimit = A.gripLimits(model.own, model.first.fs); }
     return gripLimit;
   }
   const gripCache = new WeakMap();
@@ -3502,11 +3540,11 @@ SOFTWARE.*/
   const noG = (l) => (stale(l.session) ? 'import this session again to see G-forces.' : 'this recording has no G-force data.');
 
   /* ---------- locks, wheelspin, slides and understeer ---------- */
-  /* what is usual steering, learned like the grip limit from every complete lap of the track and car */
+  /* what is usual steering, learned from the same laps as the grip limit */
   let underKey = '', underUsual = null;
   function usualSteering() {
-    const key = dataRev + '|' + model.laps.map((l) => l.id).join();
-    if (key !== underKey) { underKey = key; underUsual = A.understeerCurve(model.laps.map((l) => l.lap), model.first.fs); }
+    const key = dataRev + '|' + model.own.map((l) => l.id).join();
+    if (key !== underKey) { underKey = key; underUsual = A.understeerCurve(model.own.map((l) => l.lap), model.first.fs); }
     return underUsual;
   }
   const slipsOf = (lap) => A.slipEvents(lap, usualSteering());
@@ -3541,11 +3579,11 @@ SOFTWARE.*/
   /* downshifts of a stored lap, worked out once */
   const shiftCache = new WeakMap();
   const shiftsOf = (lap) => shiftCache.get(lap) || (shiftCache.set(lap, A.downshifts(lap)), shiftCache.get(lap));
-  /* from every complete lap of the track and car, ticked or not */
+  /* from the same laps, ticked or not */
   let limitKey = '', limit = null;
   function corneringLimit() {
-    const key = dataRev + '|' + model.laps.map((l) => l.id).join();
-    if (key !== limitKey || limit === null) { limitKey = key; limit = A.corneringLimit(model.laps.map((l) => l.lap)); }
+    const key = dataRev + '|' + model.own.map((l) => l.id).join();
+    if (key !== limitKey || limit === null) { limitKey = key; limit = A.corneringLimit(model.own.map((l) => l.lap)); }
     return limit;
   }
 
@@ -3556,7 +3594,9 @@ SOFTWARE.*/
     if (!all.has(prefs.group)) setGroup([...all.values()][all.size - 1][0], true);
     const list = all.get(prefs.group), names = sessionNames(list), first = list[0];
     const L = list[list.length - 1].track.lengthM;
-    const laps = lapList(list, names);
+    const laps = lapList(list, names), wet = A.isWetSession(first);
+    /* the laps in the group's condition, for what is learned from them */
+    const own = laps.filter((l) => A.isWetLap(l.lap) === wet);
     const selected = laps.filter((l) => l.selected);
     for (const l of selected) {
       let p = preps.get(l.lap);
@@ -3573,7 +3613,7 @@ SOFTWARE.*/
     const partials = partialList(list, names);
     /* no session of this track and car has a complete lap: the traces compare incomplete ones, with no reference lap */
     const bare = !laps.length && partials.length > 0;
-    model = { groups: all, list, names, first, L, laps, selected, partials, pool: selected.concat(partials), result, bare, profile: !!profile, trackKey: tk, cornerName };
+    model = { groups: all, list, names, first, L, wet, laps, own, selected, partials, pool: selected.concat(partials), result, bare, profile: !!profile, trackKey: tk, cornerName };
     pruneSlots();
     const has = (id) => model.pool.some((l) => l.id === id);
     if (bare) {
@@ -3613,10 +3653,16 @@ SOFTWARE.*/
     const mean = (k) => { const v = src.map((l) => l.cond[k]).filter((x) => x !== null && x !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
     const dirs = src.map((l) => l.cond.windDir).filter((x) => x !== null).map((d) => d * Math.PI / 180);
     const dir = dirs.length ? (Math.atan2(dirs.reduce((a, d) => a + Math.sin(d), 0), dirs.reduce((a, d) => a + Math.cos(d), 0)) * 180 / Math.PI + 360) % 360 : null;
-    return { track: mean('trackTemp'), air: mean('airTemp'), wind: mean('windVel'), dir, fuel: src[0] ? src[0].cond.fuelStart : null };
+    return { track: mean('trackTemp'), air: mean('airTemp'), wind: mean('windVel'), dir, fuel: src[0] ? src[0].cond.fuelStart : null,
+      wetness: mean('wetness'), rain: mean('rain'), tyres: [...new Set(src.map((l) => l.cond.tyres).filter(Boolean))] };
   }
   function condText(c, withFuel, rubber) {
     const out = [];
+    if (c.wetness !== null && Math.round(c.wetness) >= 2) {
+      out.push(A.wetnessName(c.wetness));
+      if (Math.round(c.rain * 100) > 0) out.push('rain ' + Math.round(c.rain * 100) + '%');
+      if (c.tyres.length) out.push(c.tyres.join(' and ') + ' tyres');
+    }
     if (c.track !== null) out.push('track ' + c.track.toFixed(1) + ' °C');
     if (c.air !== null) out.push('air ' + c.air.toFixed(1) + ' °C');
     if (c.wind !== null) out.push('wind ' + c.wind.toFixed(1) + ' m/s' + (c.dir !== null ? ' from ' + Math.round(c.dir) + '°' : ''));
@@ -3656,7 +3702,7 @@ SOFTWARE.*/
     $('loaded').hidden = !has;
     if (!has) { document.title = 'Lap analysis'; $('title').textContent = 'Lap analysis'; $('lead').textContent = ''; $('subnote').textContent = ''; return; }
     const f = model.first;
-    const title = (f.track.short || f.track.display) + ' ' + f.car.name + ' lap analysis';
+    const title = (f.track.short || f.track.display) + ' ' + f.car.name + (model.wet ? ' wet' : '') + ' lap analysis';
     $('title').textContent = title;
     document.title = title;
     fillSelect($('group'), [...model.groups].map(([k, l]) => [k, groupName(l[0])]), prefs.group);
@@ -3698,7 +3744,7 @@ SOFTWARE.*/
       const n = laps.map((l) => Number(l.lap.key));
       return (s.type || 'Session') + ' at ' + model.names.get(s.id) + ', ' + (model.bare ? 'incomplete ' : '') + (n.length > 1 ? 'laps ' : 'lap ') + ranges(n);
     }).filter(Boolean);
-    let text = 'iRacing ' + f.car.name + ' at ' + f.track.display + (f.track.config ? ' (' + f.track.config + ')' : '') + '. ';
+    let text = 'iRacing ' + f.car.name + ' at ' + f.track.display + (f.track.config ? ' (' + f.track.config + ')' : '') + (model.wet ? ', wet' : '') + '. ';
     if (parts.length) text += parts.join('; ') + '.';
     if (model.result && conditionsDiffer()) text += ' Conditions differed between sessions.';
     $('subnote').textContent = text;
@@ -3710,7 +3756,8 @@ SOFTWARE.*/
       const head = h('div', { class: 'session-head' },
         h('div', { class: 'session-title' },
           h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
-          h('span', { class: 'muted', text: s.fileName }), stale(s) ? staleBadge() : null),
+          h('span', { class: 'muted', text: s.fileName }), A.isWetSession(s) ? h('button', { type: 'button', class: 'term wet-badge', 'data-def': 'wet', 'aria-expanded': 'false', text: 'Wet' }) : null,
+          stale(s) ? staleBadge() : null),
         h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + model.names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
       const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
       return h('div', { class: 'session', 'data-session': s.id, tabindex: '-1' }, head,
@@ -3746,7 +3793,7 @@ SOFTWARE.*/
     for (const [key, list] of model.groups) {
       const s = list[0], k = outerKey(s);
       if (!outer.has(k)) outer.set(k, { name: byCar ? s.car.name : trackName(s), first: s, inner: [] });
-      outer.get(k).inner.push({ key, list, name: byCar ? trackName(s) : s.car.name });
+      outer.get(k).inner.push({ key, list, name: byCar ? trackName(s) : s.car.name, wet: A.isWetSession(s) });
     }
     const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const nodes = [...outer.values()].sort(byName).map((o) => {
@@ -3756,10 +3803,10 @@ SOFTWARE.*/
         h('span', { class: 'muted small', text: count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session') }),
         old ? ' ' : null, old ? h('span', { class: 'when-closed' }, staleBadge(old + ' to import again')) : null);
       const node = h('details', { class: 'nav-outer', open: !prefs.navClosed[closed] }, summary,
-        ...o.inner.sort(byName).map((g) => {
+        ...o.inner.sort((a, b) => byName(a, b) || a.wet - b.wet).map((g) => {
           const laps = lapList(g.list, sessionNames(g.list));
           return h('div', { class: 'nav-inner' },
-            h('button', { type: 'button', class: 'nav-group', 'aria-current': g.key === prefs.group ? 'true' : null, 'data-nav': 'group:' + g.key, text: g.name, onclick: () => showGroup(g.list[0]) }),
+            h('button', { type: 'button', class: 'nav-group', 'aria-current': g.key === prefs.group ? 'true' : null, 'data-nav': 'group:' + g.key, text: g.name + (g.wet ? ', wet' : ''), onclick: () => showGroup(g.list[0]) }),
             ...[...g.list].reverse().map((s) => {
               const times = laps.filter((l) => l.session === s && l.selected).map((l) => l.time);
               const about = s.laps.length ? count(s.laps.length, 'lap') + ' · ' + (times.length ? 'best ' + lapTime(Math.min(...times)) : 'no laps ticked')

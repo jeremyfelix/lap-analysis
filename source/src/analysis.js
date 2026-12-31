@@ -640,20 +640,35 @@
     });
   }
 
+  /* ---------- wet and dry ---------- */
+  /* TrackWetness as irsdk numbers it. A lap is wet from "very lightly wet" up, on average. Without a value it is dry:
+   * iRacing had no rain before the channel */
+  const WET = 3;
+  const WETNESS = ['unknown', 'dry', 'mostly dry', 'very lightly wet', 'lightly wet', 'moderately wet', 'very wet', 'extremely wet'];
+  const wetnessName = (mean) => WETNESS[Math.round(mean)] || WETNESS[0];
+  const isWetLap = (lap) => lap.cond.wetness >= WET;
+  /* most of its complete laps, or of its incomplete ones if it has no complete lap; a tie is dry */
+  function isWetSession(session) {
+    const laps = session.laps.length ? session.laps : session.partials || [];
+    return laps.filter(isWetLap).length * 2 > laps.length;
+  }
+
   /* ---------- flags and default selection ---------- */
   const PACE_SLOW = 1.07, PACE_INCIDENT = 1.03;
-  function flagLaps(laps, withIncidents) {
+  /* wet: whether the laps' group is a wet one. A lap in the other condition is flagged as such, and is neither the best nor slow */
+  function flagLaps(laps, withIncidents, wet) {
+    const other = (l) => typeof wet === 'boolean' && isWetLap(l) !== wet;
     const hard = (l) => l.flags.pit || l.flags.stop || l.flags.reset;
     let best = Infinity;
-    for (const l of laps) if (!hard(l)) best = Math.min(best, l.official);
+    for (const l of laps) if (!hard(l) && !other(l)) best = Math.min(best, l.official);
     return laps.map((l) => {
       const f = [];
       if (l.flags.pit) f.push('pit');
       if (l.flags.stop) f.push('stop');
       if (l.flags.reset) f.push('reset');
       if (l.incidents.length) f.push('incident');
-      const slow = l.official > best * PACE_SLOW;
-      if (slow) f.push('slow');
+      if (other(l)) f.push(wet ? 'dry' : 'wet');
+      else if (l.official > best * PACE_SLOW) f.push('slow');
       const incidentOk = !!withIncidents && f.length === 1 && f[0] === 'incident' && l.official <= best * PACE_INCIDENT;
       return { flags: f, defaultSelected: f.length === 0 || incidentOk };
     });
@@ -1542,13 +1557,15 @@
     if (laps.length && !laps.some((l) => l.s.mat)) out.push('track edges');
     if (s.hasLatLon && !s.origin) out.push('line comparison across sessions');
     if (!s.partials) out.push('incomplete laps');
+    /* null: the file never had it */
+    if (laps.length && !laps.some((l) => l.cond.wetness !== undefined)) out.push('wet or dry track');
     /* before the G-forces: at the end of the list, its own "and" would run into the sentence's */
     if (laps.length && !laps.some((l) => l.s.wheels && l.s.vx)) out.push('locks and slides');
     if (laps.length && !laps.some((l) => l.s.gLat)) out.push(...(laps.some((l) => l.s.gear) ? ['G-forces', 'downshift checks'] : ['G-forces']));
     return out;
   }
 
-  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, flagLaps, analyze };
+  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);

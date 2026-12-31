@@ -19,7 +19,11 @@ Compressed files can be imported as they are: `.zip` (stored, deflate or zstd; z
 Not supported: `.7z`, `.rar`, `.xz` and `.bz2`; encrypted zips; archives inside archives; zstd with a dictionary or a window over 128 MB (`--long`); more than 2 GB from one recording. Unpacking `.zip` and `.gz` needs a browser with `DecompressionStream` (current Chrome, Edge, Firefox and Safari have it), and browsers can't open a `.gz` made by joining several together.
 
 ## Sessions
-Imported sessions, at the top or left of the page, lists everything you have imported, grouped by track then car, or by car then track. Choose a track and car to analyse it, or a session to jump to its laps. Each session shows its number of complete laps and the fastest ticked one. Laps with incidents start unticked; tick Include laps with incidents to start those within 3% of the best ticked. Laps you tick or untick by hand stay that way. Remove all, at the bottom of the list, deletes every session.
+Imported sessions, at the top or left of the page, lists everything you have imported, grouped by track then car, or by car then track. Choose a track and car to analyse it, or a session to jump to its laps. Each session shows its number of complete laps and the fastest ticked one. Laps with incidents start unticked; tick Include laps with incidents to start those within 3% of the best ticked. Laps you tick or untick by hand stay that way.
+
+Wet sessions of a track and car are a group of their own, listed after the dry one and marked Wet, so wet laps are judged against wet laps. A lap in the other condition from its group is flagged wet or dry and starts unticked.
+
+Remove all, at the bottom of the list, deletes every session.
 
 ## Views
 - Lap traces: with GPS position, a panel shows how far to the side lap B ran from lap A, and zooming to a corner or segment draws both racing lines with brake-point ticks and the measured track edges. Enlarge, or a tap on that map, shows the lines over the whole lap full screen: pinch, drag, wheel or the buttons to zoom and pan, step between corners, and slide along the lap to read both laps and each one's distance to the edges. Map colour paints the track map by time gained, speed or pedals.
@@ -52,6 +56,7 @@ From the `source` folder (output goes to `source/dist`):
     python3 test/incomplete.py  # recordings with no complete lap; same needs
     python3 test/tips.py  # definitions as tooltips and the locked readout; same needs
     python3 test/slip.py  # locks, wheelspin, slides and understeer; same needs
+    python3 test/wet.py  # wet and dry sessions; same needs
 
 When the parser (`src/ibt.js`) starts to store something new in a session, raise `DATA_VERSION` there, say in its comment what the number added, and name it in `missingData` in `src/analysis.js`. Stored sessions with a lower number are then marked to be imported again. Don't work out stand-ins for data that importing again provides.
 
@@ -65,7 +70,8 @@ When the parser (`src/ibt.js`) starts to store something new in a session, raise
 - The line maps draw brake ticks and the marks for locks and slides for laps A and B only, and the G-G figures and lap-against-lap tables are for A and B.
 - Corners and segments are detected (numbered C1…) except at Sebring International, which has a built-in turn table. Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
 - The brake board counts down to the reference lap's turn-in. The files don't hold the circuit's real board positions, so those can differ by a fixed amount at each corner.
-- Laps are compared only within the same track, configuration and car.
+- Laps are compared only within the same track, configuration and car, and wet or dry.
+- A lap is wet if the track was very lightly wet or wetter on average over it, and a session is wet if most of its complete laps are (of its incomplete ones, if it has none). Wet and dry laps of a track and car are kept in separate groups and so can't be compared with each other. Recordings without the track wetness channel count as dry.
 - The files hold no map of the circuit. Track edges are measured from where your laps ran over the painted line or put a wheel on a kerb, so they exist only where a lap did that, and are left out elsewhere. To fill the gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it; incomplete laps and other cars count. On the track this was checked on, an edge from one lap and from the others usually agreed to about 0.3 m. Neither edges nor lines are better than the GPS position. Sessions imported before this was added need importing again.
 - Comparing lines across sessions imported before the app kept their position needs those files imported again.
 - The app doesn't read the car's tank size.

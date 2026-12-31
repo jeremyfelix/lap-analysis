@@ -8,7 +8,8 @@
     'SteeringWheelAngle', 'Gear', 'YawRate', 'Yaw', 'Lat', 'Lon', 'FuelLevel', 'TrackTemp', 'TrackTempCrew', 'AirTemp',
     'WindVel', 'WindDir', 'PlayerCarMyIncidentCount', 'LapLastLapTime', 'OnPitRoad', 'PlayerTrackSurface',
     'PlayerTrackSurfaceMaterial', 'TireLF_RumblePitch', 'TireLR_RumblePitch', 'TireRF_RumblePitch', 'TireRR_RumblePitch', 'LatAccel', 'LongAccel',
-    'LFspeed', 'RFspeed', 'LRspeed', 'RRspeed', 'VelocityX', 'VelocityY'];
+    'LFspeed', 'RFspeed', 'LRspeed', 'RRspeed', 'VelocityX', 'VelocityY',
+    'TrackWetness', 'Precipitation', 'PlayerTireCompound'];
 
   /* Raise DATA_VERSION whenever the parser stores something new in a session, say here what it added, and name it in
    * missingData (analysis.js). Sessions stored with a lower number, or none, are marked in the app to be imported again.
@@ -16,8 +17,9 @@
    *         the surface under the car (track edges)
    *   1: the number itself
    *   2: G-forces (LatAccel, LongAccel)
-   *   3: wheel speeds and the car's velocity in its own frame, for locks and slides */
-  const DATA_VERSION = 3;
+   *   3: wheel speeds and the car's velocity in its own frame, for locks and slides
+   *   4: how wet the track was, the rain and the tyres, to keep wet and dry apart */
+  const DATA_VERSION = 4;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -90,6 +92,13 @@
       setup: yget(yaml, 'DriverSetupName'),
       subSession: yget(yaml, 'SubSessionID')
     };
+  }
+
+  /* compound names by the number PlayerTireCompound gives, from DriverInfo.DriverTires */
+  function tyreNames(yaml) {
+    const out = {};
+    for (const m of yaml.matchAll(/TireIndex:[ \t]*(\d+)\s*\n[ \t]*TireCompoundType:[ \t]*(.*)/g)) out[m[1]] = unquote(m[2]);
+    return out;
   }
 
   async function readChannels(blob, hd, onProgress) {
@@ -232,11 +241,12 @@
   }
 
   /* flags, incidents and conditions over i0..i1 */
-  function summarise(ch, L, i0, i1, jump) {
+  function summarise(ch, L, i0, i1, jump, tyres) {
     const P = ch.LapDistPct, V = ch.Speed;
     const flags = { pit: false, stop: false, reset: jump };
     const incidents = [], inc = ch.PlayerCarMyIncidentCount, surf = ch.PlayerTrackSurface;
-    const sum = { trackTemp: 0, airTemp: 0, windVel: 0, ws: 0, wc: 0 };
+    const sum = { trackTemp: 0, airTemp: 0, windVel: 0, ws: 0, wc: 0, wet: 0, wetted: 0, rain: 0 };
+    const wetness = ch.TrackWetness, compound = ch.PlayerTireCompound;
     for (let i = i0; i <= i1; i++) {
       if (onPit(ch, i)) flags.pit = true;
       if (surf && surf[i] === -1) flags.reset = true;
@@ -246,6 +256,9 @@
       if (ch.AirTemp) sum.airTemp += ch.AirTemp[i];
       if (ch.WindVel) sum.windVel += ch.WindVel[i];
       if (ch.WindDir) { sum.ws += Math.sin(ch.WindDir[i]); sum.wc += Math.cos(ch.WindDir[i]); }
+      /* 0 is unknown, 1 dry, up to 7, extremely wet */
+      if (wetness && wetness[i] > 0) { sum.wet += wetness[i]; sum.wetted++; }
+      if (ch.Precipitation) sum.rain += ch.Precipitation[i];
     }
     const c = i1 - i0 + 1, fuel = ch.FuelLevel;
     const cond = {
@@ -254,12 +267,15 @@
       windVel: ch.WindVel ? sum.windVel / c : null,
       windDir: ch.WindDir ? (Math.atan2(sum.ws, sum.wc) * 180 / Math.PI + 360) % 360 : null,
       fuelStart: fuel ? fuel[i0] : null,
-      fuelUsed: fuel ? fuel[i0] - fuel[i1] : null
+      fuelUsed: fuel ? fuel[i0] - fuel[i1] : null,
+      wetness: sum.wetted ? sum.wet / sum.wetted : null,
+      rain: ch.Precipitation ? sum.rain / c : null,
+      tyres: (compound && tyres[compound[i1]]) || null
     };
     return { flags, incidents, cond };
   }
 
-  function buildLap(ch, n, fs, L, link, lap, origin) {
+  function buildLap(ch, n, fs, L, link, lap, origin, tyres) {
     const P = ch.LapDistPct, { i0, i1 } = lap;
     const t0 = crossingTime(ch, i0 - 1), t1 = crossingTime(ch, i1);
     const a = padBefore(ch, link, i0 - 1, L), b = padAfter(ch, n, link, i1 + 1, L);
@@ -279,11 +295,11 @@
     official = Math.round(official * 1e4) / 1e4;
 
     const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : lap.seq;
-    return Object.assign({ num, official, computed, timeSource }, summarise(ch, L, i0, i1, lap.jump), { n0, n1, s });
+    return Object.assign({ num, official, computed, timeSource }, summarise(ch, L, i0, i1, lap.jump, tyres), { n0, n1, s });
   }
 
   /* Incomplete laps: unbroken running that belongs to no complete lap, covering a tenth of the track or more. */
-  function extractPieces(ch, n, L, link, laps, originAt) {
+  function extractPieces(ch, n, L, link, laps, originAt, tyres) {
     const P = ch.LapDistPct, V = ch.Speed, surf = ch.PlayerTrackSurface;
     const used = new Uint8Array(n);
     for (const l of laps) used.fill(1, l.i0, l.i1 + 1);
@@ -313,7 +329,7 @@
       const a = fromLine ? padBefore(ch, link, i0 - 1, L) : i0, b = toLine ? padAfter(ch, n, link, i1 + 1, L) : i1;
       const s = readSamples(ch, a, b, fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0], (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), originAt(i0));
       const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : laps.filter((l) => l.i1 < i0).length + 1;
-      out.push(Object.assign({ num, partial: true, from, to, official: null }, summarise(ch, L, i0, i1, false), { n0: i0 - a, n1: i1 - a, s }));
+      out.push(Object.assign({ num, partial: true, from, to, official: null }, summarise(ch, L, i0, i1, false, tyres), { n0: i0 - a, n1: i1 - a, s }));
     }
     return out;
   }
@@ -351,8 +367,9 @@
       if (!placed) { placed = true; const k = laps.length ? laps[0].i0 : i; origin = ch.Lat && ch.Lon && (ch.Lat[k] || ch.Lon[k]) ? { lat: ch.Lat[k], lon: ch.Lon[k] } : null; }
       return origin;
     };
-    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0)));
-    const partials = extractPieces(ch, n, L, link, laps, originAt);
+    const tyres = tyreNames(hd.yaml);
+    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0), tyres));
+    const partials = extractPieces(ch, n, L, link, laps, originAt, tyres);
     if (!out.length && !partials.length) refuse({ truncated: 'usable lap', whole: 'No usable laps' }, 'it never covers a tenth of the track in one unbroken run.');
     const seen = {};
     for (const l of [...out, ...partials]) { seen[l.num] = (seen[l.num] || 0) + 1; l.key = seen[l.num] > 1 ? l.num + '.' + seen[l.num] : String(l.num); }

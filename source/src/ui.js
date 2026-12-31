@@ -56,10 +56,12 @@
   };
 
   /* ---------- grouping ---------- */
-  const groupKey = (s) => [s.track.name, s.track.config, s.car.path].join('|');
+  /* wet sessions of a track and car are a group of their own; dry keys carry nothing extra, as saved choices use them */
+  const groupKey = (s) => [s.track.name, s.track.config, s.car.path].join('|') + (A.isWetSession(s) ? '|wet' : '');
   const trackKey = (s) => [s.track.name, s.track.config].join('|');
   const trackName = (s) => s.track.display + (s.track.config ? ', ' + s.track.config : '');
-  const groupName = (s) => trackName(s) + ' · ' + s.car.name;
+  const wetName = (s) => (A.isWetSession(s) ? ', wet' : '');
+  const groupName = (s) => trackName(s) + ' · ' + s.car.name + wetName(s);
   /* the navigator's outer level: track or car */
   const outerKey = (s) => (prefs.navBy === 'car' ? s.car.path : trackKey(s));
   const closedKey = (s) => prefs.navBy + ':' + outerKey(s);
@@ -147,7 +149,7 @@
     for (const s of list) for (const lap of s.laps) {
       laps.push({ id: s.id + '#' + lap.key, session: s, lap, name: names.get(s.id) + ' lap ' + lap.key, short: 'Lap ' + lap.key, time: lap.official, incidents: lap.incidents, gps: s.hasLatLon });
     }
-    const flags = A.flagLaps(laps.map((l) => l.lap), prefs.incidents);
+    const flags = A.flagLaps(laps.map((l) => l.lap), prefs.incidents, A.isWetSession(list[0]));
     laps.forEach((l, i) => {
       l.flags = flags[i].flags;
       const o = prefs.overrides[l.session.id] && prefs.overrides[l.session.id][l.lap.key];
@@ -176,11 +178,11 @@
   }
   const metricsOf = (l) => (l.partial ? A.partialMetrics(model.result, l.prep, model.first.fs) : model.result.perLap[l.id]);
 
-  /* g-forces and grip, from measured readings only. The limit comes from every complete lap of the track and car that has them */
+  /* g-forces and grip, from measured readings only. The limit comes from every complete lap of the group, in its condition, that has them */
   let gripKey = '', gripLimit = null;
   function gripLimits() {
-    const key = dataRev + '|' + model.laps.map((l) => l.id).join();
-    if (key !== gripKey) { gripKey = key; gripLimit = A.gripLimits(model.laps, model.first.fs); }
+    const key = dataRev + '|' + model.own.map((l) => l.id).join();
+    if (key !== gripKey) { gripKey = key; gripLimit = A.gripLimits(model.own, model.first.fs); }
     return gripLimit;
   }
   const gripCache = new WeakMap();
@@ -202,11 +204,11 @@
   const noG = (l) => (stale(l.session) ? 'import this session again to see G-forces.' : 'this recording has no G-force data.');
 
   /* ---------- locks, wheelspin, slides and understeer ---------- */
-  /* what is usual steering, learned like the grip limit from every complete lap of the track and car */
+  /* what is usual steering, learned from the same laps as the grip limit */
   let underKey = '', underUsual = null;
   function usualSteering() {
-    const key = dataRev + '|' + model.laps.map((l) => l.id).join();
-    if (key !== underKey) { underKey = key; underUsual = A.understeerCurve(model.laps.map((l) => l.lap), model.first.fs); }
+    const key = dataRev + '|' + model.own.map((l) => l.id).join();
+    if (key !== underKey) { underKey = key; underUsual = A.understeerCurve(model.own.map((l) => l.lap), model.first.fs); }
     return underUsual;
   }
   const slipsOf = (lap) => A.slipEvents(lap, usualSteering());
@@ -241,11 +243,11 @@
   /* downshifts of a stored lap, worked out once */
   const shiftCache = new WeakMap();
   const shiftsOf = (lap) => shiftCache.get(lap) || (shiftCache.set(lap, A.downshifts(lap)), shiftCache.get(lap));
-  /* from every complete lap of the track and car, ticked or not */
+  /* from the same laps, ticked or not */
   let limitKey = '', limit = null;
   function corneringLimit() {
-    const key = dataRev + '|' + model.laps.map((l) => l.id).join();
-    if (key !== limitKey || limit === null) { limitKey = key; limit = A.corneringLimit(model.laps.map((l) => l.lap)); }
+    const key = dataRev + '|' + model.own.map((l) => l.id).join();
+    if (key !== limitKey || limit === null) { limitKey = key; limit = A.corneringLimit(model.own.map((l) => l.lap)); }
     return limit;
   }
 
@@ -256,7 +258,9 @@
     if (!all.has(prefs.group)) setGroup([...all.values()][all.size - 1][0], true);
     const list = all.get(prefs.group), names = sessionNames(list), first = list[0];
     const L = list[list.length - 1].track.lengthM;
-    const laps = lapList(list, names);
+    const laps = lapList(list, names), wet = A.isWetSession(first);
+    /* the laps in the group's condition, for what is learned from them */
+    const own = laps.filter((l) => A.isWetLap(l.lap) === wet);
     const selected = laps.filter((l) => l.selected);
     for (const l of selected) {
       let p = preps.get(l.lap);
@@ -273,7 +277,7 @@
     const partials = partialList(list, names);
     /* no session of this track and car has a complete lap: the traces compare incomplete ones, with no reference lap */
     const bare = !laps.length && partials.length > 0;
-    model = { groups: all, list, names, first, L, laps, selected, partials, pool: selected.concat(partials), result, bare, profile: !!profile, trackKey: tk, cornerName };
+    model = { groups: all, list, names, first, L, wet, laps, own, selected, partials, pool: selected.concat(partials), result, bare, profile: !!profile, trackKey: tk, cornerName };
     pruneSlots();
     const has = (id) => model.pool.some((l) => l.id === id);
     if (bare) {
@@ -313,10 +317,16 @@
     const mean = (k) => { const v = src.map((l) => l.cond[k]).filter((x) => x !== null && x !== undefined); return v.length ? v.reduce((a, b) => a + b, 0) / v.length : null; };
     const dirs = src.map((l) => l.cond.windDir).filter((x) => x !== null).map((d) => d * Math.PI / 180);
     const dir = dirs.length ? (Math.atan2(dirs.reduce((a, d) => a + Math.sin(d), 0), dirs.reduce((a, d) => a + Math.cos(d), 0)) * 180 / Math.PI + 360) % 360 : null;
-    return { track: mean('trackTemp'), air: mean('airTemp'), wind: mean('windVel'), dir, fuel: src[0] ? src[0].cond.fuelStart : null };
+    return { track: mean('trackTemp'), air: mean('airTemp'), wind: mean('windVel'), dir, fuel: src[0] ? src[0].cond.fuelStart : null,
+      wetness: mean('wetness'), rain: mean('rain'), tyres: [...new Set(src.map((l) => l.cond.tyres).filter(Boolean))] };
   }
   function condText(c, withFuel, rubber) {
     const out = [];
+    if (c.wetness !== null && Math.round(c.wetness) >= 2) {
+      out.push(A.wetnessName(c.wetness));
+      if (Math.round(c.rain * 100) > 0) out.push('rain ' + Math.round(c.rain * 100) + '%');
+      if (c.tyres.length) out.push(c.tyres.join(' and ') + ' tyres');
+    }
     if (c.track !== null) out.push('track ' + c.track.toFixed(1) + ' °C');
     if (c.air !== null) out.push('air ' + c.air.toFixed(1) + ' °C');
     if (c.wind !== null) out.push('wind ' + c.wind.toFixed(1) + ' m/s' + (c.dir !== null ? ' from ' + Math.round(c.dir) + '°' : ''));
@@ -356,7 +366,7 @@
     $('loaded').hidden = !has;
     if (!has) { document.title = 'Lap analysis'; $('title').textContent = 'Lap analysis'; $('lead').textContent = ''; $('subnote').textContent = ''; return; }
     const f = model.first;
-    const title = (f.track.short || f.track.display) + ' ' + f.car.name + ' lap analysis';
+    const title = (f.track.short || f.track.display) + ' ' + f.car.name + (model.wet ? ' wet' : '') + ' lap analysis';
     $('title').textContent = title;
     document.title = title;
     fillSelect($('group'), [...model.groups].map(([k, l]) => [k, groupName(l[0])]), prefs.group);
@@ -398,7 +408,7 @@
       const n = laps.map((l) => Number(l.lap.key));
       return (s.type || 'Session') + ' at ' + model.names.get(s.id) + ', ' + (model.bare ? 'incomplete ' : '') + (n.length > 1 ? 'laps ' : 'lap ') + ranges(n);
     }).filter(Boolean);
-    let text = 'iRacing ' + f.car.name + ' at ' + f.track.display + (f.track.config ? ' (' + f.track.config + ')' : '') + '. ';
+    let text = 'iRacing ' + f.car.name + ' at ' + f.track.display + (f.track.config ? ' (' + f.track.config + ')' : '') + (model.wet ? ', wet' : '') + '. ';
     if (parts.length) text += parts.join('; ') + '.';
     if (model.result && conditionsDiffer()) text += ' Conditions differed between sessions.';
     $('subnote').textContent = text;
@@ -410,7 +420,8 @@
       const head = h('div', { class: 'session-head' },
         h('div', { class: 'session-title' },
           h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
-          h('span', { class: 'muted', text: s.fileName }), stale(s) ? staleBadge() : null),
+          h('span', { class: 'muted', text: s.fileName }), A.isWetSession(s) ? h('button', { type: 'button', class: 'term wet-badge', 'data-def': 'wet', 'aria-expanded': 'false', text: 'Wet' }) : null,
+          stale(s) ? staleBadge() : null),
         h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + model.names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
       const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
       return h('div', { class: 'session', 'data-session': s.id, tabindex: '-1' }, head,
@@ -446,7 +457,7 @@
     for (const [key, list] of model.groups) {
       const s = list[0], k = outerKey(s);
       if (!outer.has(k)) outer.set(k, { name: byCar ? s.car.name : trackName(s), first: s, inner: [] });
-      outer.get(k).inner.push({ key, list, name: byCar ? trackName(s) : s.car.name });
+      outer.get(k).inner.push({ key, list, name: byCar ? trackName(s) : s.car.name, wet: A.isWetSession(s) });
     }
     const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
     const nodes = [...outer.values()].sort(byName).map((o) => {
@@ -456,10 +467,10 @@
         h('span', { class: 'muted small', text: count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session') }),
         old ? ' ' : null, old ? h('span', { class: 'when-closed' }, staleBadge(old + ' to import again')) : null);
       const node = h('details', { class: 'nav-outer', open: !prefs.navClosed[closed] }, summary,
-        ...o.inner.sort(byName).map((g) => {
+        ...o.inner.sort((a, b) => byName(a, b) || a.wet - b.wet).map((g) => {
           const laps = lapList(g.list, sessionNames(g.list));
           return h('div', { class: 'nav-inner' },
-            h('button', { type: 'button', class: 'nav-group', 'aria-current': g.key === prefs.group ? 'true' : null, 'data-nav': 'group:' + g.key, text: g.name, onclick: () => showGroup(g.list[0]) }),
+            h('button', { type: 'button', class: 'nav-group', 'aria-current': g.key === prefs.group ? 'true' : null, 'data-nav': 'group:' + g.key, text: g.name + (g.wet ? ', wet' : ''), onclick: () => showGroup(g.list[0]) }),
             ...[...g.list].reverse().map((s) => {
               const times = laps.filter((l) => l.session === s && l.selected).map((l) => l.time);
               const about = s.laps.length ? count(s.laps.length, 'lap') + ' · ' + (times.length ? 'best ' + lapTime(Math.min(...times)) : 'no laps ticked')
