@@ -70,7 +70,8 @@ with sync_playwright() as p:
         check(sorted(x[0] for x in a) == ['front-lock', 'rear-lock', 'spin', 'understeer'] and sorted(x[0] for x in b) == ['front-lock', 'slide', 'understeer'], f'bars {a} {b}')
         check(all(x[1] >= 3 for x in a + b) and len({x[2] for x in a}) == 4, 'never too thin to see, and a row each')
         check(all(k in pg.text_content('.sf-plot') for k in ('F front lock', 'R rear lock', 'W wheelspin', 'S slide', 'U understeer')), 'the kinds have letters as well as colours')
-        check('isn’t a slide by itself' in text('#g-note') and 'marked separately' in text('#g-note'), 'what over 100% means')
+        over = pg.text_content('#dd-grip-used')
+        check('isn’t a slide by itself' in over and 'found separately' in over and text('#g-note') == '', 'what over 100% means, under Grip used')
         check('isn’t a slide by itself' in pg.text_content('#how-g') + pg.text_content('#definitions') and all(k in pg.text_content('#definitions') for k in ('Locking', 'Wheelspin', 'Understeer')), 'definitions')
         def point(locator):
             locator.evaluate("e => e.scrollIntoView({ block: 'center' })")
@@ -127,7 +128,7 @@ with sync_playwright() as p:
         check(pg.eval_on_selector('#slip-over-scroll', 'e => e.scrollWidth <= e.clientWidth'), 'all five columns fit, on a phone too')
         rows = pg.locator('#slip-over tbody tr')
         check(rows.count() >= 2, 'a row per corner that had any')
-        other = pg.locator('#slip-over button:not([aria-current])').first
+        other = pg.locator('#slip-over button.slip-turn:not([aria-current])').first
         name = other.inner_text(); other.click()
         check(pg.eval_on_selector('#turn', 'e => e.options[e.selectedIndex].textContent') == name and text('#slip-title') == name + ', lap by lap', 'a corner name selects it')
         check(pg.evaluate('document.activeElement.textContent') == name, 'and keeps the focus')

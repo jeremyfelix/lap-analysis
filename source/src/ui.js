@@ -20,6 +20,21 @@
   const preps = new WeakMap(), cache = {};
   let model = null;
 
+  /* a word that explains itself: see tips.js. The name is that of its entry in the Definitions card */
+  const term = (name, text) => (name ? h('button', { type: 'button', class: 'term', 'data-def': name, 'aria-expanded': 'false', text }) : text);
+  const headCell = (name, text, attrs) => h('th', Object.assign({ scope: 'col' }, attrs), term(name, text));
+  /* the same in a chart: the text already placed at x, its dotted rule and a taller thing to hit */
+  function svgTerm(text, name) {
+    const node = text.node(), g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    node.parentNode.insertBefore(g, node); g.append(node);
+    const x = +node.getAttribute('x') || 0, y = +node.getAttribute('y') || 0, w = node.getComputedTextLength();
+    const sel = d3.select(g).attr('class', 'term').attr('data-def', name).attr('role', 'button').attr('tabindex', 0).attr('aria-expanded', 'false');
+    sel.insert('rect', 'text').attr('class', 'term-hit').attr('x', x - 4).attr('y', y - 21).attr('width', w + 8).attr('height', 30);
+    sel.append('line').attr('class', 'term-rule').attr('x1', x).attr('x2', x + w).attr('y1', y + 3).attr('y2', y + 3);
+    return g;
+  }
+  const inTerm = (ev) => !!(ev.target.closest && ev.target.closest('[data-def]'));
+
   /* ---------- formatting ---------- */
   const lapTime = (s) => { const ms = Math.round(s * 1000); return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0'); };
   const signed = (v, n) => { const s = v.toFixed(n); return Number(s) === 0 ? (0).toFixed(n) : (Number(s) > 0 ? '+' : '') + s; };
@@ -210,7 +225,10 @@
     return who + ' locking, ' + pct + '% slow' + (e.worst < A.SLIP.stopped ? ', nearly stopped turning' : '');
   }
   const noSlip = (l) => (stale(l.session) ? 'import this session again to see locks and slides.' : 'this recording has no wheel speed data, so locks and slides can’t be marked.');
-  const slipKey = (kind, text) => h('span', { class: 'slip-item' }, swatch(SLIPS[kind][1]), h('span', { class: 'slip-letter-key', text: SLIPS[kind][0] }), ' ' + (text || SLIPS[kind][2].toLowerCase()));
+  const SLIP_DEFS = { 'front lock': 'locking', 'rear lock': 'locking', spin: 'spin', slide: 'slide', understeer: 'under' };
+  /* the whole key is the button: one inside it could only wrap on its own, which would widen the headings */
+  const slipKey = (kind, text) => h('button', { type: 'button', class: 'term slip-item', 'data-def': SLIP_DEFS[kind], 'aria-expanded': 'false' },
+    swatch(SLIPS[kind][1]), h('span', { class: 'slip-letter-key', text: SLIPS[kind][0] }), ' ' + (text || SLIPS[kind][2].toLowerCase()));
   const slipLegend = (unknown) => A.SLIP_KINDS.map((k) => slipKey(k, k === 'understeer' && unknown ? 'understeer (unknown here)' : null));
   /* the events at a distance, give or take `near` metres, one line per lap. sets carry .slip */
   function slipsAt(sets, d, near) {
@@ -415,7 +433,7 @@
   function incompleteNote(s) {
     const list = model.partials.filter((l) => l.session === s);
     if (!list.length) return null;
-    return h('div', { class: 'muted small partials', text: 'Incomplete laps: ' + list.map((l) => 'lap ' + l.lap.key + ' (' + coverage(l) + ')').join(', ') + '. Choose them as lap A or B under Lap traces.' });
+    return h('div', { class: 'muted small partials' }, term('incomplete', 'Incomplete laps'), ': ' + list.map((l) => 'lap ' + l.lap.key + ' (' + coverage(l) + ')').join(', ') + '. Choose them as lap A or B under Lap traces.');
   }
 
   /* ---------- navigator: every imported session, by track then car or the other way round ---------- */
@@ -477,7 +495,7 @@
     setTimeout(() => node.classList.remove('flash'), 1600);
   }
 
-  function resetView() { view.a = view.b = view.turn = view.at = view.range = view.consist = view.fuel = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
+  function resetView() { view.locked = false; view.a = view.b = view.turn = view.at = view.range = view.consist = view.fuel = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
   function tickLap(l, on) {
     const o = prefs.overrides[l.session.id] || (prefs.overrides[l.session.id] = {});
     o[l.lap.key] = on;
@@ -524,7 +542,7 @@
     return [0, L];
   }
   function setZoom(z, range) {
-    view.zoom = z; view.range = range || null; view.at = null;
+    view.zoom = z; view.range = range || null; if (!view.locked) view.at = null;
     renderTraceControls();
     drawTraces();
     if (model.result) renderPair();
@@ -825,6 +843,9 @@
   }
 
   let hideCross = null, touched = false;
+  /* a held reading stays on screen as the page scrolls. One listener for good; each drawing of the traces says where its box goes */
+  let placeHeld = null, dropHeld = null, heldFrame = 0;
+  const follow = () => { if (!placeHeld) return; cancelAnimationFrame(heldFrame); heldFrame = requestAnimationFrame(() => { if (placeHeld) placeHeld(); }); };
   function drawTraces() {
     const el = $('traces');
     if (!model || !(model.result || model.bare)) return;
@@ -839,6 +860,9 @@
     let i0 = Math.max(0, Math.floor(x0)); const i1 = Math.min(d.length - 1, x1 >= L ? d.length - 1 : Math.floor(x1));
     if (i0 >= i1) i0 = Math.max(0, i1 - 1);
     const zoomed = view.zoom !== 'all';
+    /* a lock holds one place on one track and car */
+    if (view.locked && (view.lockGroup !== prefs.group || view.at === null || view.at < i0 || view.at > i1)) view.locked = false;
+    placeHeld = null;
 
     const full = el.clientWidth || 320;
     const wide = full >= 760;
@@ -957,7 +981,7 @@
     const holder = d3.select(el).append('div').style('position', 'relative').style('width', W + 'px');
     const svg = holder.append('svg').attr('class', 'sf-svg sf-plot').attr('width', W).attr('role', 'group').attr('tabindex', 0)
       .attr('aria-label', 'Time delta, speed, throttle, brake' + (showing('gear') && P.grid.gearStep && Q.grid.gearStep ? ', gear' : '') + (showing('steer') ? ', steering' : '') + (showing('g') && gs.some(Boolean) ? ', g-forces' : '')
-        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (slipOn ? ', locks and slides' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
+        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (slipOn ? ', locks and slides' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, L or Enter locks it, Escape lets go, plus and minus zoom, 0 resets.');
     svg.append('defs').append('clipPath').attr('id', 'clip').append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', 2000);
 
     /* corner labels, in as many rows as needed */
@@ -1013,16 +1037,16 @@
     const top1 = (series, least) => Math.max(least, d3.max(series.flatMap((v) => v[0]), Math.abs) || 0) * 1.08;
     if (showing('g') && gs.some(Boolean)) {
       const lat = gSeries('lat'), lon = gSeries('lon'), a = top1(lat, 1), b = top1(lon, 1);
-      panels.push({ title: 'Lateral G, + = left', h: 90, zero: true, ticks: 3, dom: [-a, a], series: lat });
-      panels.push({ title: 'Longitudinal G, + = speeding up', h: 90, zero: true, ticks: 3, dom: [-b, b], series: lon });
+      panels.push({ def: 'g', title: 'Lateral G, + = left', h: 90, zero: true, ticks: 3, dom: [-a, a], series: lat });
+      panels.push({ def: 'g', title: 'Longitudinal G, + = speeding up', h: 90, zero: true, ticks: 3, dom: [-b, b], series: lon });
     }
     if (showing('grip') && gs.some((g) => g && g.shown)) {
       const series = gSeries('shown');
-      panels.push({ title: 'Grip used (%)', h: 80, ticks: 3, dom: [0, top1(series, 105)], limit: 100, series });
+      panels.push({ def: 'grip-used', title: 'Grip used (%)', h: 80, ticks: 3, dom: [0, top1(series, 105)], limit: 100, series });
     }
     if (showing('line') && offset) {
       const series = extra ? per((s) => (s.off ? idx.map((i) => s.off[i]) : []), 1) : [[idx.map((i) => offset[i]), 'var(--fg)']], max = top1(series, 1);
-      panels.push({ title: extra ? 'Line against A (m), + = further left' : 'Line B − A (m), + = B further left', h: 80, dom: [-max, max], zero: true, ticks: 3, series });
+      panels.push({ def: 'line', title: extra ? 'Line against A (m), + = further left' : 'Line B − A (m), + = B further left', h: 80, dom: [-max, max], zero: true, ticks: 3, series });
     }
     let top = head;
     for (const p of panels) {
@@ -1033,7 +1057,8 @@
         if (p.key === 'speed') p.dom = pad(d3.extent(all), 0.06);
         else { const max = Math.max(10, d3.max(all, Math.abs) || 0) * 1.08; p.dom = [-max, max]; }
       }
-      svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      const title = svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      if (p.def) svgTerm(title, p.def);
       const y = d3.scaleLinear(p.dom, [top + 20 + p.h, top + 20]);
       for (const v of p.tickValues || y.ticks(p.ticks)) {
         svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v)).attr('class', 'grid');
@@ -1063,15 +1088,75 @@
     let gg = null;
     const brush = svg.append('rect').attr('class', 'brush').attr('y', head).attr('height', top - 8 - head).style('display', 'none');
     const cross = svg.append('line').attr('y1', head).attr('y2', top - 8).attr('class', 'cross').style('display', 'none');
+    const pin = svg.append('path').attr('class', 'cross-pin').style('display', 'none');
     /* narrow screens: a strip of one height that stays above the traces; otherwise a box beside the crosshair */
     const rowsPerLap = narrow || extra;
     const tip = holder.insert('div', narrow ? 'svg' : null).attr('class', narrow ? 'sf-tip sf-strip' : 'sf-tip');
     /* until then the strip's room holds only the hint, and stays where it is in the page */
+    /* the reading goes in `body`; the button beside it is one node for good, so it keeps the focus */
+    let body = null;
+    const lockButton = h('button', { type: 'button', class: 'lock-button', 'aria-pressed': 'false', text: 'Lock', onclick: () => { setLock(!view.locked); if (!view.locked && !narrow && !touched) hide(); } });
     const idle = () => { if (narrow) tip.classed('idle', true).text('Touch a trace to read the laps'); else tip.style('display', 'none'); };
     if (narrow) tip.style('height', (sets.length + 2 + (slipOn ? sets.length : 0)) * 16 + 10 + 'px');
     idle();
-    let current = null;
-    const hide = () => { current = null; view.at = null; cross.style('display', 'none'); idle(); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
+    let current = null, tipY = head + 180;
+    const hide = () => { current = null; view.at = null; setLock(false); cross.style('display', 'none'); idle(); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
+    /* where the box of the reading goes. Wide: beside the crosshair and inside the part of the plot in the window; held, inside the
+     * part of the whole card in the window, moving aside for the G-G diagram below. Narrow: held, at the top of the window */
+    const spacer = h('div', { class: 'sf-spacer' });
+    if (narrow) holder.node().insertBefore(spacer, tip.node());
+    /* back to its own place, with none of the marks of being held */
+    const unplace = () => {
+      const node = tip.node();
+      spacer.style.display = 'none';
+      node.classList.remove('held', 'pinned');
+      if (narrow) node.style.top = node.style.left = node.style.width = '';
+      node.style.visibility = '';
+    };
+    const place = () => {
+      const node = tip.node(), card = $('traces-card').getBoundingClientRect(), box = holder.node().getBoundingClientRect(), vh = window.innerHeight;
+      if (narrow) {
+        unplace();
+        if (!view.locked) return;
+        node.classList.add('held');
+        /* its own place is the top of the plot's column. It stays there while that is in the window, or the card starts below the
+         * top; otherwise it is pinned, for as long as the card is, and a space of its size keeps everything else where it was */
+        const th = node.offsetHeight;
+        if (box.top >= 0 && (box.top + th <= vh || card.top > 0)) return;
+        spacer.style.height = th + 'px'; spacer.style.display = 'block';
+        node.classList.add('pinned');
+        node.style.left = box.left + 'px'; node.style.width = box.width + 'px';
+        const least = parseFloat(getComputedStyle(node).top) || 0, last = card.bottom - th;
+        if (last < least) node.style.top = last + 'px';
+        if (card.bottom <= 0 || card.top >= vh) node.style.visibility = 'hidden';
+        return;
+      }
+      node.classList.toggle('held', view.locked);
+      node.style.visibility = '';
+      const w = node.offsetWidth, th = node.offsetHeight, px = x(d[current]);
+      let left = px + 14;
+      if (left + w > W) left = px - 14 - w;
+      left = Math.max(0, Math.min(W - w, left));
+      let y = tipY - th - 24;
+      if (y < 0) y = tipY + 28;
+      const from = view.locked ? card.top : box.top, to = view.locked ? card.bottom : box.top + H;
+      const low = Math.max(0, from, view.locked ? -Infinity : box.top) - box.top, high = Math.min(vh, to) - box.top - th;
+      if (view.locked && (card.bottom <= 0 || card.top >= vh || high < low)) node.style.visibility = 'hidden';
+      y = Math.max(low, Math.min(Math.max(low, high), y));
+      if (view.locked && y + th > H) left = W - w;
+      tip.style('left', left + 'px').style('top', y + 'px');
+    };
+    function setLock(on) {
+      if (on && current === null) return;
+      view.locked = on;
+      view.lockGroup = prefs.group;
+      lockButton.textContent = on ? 'Unlock' : 'Lock';
+      lockButton.setAttribute('aria-pressed', String(on));
+      cross.classed('locked', on);
+      if (on) { const px = x(d[current]); pin.attr('d', 'M' + (px - 6) + ' ' + (head - 9) + 'h12l-6 9z'); }
+      pin.style('display', on ? null : 'none');
+      if (current !== null) { lockButton.hidden = !(narrow || on || touched); place(); } else unplace();
+    }
     const show = (i, py) => {
       i = Math.max(i0, Math.min(i1, i));
       current = i; view.at = i;
@@ -1080,10 +1165,13 @@
       if (known(i)) dot.attr('cx', mx(X[i])).attr('cy', my(Y[i])).style('display', null); else dot.style('display', 'none');
       if (lines) lines.show(i);
       if (gg) gg.show(i);
-      tip.classed('idle', false).style('display', null).text('');
+      tip.classed('idle', false).style('display', null);
+      if (!body || body.parentNode !== tip.node()) { tip.text(''); body = h('div'); tip.node().append(body, lockButton); }
+      body.textContent = '';
+      const say = d3.select(body);
       const lineText = offset && showing('line') ? 'Line B − A ' + (Number.isNaN(offset[i]) ? '—' : signed(offset[i], 1) + ' m') : '';
-      tip.append('div').text(Math.round(d[i]) + ' m' + (extra ? '' : ' · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s') + (narrow && lineText ? ' · ' + lineText : '')));
-      const table = tip.append('table');
+      say.append('div').attr('class', 'sf-first').text(Math.round(d[i]) + ' m' + (extra ? '' : ' · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s') + (narrow && lineText ? ' · ' + (W < 340 ? lineText.replace(' B − A', '') : lineText) : '')));
+      const table = say.append('table');
       const line = (cells, tag) => { const tr = table.append('tr'); cells.forEach((c, j) => tr.append(j === 0 ? 'th' : tag).text(c)); return tr; };
       const events = slipsAt(sets, d[i], Math.max(1, 2 * (x1 - x0) / (W - m.l - m.r)));
       if (rowsPerLap) {
@@ -1098,24 +1186,16 @@
           line([name, ...[P, Q].map((q) => (key === 'gearStep' ? gearText(q.grid[key][i]) : num(q.grid[key][i] * scale, dp)))], 'td');
         }
         for (const [name, cells] of gRows(gs, i, showing('g'), showing('grip'))) line([name, ...cells], 'td');
-        if (lineText) tip.append('div').text(lineText);
+        if (lineText) say.append('div').text(lineText);
       }
-      for (const text of events) tip.append('div').attr('class', 'slip-now').text(text);
-      if (narrow) return;
-      const w = tip.node().offsetWidth, th = tip.node().offsetHeight;
-      let left = px + 14;
-      if (left + w > W) left = px - 14 - w;
-      left = Math.max(0, Math.min(W - w, left));
-      let y = py - th - 24;
-      if (y < 0) y = py + 28;
-      /* and inside the part of the plot that is in the window */
-      const top1 = holder.node().getBoundingClientRect().top, low = Math.max(0, -top1), high = Math.max(low, Math.min(H - th, window.innerHeight - top1 - th));
-      tip.style('left', left + 'px').style('top', Math.max(low, Math.min(high, y)) + 'px');
+      for (const text of events) say.append('div').attr('class', 'slip-now').text(text);
+      tipY = py;
+      setLock(view.locked);
     };
     const nearest = (px) => Math.max(0, Math.min(d.length - 1, Math.round(x.invert(Math.max(m.l, Math.min(W - m.r, px))))));
     /* on a phone, lifting a finger, scrolling or tapping elsewhere keeps the reading; a swipe that scrolls the page puts back the one before it */
     let drag = null, before = null;
-    const leave = () => { if (!(narrow && touched)) hide(); };
+    const leave = () => { if (!view.locked && !(narrow && touched)) hide(); };
     const move = (ev) => {
       const [px, py] = d3.pointer(ev, svg.node());
       /* a finger that has gone sideways was reading, not scrolling (a cancelled touch carries no position of its own) */
@@ -1124,35 +1204,58 @@
         const a = Math.max(m.l, Math.min(drag, px)), b = Math.min(W - m.r, Math.max(drag, px));
         brush.attr('x', a).attr('width', Math.max(0, b - a)).style('display', null);
       }
-      show(nearest(px), py);
+      if (!view.locked) show(nearest(px), py);
     };
     const zoomTo = (a, b) => {
       a = Math.max(0, Math.round(a)); b = Math.min(L, Math.round(b));
       if (b - a >= 30) { setZoom('range', [a, b]); return true; }
       return false;
     };
+    /* a click without a drag holds the reading there, or lets go of it; the second of a double click puts back what the first found */
+    /* pressed: a drag that zoomed leaves its click to the plot drawn in its place, which saw no press */
+    let dragged = false, pressed = false, found = null;
+    svg.on('click', (ev) => {
+      if (touched || inTerm(ev) || dragged || !pressed) return;
+      pressed = false;
+      const [px, py] = d3.pointer(ev, svg.node());
+      if (ev.detail < 2) {
+        found = { locked: view.locked, at: current };
+        if (view.locked) { setLock(false); show(nearest(px), py); } else { show(nearest(px), py); setLock(true); }
+      } else if (found) {
+        setLock(false);
+        show(found.locked ? found.at : nearest(px), py);
+        setLock(found.locked);
+      }
+    });
     svg.on('pointerdown', (ev) => {
+      if (inTerm(ev)) return;
+      dragged = false;
+      pressed = ev.pointerType !== 'touch' && ev.button === 0;
       touched = ev.pointerType === 'touch';
       before = touched && current !== null ? { i: current, x: ev.clientX } : null;
       move(ev);
       if (ev.pointerType !== 'touch' && ev.button === 0) { drag = d3.pointer(ev, svg.node())[0]; svg.node().setPointerCapture(ev.pointerId); }
-    }).on('pointermove', move)
+    }).on('pointermove', (ev) => { if (!inTerm(ev) || drag !== null) move(ev); })
       .on('pointerup', (ev) => {
         if (drag === null) return;
         const px = d3.pointer(ev, svg.node())[0], a = drag;
         drag = null; brush.style('display', 'none');
-        if (Math.abs(px - a) > 6) zoomTo(x.invert(Math.max(m.l, Math.min(a, px))), x.invert(Math.min(W - m.r, Math.max(a, px))));
+        dragged = Math.abs(px - a) > 6;
+        if (dragged) zoomTo(x.invert(Math.max(m.l, Math.min(a, px))), x.invert(Math.min(W - m.r, Math.max(a, px))));
       })
       .on('dblclick', () => { if (view.zoom !== 'all') setZoom('all'); })
       .on('pointerleave', (ev) => { if (ev.pointerType === 'mouse' && drag === null) leave(); })
       .on('pointercancel', (ev) => {
         drag = null; brush.style('display', 'none');
+        if (view.locked) return;
         if (!(narrow && ev.pointerType === 'touch')) return hide();
         if (before) show(before.i, head + 180);
       })
       .on('blur', () => leave())
       .on('keydown', (ev) => {
+        if (inTerm(ev)) return;
         touched = false;
+        if (ev.key === 'l' || ev.key === 'L' || ev.key === 'Enter') { ev.preventDefault(); return setLock(!view.locked); }
         if (ev.key === 'Escape') { drag = null; brush.style('display', 'none'); return hide(); }
         if (ev.key === '0') return setZoom('all');
         if (ev.key === '+' || ev.key === '=' || ev.key === '-') {
@@ -1169,22 +1272,27 @@
         show(current === null ? i0 : current + by, head + 120);
       });
     hideCross = leave;
-    gg = drawGG(sets, i0, i1, (i) => show(i, head + 180));
+    dropHeld = hide;
+    gg = drawGG(sets, i0, i1, (i) => { if (!view.locked) show(i, head + 180); });
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
+    placeHeld = () => { if (view.locked && current !== null && tip.node().isConnected) place(); };
+    placeHeld();
   }
 
   /* a lane per lap, a row per kind in it: a bar over the distance of each event, never too thin to see. Returns where it ends */
   function drawSlips(svg, sets, { top, x, m, W, turns }) {
     const ROW = 9, LANE = ROW * A.SLIP_KINDS.length;
-    svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text('Locks and slides');
+    svgTerm(svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text('Locks and slides'), 'events');
     let kx = 0, ky = top + 27;
     for (const kind of A.SLIP_KINDS) {
       const g = svg.append('g').attr('class', 'slip-key');
       g.append('rect').attr('y', -8).attr('width', 8).attr('height', 8).style('fill', SLIPS[kind][1]);
-      g.append('text').attr('x', 11).text(SLIPS[kind][0] + ' ' + SLIPS[kind][2].toLowerCase());
-      const w = 11 + g.select('text').node().getComputedTextLength();
+      const label = g.append('text').attr('x', 11).text(SLIPS[kind][0] + ' ' + SLIPS[kind][2].toLowerCase());
+      const w = 11 + label.node().getComputedTextLength();
       if (kx && kx + w > W) { kx = 0; ky += 15; }
       g.attr('transform', 'translate(' + kx + ' ' + ky + ')');
+      /* rows of keys are close: each takes its own row to hit and no more */
+      d3.select(svgTerm(label, SLIP_DEFS[kind])).select('.term-hit').attr('x', 0).attr('y', -11).attr('width', w + 8).attr('height', 15);
       kx += w + 14;
     }
     let y = ky + 8;
@@ -1222,9 +1330,7 @@
     const laps = sets.map((s) => s.l), gs = sets.map((s) => s.g), extra = sets.length > 2;
     const box = $('gg'), limits = gripLimits(), on = showing('g') || showing('grip');
     const why = sets.map((s, j) => (gs[j] ? '' : 'Lap ' + LETTERS[s.k] + ': ' + noG(s.l))).filter(Boolean);
-    const over = showing('grip') && limits && gs.some(Boolean) ? 'Over 100% isn’t a slide by itself: it means more G than this car has usually shown at that speed.'
-      + (sets.some((s) => s.slip) ? ' Locks and slides are marked separately.' : '') : [];
-    $('g-note').textContent = !on ? '' : why.concat(gs.some(Boolean) && !limits ? 'There is no grip figure yet: it needs complete laps with G-force data.' : [], over).join(' ');
+    $('g-note').textContent = !on ? '' : why.concat(gs.some(Boolean) && !limits ? 'There is no grip figure yet: it needs complete laps with G-force data.' : []).join(' ');
     $('how-g').textContent = !on || !gs.some(Boolean) ? '' : 'G-forces are the car’s own readings, smoothed over 0.15 s.'
       + (limits ? ' Grip used is measured against the most this car has shown on this track, not the tyre’s limit; its trace has gaps where the car was barely braking or cornering.' : '');
     $('gg-wrap').hidden = !showing('g') || !gs.some(Boolean);
@@ -1282,13 +1388,13 @@
       if (best !== null) point(best);
     };
     svg.on('pointerdown', nearest).on('pointermove', nearest);
-    d3.select(box).append('p').attr('class', 'note gg-key').text('One dot per metre of ' + (view.zoom === 'all' ? 'the lap' : 'the zoomed stretch') + (extra ? ' (other laps are dashed lines).' : '.')
-      + (at === null ? '' : ' Dashed outline: the grip limit at ' + Math.round(at * speedFactor()) + ' ' + speedUnit() + ', with no top as the engine limits speeding up.'));
+    box.append(h('p', { class: 'note gg-key' }, 'One dot per metre of ' + (view.zoom === 'all' ? 'the lap' : 'the zoomed stretch') + (extra ? ' (other laps are dashed lines).' : '.'),
+      ...(at === null ? [] : [' Dashed outline: the ', term('grip-limit', 'grip limit'), ' at ' + Math.round(at * speedFactor()) + ' ' + speedUnit() + ', with no top as the engine limits speeding up.'])));
     const sums = gs.slice(0, 2).map((g) => g && A.gripSummary(g, i0, i1));
-    const row = (name, key, dp) => h('tr', null, h('th', { scope: 'row', text: name }), ...sums.map((s) => h('td', { text: num(s ? s[key] : null, dp) })));
+    const row = (name, key, dp, def) => h('tr', null, h('th', { scope: 'row' }, term(def, name)), ...sums.map((s) => h('td', { text: num(s ? s[key] : null, dp) })));
     const table = h('table', { class: 'data gg-table' }, h('thead', null, h('tr', null, h('th', { scope: 'col', text: '' }), ...['A', 'B'].map((n, j) => h('th', { scope: 'col', title: laps[j].name }, h('span', { class: 'key key' + j }), 'Lap ' + n)))),
       h('tbody', null, row('Peak lateral left, g', 'left', 2), row('Peak lateral right, g', 'right', 2), row('Peak braking, g', 'braking', 2),
-        ...(limits ? [row('Grip used braking, %', 'whileBraking', 0), row('Braking and turning, %', 'whileBoth', 0), row('Turning, %', 'whileTurning', 0)] : [])));
+        ...(limits ? [row('Grip used braking, %', 'whileBraking', 0, 'grip-used'), row('Braking and turning, %', 'whileBoth', 0), row('Turning, %', 'whileTurning', 0)] : [])));
     box.append(table);
     return {
       show: (i) => gs.forEach((g, j) => { if (g && !Number.isNaN(g.lat[i])) marks[j].attr('transform', 'translate(' + x(g.lat[i]) + ' ' + y(g.lon[i]) + ')').style('display', null); else marks[j].style('display', 'none'); }),
@@ -1353,6 +1459,7 @@
     ['entry_speed_kmh', 'Entry speed', true], ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'], ['exit_speed_kmh', 'Exit speed', true],
     ['grip', 'Grip used (%)', false, 0], ['peak_lat_g', 'Peak lateral g', false, 2]];
   const cornerHead = ([, name, sp]) => (sp ? name + ' (' + speedUnit() + ')' : name);
+  const CORNER_DEFS = { board: 'board', brake_onset_m: 'brake-point', brake_release_m: 'release', turn_in_m: 'turn-in', entry_speed_kmh: 'entry', throttle_pickup_m: 'pickup', full_throttle_m: 'full', grip: 'grip-used', peak_lat_g: 'peak', corner_s: 'corner-time' };
   function cornerCell(l, t, [key, , sp, dp]) {
     const m = metricsOf(l).turns[t.name];
     if (!m) return '—';
@@ -1383,7 +1490,7 @@
     const total = (l) => (l.partial ? null : r.segments.reduce((sum, s, i) => sum + time(l, i), 0));
     const minus = (q, p) => (q === null || p === null ? null : q - p);
     $('pair-segments').replaceChildren(
-      h('thead', null, h('tr', null, h('th', { text: 'Segment', scope: 'col' }), lapHead(a, 0, 'A: ' + a.name + ' (s)'), lapHead(b, 1, 'B: ' + b.name + ' (s)'), h('th', { text: 'B − A (s)', scope: 'col' }))),
+      h('thead', null, h('tr', null, h('th', { text: 'Segment', scope: 'col' }), lapHead(a, 0, 'A: ' + a.name + ' (s)'), lapHead(b, 1, 'B: ' + b.name + ' (s)'), headCell('gap', 'B − A (s)'))),
       h('tbody', null, ...r.segments.map((s, i) => h('tr', { class: segOn(s, i) ? 'sf-ref' : null }, h('th', { scope: 'row', text: s.shown }),
         h('td', { text: num(time(a, i), 3) }), h('td', { text: num(time(b, i), 3) }), gap(minus(time(b, i), time(a, i))))),
       h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Whole lap' }), h('td', { text: num(total(a), 3) }), h('td', { text: num(total(b), 3) }), gap(minus(total(b), total(a))))));
@@ -1391,7 +1498,7 @@
     $('pair-corners-wrap').hidden = !r.turns.length;
     $('pair-corners').replaceChildren(
       h('thead', null,
-        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), h('th', { colspan: 3, scope: 'colgroup', class: 'pair-a', text: 'Corner time (s)' }), ...CORNER_COLS.map((c) => h('th', { colspan: 2, scope: 'colgroup', class: 'pair-a', text: cornerHead(c) }))),
+        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), headCell('corner-time', 'Corner time (s)', { colspan: 3, scope: 'colgroup', class: 'pair-a' }), ...CORNER_COLS.map((c) => headCell(CORNER_DEFS[c[0]], cornerHead(c), { colspan: 2, scope: 'colgroup', class: 'pair-a' }))),
         h('tr', null, lapHead(a, 0, 'A'), lapHead(b, 1, 'B'), h('th', { scope: 'col', text: 'B − A' }), ...CORNER_COLS.flatMap(() => [lapHead(a, 0, 'A'), lapHead(b, 1, 'B')]))),
       h('tbody', null, ...r.turns.map((t) => h('tr', { class: turnOn(t) ? 'sf-ref' : null }, h('th', { scope: 'row', text: t.label }),
         h('td', { class: 'pair-a', text: num(cornerTime(a, t), 3) }), h('td', { text: num(cornerTime(b, t), 3) }), gap(minus(cornerTime(b, t), cornerTime(a, t))),
@@ -1439,7 +1546,7 @@
     const order = byCorner ? ranked.concat(model.byTime.filter((l) => cornerTime(l, t) === null)) : model.byTime;
     if (ranked.length) $('corner-best').textContent = 'Quickest through ' + t.label + ': ' + ranked[0].name + ', ' + best.toFixed(3) + ' s'
       + (ranked.length > 1 ? ', ' + (cornerTime(ranked[1], t) - best).toFixed(3) + ' s ahead of the next.' : '.');
-    const head = h('tr', null, ...['Lap', 'Corner time (s)', 'Gap to best (s)', 'Lap time (s)', ...CORNER_COLS.map(cornerHead)].map((text) => h('th', { scope: 'col', text })));
+    const head = h('tr', null, headCell(null, 'Lap'), headCell('corner-time', 'Corner time (s)'), headCell(null, 'Gap to best (s)'), headCell(null, 'Lap time (s)'), ...CORNER_COLS.map((c) => headCell(CORNER_DEFS[c[0]], cornerHead(c))));
     const rows = order.map((l) => {
       const v = cornerTime(l, t), fastest = v !== null && v - best < 0.0005;
       return h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
@@ -1450,9 +1557,9 @@
     table.replaceChildren(h('thead', null, head), h('tbody', null, ...rows));
     $('corner-grip').textContent = shortfall(t, ranked[0]);
     $('corners-note').textContent = 'Rows are sorted by ' + (byCorner ? 'corner time' : 'lap time') + '; the reference lap, ' + model.ref.name + ', is highlighted. '
-      + (t.gate ? 'Corner time runs from ' + Math.round(((t.gate[0] % model.L) + model.L) % model.L) + ' m to ' + Math.round(((t.gate[1] % model.L) + model.L) % model.L) + ' m, the same for every lap. A lap can be quickest through a corner and still lose it on the next straight with a slow exit, so read it with exit speed. ' : '')
-      + 'Entry speed is at ' + Math.round(((t.entry % model.L) + model.L) % model.L) + ' m, where the bend begins on the reference lap. Brake board is the brake point as a distance board: metres left to '
-      + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m, so a smaller number means later braking. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
+      + (t.gate ? 'Corner time runs from ' + Math.round(((t.gate[0] % model.L) + model.L) % model.L) + ' m to ' + Math.round(((t.gate[1] % model.L) + model.L) % model.L) + ' m, the same for every lap. ' : '')
+      + 'Entry speed is at ' + Math.round(((t.entry % model.L) + model.L) % model.L) + ' m, where the bend begins on the reference lap. Brake board counts metres left to '
+      + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
   }
 
@@ -1505,7 +1612,6 @@
         if (k === 'understeer') return h('td', { title: unsure ? 'Unknown: ' + unsure : null, text: unsure ? 'unknown' : !c ? '—' : secs(c.seconds) + ' +' + Math.round((c.worst - 1) * 100) + '%' });
         return h('td', { text: !c ? '—' : secs(c.seconds) + (c.wheel ? ' ' + c.wheel : (c.worst >= 90 ? ', spun ' : ', ') + Math.round(c.worst) + '°') });
       }))))));
-    $('slip-note').textContent = !have.length ? '' : 'Every complete lap, ticked or not. An event counts for the first corner whose exit comes after it starts. Each cell gives the laps it happened on, then the wheel that did it longest, where one did, and the time in all. For one lap, understeer’s percentage is the most extra steering. Thresholds are in Definitions.';
   }
 
   /* ---------- downshifts into one corner, on every lap of the track and car ---------- */
@@ -1515,7 +1621,7 @@
     table.replaceChildren();
     if (!t) return;
     const r = model.result, L = model.L, turn = r.turns.indexOf(t), top = corneringLimit();
-    $('shift-title').textContent = 'Downshifts, ' + t.label;
+    $('shift-title').replaceChildren(term('downshift', 'Downshifts'), ', ' + t.label);
     $('all-shifts').checked = prefs.allShifts;
     const exit = ((t.exit % L) + L) % L;
     const all = model.laps.concat(model.partials);
@@ -1536,8 +1642,8 @@
     $('shift-scroll').hidden = !any;
     const without = all.length - geared.length;
     note.textContent = !geared.length ? '' : (without ? without + (without === 1 ? ' lap without gear data is' : ' laps without gear data are') + ' left out. ' : '')
-      + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '. Board is metres left to the same point as the brake board. Cornering is the car’s own lateral g reading at the shift' + (top === null ? '' : '; turning means at least ' + (A.TURNING_SHARE * top).toFixed(2) + ' g, half of the ' + top.toFixed(2) + ' g these laps reach')
-        + '. A flagged shift is a sign of risk, not proof of what went wrong. Incident says one was recorded between the shift and 150 m past the corner exit.' : '');
+      + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '.'
+        + (top === null ? '' : ' Turning means at least ' + (A.TURNING_SHARE * top).toFixed(2) + ' g, half of the ' + top.toFixed(2) + ' g these laps reach.') : '');
     /* what couldn't be checked, and what would help */
     const rest = [];
     if (old) rest.push('Import again to check ' + laps(old) + '.');
@@ -1574,7 +1680,8 @@
           i ? null : h('td', { class: 'flags', rowspan: rows.length > 1 ? rows.length : null }, ...flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })))));
       });
     }
-    table.replaceChildren(h('thead', null, h('tr', null, ...heads.map((text) => h('th', { scope: 'col', text })))), h('tbody', null, ...body));
+    const defs = [null, null, null, 'board', null, null, 'shift-g', null, 'shift-risk', 'shift-incident', 'flags'];
+    table.replaceChildren(h('thead', null, h('tr', null, ...heads.map((text, i) => headCell(defs[i], text)))), h('tbody', null, ...body));
   }
 
   /* ---------- consistency ---------- */
@@ -1602,7 +1709,7 @@
     const scale = Math.max(0.2, c.segments[worst].loss);
     const sum = (k) => c.segments.reduce((a, s) => a + s[k], 0);
     $('consist-segments').replaceChildren(
-      h('thead', null, h('tr', null, ...['Segment', 'Best (s)', 'Typical (s)', 'Typical loss (s)', 'Spread ± (s)'].map((t) => h('th', { scope: 'col', text: t })))),
+      h('thead', null, h('tr', null, headCell(null, 'Segment'), headCell(null, 'Best (s)'), headCell('typical', 'Typical (s)'), headCell('typical', 'Typical loss (s)'), headCell('spread', 'Spread ± (s)'))),
       h('tbody', null, ...c.segments.map((s, i) => {
         const loss = h('td', { text: s.loss.toFixed(2) });
         if (s.loss >= 0.005) loss.style.backgroundColor = 'color-mix(in srgb, var(--bad) ' + Math.round(s.loss / scale * 32) + '%, transparent)';
@@ -1612,7 +1719,7 @@
 
     $('consist-corners-wrap').hidden = !r.turns.length;
     $('consist-corners').replaceChildren(
-      h('thead', null, h('tr', null, h('th', { scope: 'col', text: model.profile ? 'Turn' : 'Detected corner' }), ...CONSIST_COLS.map(([, name, sp, unit]) => h('th', { scope: 'col', text: name + ' ± (' + (sp ? speedUnit() : unit || 'm') + ')' })))),
+      h('thead', null, h('tr', null, h('th', { scope: 'col', text: model.profile ? 'Turn' : 'Detected corner' }), ...CONSIST_COLS.map(([key, name, sp, unit]) => headCell(key === 'board' ? 'brake-point' : CORNER_DEFS[key], name + ' ± (' + (sp ? speedUnit() : unit || 'm') + ')')))),
       h('tbody', null, ...r.turns.map((t, i) => h('tr', null, h('th', { scope: 'row', text: t.label }), ...CONSIST_COLS.map(([key, , sp, , dp]) => {
         const v = c.corners[i][key], part = v.n < laps.length;
         return h('td', { text: num(v.sd === null ? null : v.sd * (sp ? speedFactor() : 1), dp || 1) + (part ? ' *' : ''), title: part ? 'Found on ' + v.n + ' of ' + laps.length + ' laps' : null });
@@ -1637,7 +1744,7 @@
     $('fuel-none').hidden = !!use;
     const keys = (g) => ranges(g.map((l) => l.num));
     $('stint-table').replaceChildren(
-      h('thead', null, h('tr', null, ...['Stint', 'Laps', 'Fuel at start (L)', 'Fuel per lap (L)', 'Typical lap', 'Trend (s/lap)'].map((t) => h('th', { scope: 'col', text: t })))),
+      h('thead', null, h('tr', null, headCell('stint', 'Stint'), headCell(null, 'Laps'), headCell(null, 'Fuel at start (L)'), headCell(null, 'Fuel per lap (L)'), headCell('typical', 'Typical lap'), headCell('trend', 'Trend (s/lap)'))),
       h('tbody', null, ...stints.map((t, i) => h('tr', null, h('th', { scope: 'row', text: String(i + 1) }), h('td', { text: keys(t.laps) }),
         h('td', { text: num(t.fuelStart, 1) }), h('td', { text: num(t.perLap, 2) }), h('td', { text: t.typical === null ? '—' : lapTime(t.typical) }),
         h('td', { text: t.trend === null ? '—' : signed(t.trend, 3) })))));
@@ -1675,7 +1782,7 @@
       .attr('aria-label', 'Lap time' + (use ? ' and fuel used' : '') + ' by lap number. Arrow keys step through the laps.');
     const good = (l) => !l.flags.pit && !l.flags.stop && !l.flags.reset && l.cond.fuelUsed > 0.001;
     const clock10 = (v) => { const t = Math.round(v * 10); return Math.floor(t / 600) + ':' + ((t % 600) / 10).toFixed(1).padStart(4, '0'); };
-    const panels = [{ title: 'Lap time', h: 120, get: (l) => l.official, fit: (l) => pace.has(l), full: (l) => pace.has(l), format: clock10, least: 0.5 }];
+    const panels = [{ def: 'pace', title: 'Lap time', h: 120, get: (l) => l.official, fit: (l) => pace.has(l), full: (l) => pace.has(l), format: clock10, least: 0.5 }];
     if (use) panels.push({ title: 'Fuel used (L)', h: 80, get: (l) => (l.cond.fuelUsed > 0.001 ? l.cond.fuelUsed : null), fit: good, full: (l) => pace.has(l), format: (v) => v.toFixed(2), least: 0.1 });
     let top = 0;
     for (const p of panels) {
@@ -1685,7 +1792,8 @@
       const pad = Math.max((hi - lo) * 0.15, p.least / 2);
       lo -= pad; hi += pad;
       const y = d3.scaleLinear([lo, hi], [top + 24 + p.h, top + 24]);
-      svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      const title = svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      if (p.def) svgTerm(title, p.def);
       for (const v of y.ticks(4)) {
         svg.append('line').attr('class', 'grid').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v));
         svg.append('text').attr('x', m.l - 5).attr('y', y(v) + 4).attr('text-anchor', 'end').text(p.format(v));
@@ -1728,9 +1836,11 @@
       const px = d3.pointer(ev, svg.node())[0];
       show(d3.minIndex(laps, (l) => Math.abs(x(l.lap.num) - px)));
     };
-    svg.on('pointerdown', move).on('pointermove', move).on('pointerleave', (ev) => { if (ev.pointerType === 'mouse') hide(); }).on('blur', hide)
-      .on('focus', () => { if (current === null) show(0); })
+    const read = (ev) => { if (!inTerm(ev)) move(ev); };
+    svg.on('pointerdown', read).on('pointermove', read).on('pointerleave', (ev) => { if (ev.pointerType === 'mouse') hide(); }).on('blur', hide)
+      .on('focus', (ev) => { if (current === null && !inTerm(ev)) show(0); })
       .on('keydown', (ev) => {
+        if (inTerm(ev)) return;
         const to = { ArrowLeft: (current || 0) - 1, ArrowRight: current === null ? 0 : current + 1, Home: 0, End: laps.length - 1 }[ev.key];
         if (ev.key === 'Escape') return hide();
         if (to === undefined) return;
@@ -1871,7 +1981,7 @@
 
     $('group').onchange = (e) => showGroup(groups().get(e.target.value)[0]);
     for (const by of ['track', 'car']) $('nav-by-' + by).onchange = () => { prefs.navBy = by; savePrefs(); renderNav(); };
-    $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; view.at = null; savePrefs(); render(); };
+    $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; if (!view.locked) view.at = null; savePrefs(); render(); };
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
     $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); renderFuel(); };
     $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); renderPair(); renderFuel(); };
@@ -1910,11 +2020,17 @@
       render();
     };
 
+    /* Escape lets go of a held reading wherever the focus is, on its own button say; an open definition or map takes it first */
+    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && view.locked && dropHeld && !$('mapview').open) dropHeld(); });
     document.addEventListener('pointerdown', (ev) => {
       const inside = (sel) => ev.target.closest && ev.target.closest(sel);
-      if (hideCross && !inside('.sf-plot')) hideCross();
+      if (hideCross && !inside('.sf-plot, .sf-tip, .pop')) hideCross();
       if (hideFuel && !inside('.sf-fuel')) hideFuel();
     });
+    window.addEventListener('scroll', follow, { passive: true });
+    window.addEventListener('resize', follow, { passive: true });
+    /* and when something above it opens or closes */
+    new ResizeObserver(follow).observe(document.body);
     let width = 0, frame = 0;
     new ResizeObserver(() => {
       const w = $('traces').clientWidth;

@@ -46,7 +46,7 @@ with sync_playwright() as p:
     s = text('#corner-best')
     check(s.startswith('Quickest through C') and r[0][0] in s and f'{times[0]:.3f} s' in s and 'ahead of the next' in s, s)
     note = text('#corners-note')
-    check('Corner time runs from' in note and 'exit speed' in note and 'Entry speed is at' in note, note[:200])
+    check('Corner time runs from' in note and 'Entry speed is at' in note and 'exit speed' in pg.text_content('#dd-corner-time'), note[:200])
     pg.check('#sort-lap')
     lap = [float(x[3]) for x in rows('#corners-table')]
     check(lap == sorted(lap), 'sorted by lap time')

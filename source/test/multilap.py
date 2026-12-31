@@ -114,7 +114,7 @@ with sync_playwright() as p:
         check(pg.evaluate("() => !document.getElementById('how').open") and pg.locator('#how-map').is_hidden(), 'explanations closed to start with')
         check(pg.evaluate("() => { const at = (s) => document.querySelector(s); return !!(at('#gg').compareDocumentPosition(at('#how')) & 4); }"), 'and after the G-G diagram and its table')
         check(all(pg.evaluate("s => { const e = document.querySelector(s); return e.textContent.trim() !== '' || e.getBoundingClientRect().height === 0; }", s) for s in ('#line-note', '#g-note')), 'no empty notes taking room')
-        check(pg.evaluate("() => document.getElementById('gg-wrap').getBoundingClientRect().top - document.getElementById('traces').getBoundingClientRect().bottom") < 30 or pg.inner_text('#line-note') + pg.inner_text('#g-note') != '', 'the G-G follows the traces')
+        check(pg.evaluate("() => document.getElementById('gg-wrap').getBoundingClientRect().top - document.getElementById('traces').getBoundingClientRect().bottom") < 30 or pg.inner_text('#slip-why') + pg.inner_text('#line-note') + pg.inner_text('#g-note') != '', 'the G-G follows the traces')
         check(pg.locator('.gg-key').inner_text().count('. ') <= 1, 'the G-G note is at most two sentences')
         pg.click('#how summary'); check(pg.locator('#how-map').is_visible(), 'opened')
         pg.wait_for_timeout(300); load(); check(pg.evaluate("() => document.getElementById('how').open"), 'stays open after a reload')

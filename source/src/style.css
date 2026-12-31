@@ -10,7 +10,7 @@ h2{margin:0 0 8px;font-size:16px;font-weight:600}
 h3{margin:12px 0 4px;font-size:13px;font-weight:600}
 .lead{margin:4px 0 0}.lead b{font-weight:600;font-variant-numeric:tabular-nums}
 .note{margin:8px 0 0;color:var(--muted);font-size:12px}
-#line-note:empty,#g-note:empty,#slip-why:empty,#slip-lead:empty,#under-lead:empty,#slip-summary:empty,#slip-note:empty,#how-map:empty,#how-g:empty{display:none}
+#line-note:empty,#g-note:empty,#slip-why:empty,#slip-lead:empty,#under-lead:empty,#slip-summary:empty,#how-map:empty,#how-g:empty{display:none}
 .how{margin-top:8px}.how summary{font-weight:400;font-size:12px}
 .muted{color:var(--muted)}.small{font-size:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
@@ -92,7 +92,20 @@ details[open]>summary .when-closed{display:none}
 .sf-gg .gg-path{fill:none;stroke-width:1px;stroke-opacity:.7}.sf-gg .gg-at text,.sf-big .mv-mark text{fill:var(--fg);font-weight:600;stroke:var(--panel);stroke-width:3px;paint-order:stroke}
 .sf-tip.sf-strip{position:sticky;top:0;pointer-events:auto;box-sizing:border-box;overflow:auto;box-shadow:0 3px 8px rgba(0,0,0,.2);font-size:11px;line-height:16px}
 .sf-tip.sf-strip.idle{position:static;display:flex;align-items:center;justify-content:center;border-color:transparent;box-shadow:none;background:none;color:var(--muted);white-space:normal;pointer-events:none}
-.sf-strip table{width:100%}.sf-tip.sf-strip th,.sf-tip.sf-strip td{padding:0 0 0 3px}.sf-tip.sf-strip th:first-child{padding:0 2px}
+.sf-strip table{width:100%}
+/* held: the strip pinned to the window, the crosshair solid and thick with a marker on top, and a button to let go */
+.sf-tip.sf-strip{overflow-x:hidden}.sf-tip.sf-strip .sf-first{margin-right:54px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sf-tip.sf-strip.held{outline:2px solid var(--fg);outline-offset:-2px}
+.sf-tip.sf-strip.pinned{position:fixed;top:env(safe-area-inset-top,0px);z-index:4}
+.sf-tip.held{pointer-events:auto}
+.sf-spacer{display:none}
+.lock-button{pointer-events:auto;position:absolute;top:2px;right:3px;min-width:50px;height:19px;padding:0 6px;border-color:var(--muted);border-radius:5px;font-size:11px;line-height:17px;touch-action:manipulation}
+.lock-button::after{content:'';position:absolute;left:-6px;right:-3px;top:-4px;height:34px}
+.lock-button[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.idle .lock-button{display:none}
+.sf-tip:not(.sf-strip) .lock-button{position:static;display:block;margin:4px 0 2px auto}
+.sf-tip:not(.sf-strip) .lock-button::after{content:none}
+.sf-svg .cross.locked{stroke:var(--fg);stroke-width:1.75px}.sf-svg .cross-pin{fill:var(--fg)}.sf-tip.sf-strip th,.sf-tip.sf-strip td{padding:0 0 0 3px}.sf-tip.sf-strip th:first-child{padding:0 2px}
 #mv-read table.by-lap{font-size:11px}#mv-read table.by-lap th,#mv-read table.by-lap td{padding:0 0 0 3px}#mv-read table.by-lap th:first-child{padding:0 2px}
 .sf-svg .shift-mark{stroke:var(--fg);stroke-width:1.5px}
 .sf-svg .cross{stroke:var(--muted)}
@@ -161,5 +174,13 @@ table.data{border-collapse:separate;border-spacing:0;width:100%;font-variant-num
 .rename-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px}
 .rename-row{display:flex;flex-direction:column;gap:2px;font-size:12px;min-width:0}
 dt{font-weight:600;margin-top:8px}dd{margin:0}
+/* a word that explains itself: a dotted rule under it and nothing else, so nothing moves. On a touch screen the area to hit is taller */
+button.term,#mapview button.term,button.term.slip-item{-webkit-appearance:none;appearance:none;display:inline;position:relative;font:inherit;line-height:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;text-align:inherit;background:none;border:0;border-radius:2px;padding:0;margin:0;min-width:0;min-height:0;cursor:pointer;text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+@media(pointer:coarse){button.term::after{content:'';position:absolute;left:-4px;right:-4px;top:50%;height:32px;transform:translateY(-50%)}
+/* in a table, not past the cell, or the table would scroll sideways to it */
+.data button.term::after{left:0;right:0}.slip-legend button.term::after{height:22px}}
+.sf-svg .term{cursor:pointer;-webkit-tap-highlight-color:transparent}.sf-svg .term-hit{fill:transparent}.sf-svg .term-rule{stroke:var(--muted);stroke-dasharray:1.5 2}
+.pop{position:fixed;z-index:30;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 16px));overflow:auto;overscroll-behavior:contain;margin:0;padding:8px 10px;background:var(--panel);color:var(--fg);border:1px solid var(--muted);border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.3);font-size:12px;font-weight:400;line-height:1.45;text-align:left;white-space:normal}
+.pop b{display:block;font-weight:600;font-size:13px}.pop p{margin:4px 0 0}.pop-more{margin-top:6px;min-height:32px;padding:2px 12px}
 @media(max-width:500px){main{padding:8px;gap:10px}#loaded,.content{gap:10px}.card{padding:10px}h1{font-size:22px}}
 @media(max-width:480px){.slip-table{font-size:12px}.data.slip-table th,.data.slip-table td{padding-left:2px;padding-right:2px}.slip-table .slip-turn{min-width:36px;padding-left:4px;padding-right:4px}.slip-table .slip-item i{display:none}}

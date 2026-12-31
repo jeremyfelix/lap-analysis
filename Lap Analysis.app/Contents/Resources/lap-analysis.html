@@ -19,7 +19,7 @@ h2{margin:0 0 8px;font-size:16px;font-weight:600}
 h3{margin:12px 0 4px;font-size:13px;font-weight:600}
 .lead{margin:4px 0 0}.lead b{font-weight:600;font-variant-numeric:tabular-nums}
 .note{margin:8px 0 0;color:var(--muted);font-size:12px}
-#line-note:empty,#g-note:empty,#slip-why:empty,#slip-lead:empty,#under-lead:empty,#slip-summary:empty,#slip-note:empty,#how-map:empty,#how-g:empty{display:none}
+#line-note:empty,#g-note:empty,#slip-why:empty,#slip-lead:empty,#under-lead:empty,#slip-summary:empty,#how-map:empty,#how-g:empty{display:none}
 .how{margin-top:8px}.how summary{font-weight:400;font-size:12px}
 .muted{color:var(--muted)}.small{font-size:12px}
 .card{background:var(--panel);border:1px solid var(--line);border-radius:8px;padding:16px;min-width:0}
@@ -101,7 +101,20 @@ details[open]>summary .when-closed{display:none}
 .sf-gg .gg-path{fill:none;stroke-width:1px;stroke-opacity:.7}.sf-gg .gg-at text,.sf-big .mv-mark text{fill:var(--fg);font-weight:600;stroke:var(--panel);stroke-width:3px;paint-order:stroke}
 .sf-tip.sf-strip{position:sticky;top:0;pointer-events:auto;box-sizing:border-box;overflow:auto;box-shadow:0 3px 8px rgba(0,0,0,.2);font-size:11px;line-height:16px}
 .sf-tip.sf-strip.idle{position:static;display:flex;align-items:center;justify-content:center;border-color:transparent;box-shadow:none;background:none;color:var(--muted);white-space:normal;pointer-events:none}
-.sf-strip table{width:100%}.sf-tip.sf-strip th,.sf-tip.sf-strip td{padding:0 0 0 3px}.sf-tip.sf-strip th:first-child{padding:0 2px}
+.sf-strip table{width:100%}
+/* held: the strip pinned to the window, the crosshair solid and thick with a marker on top, and a button to let go */
+.sf-tip.sf-strip{overflow-x:hidden}.sf-tip.sf-strip .sf-first{margin-right:54px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.sf-tip.sf-strip.held{outline:2px solid var(--fg);outline-offset:-2px}
+.sf-tip.sf-strip.pinned{position:fixed;top:env(safe-area-inset-top,0px);z-index:4}
+.sf-tip.held{pointer-events:auto}
+.sf-spacer{display:none}
+.lock-button{pointer-events:auto;position:absolute;top:2px;right:3px;min-width:50px;height:19px;padding:0 6px;border-color:var(--muted);border-radius:5px;font-size:11px;line-height:17px;touch-action:manipulation}
+.lock-button::after{content:'';position:absolute;left:-6px;right:-3px;top:-4px;height:34px}
+.lock-button[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg)}
+.idle .lock-button{display:none}
+.sf-tip:not(.sf-strip) .lock-button{position:static;display:block;margin:4px 0 2px auto}
+.sf-tip:not(.sf-strip) .lock-button::after{content:none}
+.sf-svg .cross.locked{stroke:var(--fg);stroke-width:1.75px}.sf-svg .cross-pin{fill:var(--fg)}.sf-tip.sf-strip th,.sf-tip.sf-strip td{padding:0 0 0 3px}.sf-tip.sf-strip th:first-child{padding:0 2px}
 #mv-read table.by-lap{font-size:11px}#mv-read table.by-lap th,#mv-read table.by-lap td{padding:0 0 0 3px}#mv-read table.by-lap th:first-child{padding:0 2px}
 .sf-svg .shift-mark{stroke:var(--fg);stroke-width:1.5px}
 .sf-svg .cross{stroke:var(--muted)}
@@ -170,6 +183,14 @@ table.data{border-collapse:separate;border-spacing:0;width:100%;font-variant-num
 .rename-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(200px,1fr));gap:8px;margin-top:8px}
 .rename-row{display:flex;flex-direction:column;gap:2px;font-size:12px;min-width:0}
 dt{font-weight:600;margin-top:8px}dd{margin:0}
+/* a word that explains itself: a dotted rule under it and nothing else, so nothing moves. On a touch screen the area to hit is taller */
+button.term,#mapview button.term,button.term.slip-item{-webkit-appearance:none;appearance:none;display:inline;position:relative;font:inherit;line-height:inherit;letter-spacing:inherit;text-transform:inherit;color:inherit;text-align:inherit;background:none;border:0;border-radius:2px;padding:0;margin:0;min-width:0;min-height:0;cursor:pointer;text-decoration:underline dotted;text-decoration-thickness:1px;text-underline-offset:3px;touch-action:manipulation;-webkit-user-select:none;user-select:none}
+@media(pointer:coarse){button.term::after{content:'';position:absolute;left:-4px;right:-4px;top:50%;height:32px;transform:translateY(-50%)}
+/* in a table, not past the cell, or the table would scroll sideways to it */
+.data button.term::after{left:0;right:0}.slip-legend button.term::after{height:22px}}
+.sf-svg .term{cursor:pointer;-webkit-tap-highlight-color:transparent}.sf-svg .term-hit{fill:transparent}.sf-svg .term-rule{stroke:var(--muted);stroke-dasharray:1.5 2}
+.pop{position:fixed;z-index:30;box-sizing:border-box;width:max-content;max-width:min(320px,calc(100vw - 16px));overflow:auto;overscroll-behavior:contain;margin:0;padding:8px 10px;background:var(--panel);color:var(--fg);border:1px solid var(--muted);border-radius:8px;box-shadow:0 4px 18px rgba(0,0,0,.3);font-size:12px;font-weight:400;line-height:1.45;text-align:left;white-space:normal}
+.pop b{display:block;font-weight:600;font-size:13px}.pop p{margin:4px 0 0}.pop-more{margin-top:6px;min-height:32px;padding:2px 12px}
 @media(max-width:500px){main{padding:8px;gap:10px}#loaded,.content{gap:10px}.card{padding:10px}h1{font-size:22px}}
 @media(max-width:480px){.slip-table{font-size:12px}.data.slip-table th,.data.slip-table td{padding-left:2px;padding-right:2px}.slip-table .slip-turn{min-width:36px;padding-left:4px;padding-right:4px}.slip-table .slip-item i{display:none}}
 </style>
@@ -240,15 +261,15 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
           <label class="control"><span><span class="key key0"></span>Lap A</span><select id="lapA"></select></label>
           <label class="control"><span><span class="key key1"></span>Lap B</span><select id="lapB"></select></label>
           <label class="control"><span>Corner or segment</span><select id="zoom"></select></label>
-          <label class="control"><span>Map colour</span><select id="mapColor">
+          <div class="control"><span><button type="button" class="term" data-def="map-colour" aria-expanded="false">Map colour</button></span><select id="mapColor" aria-label="Map colour">
             <option value="plain">Plain</option><option value="time">Time, B against A</option>
             <option value="speedA">Speed, lap A</option><option value="speedB">Speed, lap B</option>
             <option value="pedalsA">Pedals, lap A</option><option value="pedalsB">Pedals, lap B</option>
-          </select></label>
+          </select></div>
           <button type="button" id="reset-zoom">Reset zoom</button>
         </div>
         <div class="extras">
-          <label class="control"><span>Add lap</span><select id="add-lap"></select></label>
+          <div class="control"><span><button type="button" class="term" data-def="multi" aria-expanded="false">Add lap</button></span><select id="add-lap" aria-label="Add lap"></select></div>
           <button type="button" id="quickest" title="Adds the three quickest ticked laps that aren’t A or B">Quickest 5</button>
           <button type="button" id="clear-laps">Clear</button>
           <ul id="lap-chips" aria-label="Laps added to the traces"></ul>
@@ -266,21 +287,19 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
         <p class="note" id="slip-why"></p>
         <p class="note" id="line-note"></p>
         <p class="note" id="g-note"></p>
-        <div id="gg-wrap" hidden><h3>G-G: lateral against longitudinal g</h3><div id="gg"></div></div>
+        <div id="gg-wrap" hidden><h3><button type="button" class="term" data-def="g" aria-expanded="false">G-G</button>: lateral against longitudinal g</h3><div id="gg"></div></div>
         <details class="how" id="how"><summary>How to read this</summary>
-          <p class="note">Touch or point at a trace to read the laps. Drag across a trace with a mouse to zoom; double-click resets. Distance is from the start/finish line.</p>
+          <p class="note">Touch or point at a trace to read the laps. Drag across a trace with a mouse to zoom; double-click resets. To hold a reading while you scroll, press Lock on a phone or click the trace with a mouse (L or Enter from the keyboard); Esc lets go. Underlined words explain themselves when tapped or pointed at. Distance is from the start/finish line.</p>
           <p class="note" id="how-map"></p>
           <p class="note" id="how-g"></p>
         </details>
         <div id="pair-segments-wrap">
         <h3>Segment times, lap A against lap B</h3>
         <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
-        <p class="note">Negative (tinted as good) means lap B was faster. Rows in the zoomed part of the traces are highlighted.</p>
         </div>
         <div id="pair-corners-wrap">
           <h3>Corner by corner, lap A against lap B</h3>
           <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics of laps A and B"><table class="data pair" id="pair-corners"></table></div>
-          <p class="note">Brake board is metres left to the corner when the brakes went on; see Definitions.</p>
         </div>
       </section>
 
@@ -306,14 +325,13 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
         <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics"><table class="data" id="corners-table"></table></div>
         <p class="note" id="corners-note"></p>
         <div id="slips">
-          <h3>Locks and slides</h3>
+          <h3><button type="button" class="term" data-def="events" aria-expanded="false">Locks and slides</button></h3>
           <p id="slip-lead"></p>
           <p id="under-lead"></p>
           <p class="note" id="slip-summary"></p>
           <div class="scroll" id="slip-over-scroll" tabindex="0" role="region" aria-label="Locks and slides by corner"><table class="data slip-table" id="slip-over"></table></div>
           <h3 id="slip-title"></h3>
           <div class="scroll" id="slip-laps-scroll" tabindex="0" role="region" aria-label="Locks and slides on each lap"><table class="data slip-table" id="slip-laps"></table></div>
-          <p class="note" id="slip-note"></p>
         </div>
         <div id="shifts">
           <h3 id="shift-title">Downshifts</h3>
@@ -332,11 +350,10 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
         <div id="consist-body">
           <p id="consist-lead"></p>
           <div class="scroll" tabindex="0" role="region" aria-label="Consistency by segment"><table class="data" id="consist-segments"></table></div>
-          <p class="note">Typical is the middle (median) time. Typical loss is typical minus best. Spread is the standard deviation: smaller is steadier.</p>
           <div id="consist-corners-wrap">
-            <h3>Spread at each corner</h3>
+            <h3><button type="button" class="term" data-def="spread" aria-expanded="false">Spread</button> at each corner</h3>
             <div class="scroll" tabindex="0" role="region" aria-label="Consistency by corner"><table class="data" id="consist-corners"></table></div>
-            <p class="note">Standard deviation between laps. * means the value was found on fewer laps than were measured. — means fewer than three.</p>
+            <p class="note">* means the value was found on fewer laps than were measured. — means fewer than three.</p>
           </div>
         </div>
       </section>
@@ -344,13 +361,10 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
       <section class="card" id="fuel-card">
         <h2>Fuel and stints</h2>
         <label class="control turn"><span>Session</span><select id="fuel-session"></select></label>
-        <p class="note">Uses every complete lap of the session, ticked or not.</p>
         <p class="note" id="fuel-none" hidden>This file records no fuel use.</p>
         <div id="fuel-chart"></div>
-        <p class="note">Filled dots are pace laps. Hollow circles are laps left out of the pace figures (pit, stop, reset, incident or over 107%). A hollow triangle is a lap off the scale. Lines join the laps of one stint.</p>
         <div class="scroll" tabindex="0" role="region" aria-label="Stints"><table class="data" id="stint-table"></table></div>
-        <p class="note">Trend is how lap time changes per lap over a stint of at least five pace laps. It is the net of fuel burning off, tyres wearing and the driver and track changing, so it isn’t tyre wear by itself.</p>
-        <h3>Race fuel</h3>
+        <h3><button type="button" class="term" data-def="race" aria-expanded="false">Race fuel</button></h3>
         <div class="controls">
           <label class="control"><span>Race length</span><input type="number" id="race-length" min="0" step="any" inputmode="decimal"></label>
           <label class="control"><span>Length unit</span><select id="race-unit"><option value="laps">Laps</option><option value="minutes">Minutes</option></select></label>
@@ -362,40 +376,43 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
       <details class="card" id="definitions">
         <summary>Definitions and caveats</summary>
         <dl>
-          <dt>Corner time and gates</dt><dd>The time between two places that are the same for every lap. The start is the earlier of where the corner’s window begins and 20 m before the reference lap first braked for it, but never before the previous corner’s exit, so no ground is counted twice. The end is the corner’s exit: the point where exit speed is read. The note under the table gives both in metres. A lap can be quickest through a corner and still lose the time on the straight after it with a slow exit, so read it with exit speed. An incomplete lap has a corner time only if it covers both places.</dd>
-          <dt>Entry speed</dt><dd>Speed where the bend begins on the reference lap, the same place for every lap.</dd>
-          <dt>Brake point</dt><dd>Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
-          <dt>Brake board</dt><dd>The brake point counted down to the corner, as on 200, 100 and 50 m boards. Zero is the reference lap’s turn-in, or the start of the bend if no turn-in was found, and is the same for every lap. Negative means braking began after that point. The recording doesn’t hold the positions of the circuit’s real boards, so those can differ by a fixed amount at each corner.</dd>
-          <dt>Brake release</dt><dd>Brake back under 5%.</dd>
-          <dt>Turn-in</dt><dd>Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
-          <dt>Throttle pickup</dt><dd>Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
-          <dt>Full throttle</dt><dd>Throttle first over 95%, held 0.25 s.</dd>
-          <dt>Line B − A</dt><dd>How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position.</dd>
-          <dt>Track edges</dt><dd>The files hold no map of the circuit, so the edges are measured from your own driving: where the middle of the car ran along a painted line, and where the wheels of one side touched a kerb. A kerb contact is corrected by how far it typically differs from the paint where both were measured. Every lap of the track counts, in any car, ticked or not; slides, the pit road and stretches driven backwards or across the track don’t. Gaps of up to 20 m are joined; longer ones are left empty. Position is from GPS, and the edge from one lap usually agrees with the edge from the others to about 0.3 m; that is agreement, not a survey. Sessions imported before this was added need importing again.</dd>
-          <dt>Map colour, time</dt><dd>How fast the gap between A and B is changing, in seconds per 100 m, over about 15 m either side.</dd>
-          <dt>Typical and typical loss</dt><dd>The median segment time over the measured laps, and how far it is from the best of them.</dd>
-          <dt>Spread</dt><dd>Sample standard deviation between laps. Blank under three values.</dd>
-          <dt>Stint</dt><dd>Consecutive laps without a pit visit, reset, gap in lap numbers or added fuel.</dd>
-          <dt>Pace lap</dt><dd>No pit, stop, reset or incident, and within 107% of the session’s best such lap.</dd>
-          <dt>Trend</dt><dd>The median slope between every pair of pace laps in a stint (Theil–Sen).</dd>
-          <dt>Race fuel</dt><dd>Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
-          <dt>Compressed files</dt><dd>.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
-          <dt>Import again</dt><dd>The app keeps what it read from a file, not the file. A session imported by an older version lacks whatever later versions began to read, and is marked “Import again” until its file is imported once more. Ticked laps, names, the reference lap and laps A and B stay as they are. A file that holds less of the recording than the stored copy doesn’t replace it. A session that is up to date but has no such data came from a file without it.</dd>
-          <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
-          <dt>Corner detection through a slide</dt><dd>Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
-          <dt>Downshift</dt><dd>A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
-          <dt>Cornering at a downshift</dt><dd>The lateral g the car measured at the moment of the shift, either way. A lap without G-force readings shows none and is never flagged or counted as clean.</dd>
-          <dt>Turning and braking downshift</dt><dd>Turning means that reading is at least 50% of the 95th percentile reached in bends on the complete laps of this track and car; braking means over 5% brake. It is a sign of risk at the moment of the shift, not proof of what caused a spin.</dd>
-          <dt>More than two laps</dt><dd>Up to three more laps can be added to the traces as C, D and E, dashed, each keeping its letter while it stays. Deltas and line offsets are then each lap against A. Quickest 5 adds the three quickest ticked laps that aren’t A or B. The coloured map, the tables, the brake ticks and the G-G figures stay with A and B.</dd>
-          <dt>G-forces</dt><dd>The car’s own accelerometer readings, smoothed by a centred 0.15 s average: lateral (+ to the left) and longitudinal (+ speeding up). Gravity is in them, so slopes and banking count. They are never estimated: a lap without them shows nothing.</dd>
-          <dt>Grip limit</dt><dd>Not the tyre’s true limit, only what this car has shown on this track: by speed, the 98th percentile of lateral g and of braking g over all complete laps, ticked or not, leaving out kerbs, running off, slides, the pits, incidents and speeds under 40 km/h. It never falls as speed rises, because a speed with few quick corners shows only what was asked for. Braking includes aerodynamic drag.</dd>
-          <dt>Grip used</dt><dd>Lateral and braking g as shares of the limit at that speed, combined as the root of the sum of squares. Off the brakes only the lateral share counts, as the engine limits how hard the car can speed up. The trace and averages count only braking (over 5%) or cornering at 30% of the limit or more. In the corner tables it is the average from the brake onset (or turn-in) to throttle pickup (or minimum speed). Over 100% happens: the limit is a high percentile, not the maximum. It isn’t a slide by itself: it means more G than this car has usually shown at that speed, and locks, wheelspin and slides are found separately, from the wheel speeds. Peak lateral g is the highest reading, kerbs and bumps included, so it can pass the limit. More grip used doesn’t always mean a quicker corner.</dd>
-          <dt>Locking</dt><dd>With the brake over 5%, a wheel turning more than 15% slower than the car is rolling at that wheel; over 50% slower it has nearly stopped turning. In a bend the inside wheels have less far to go and the outside ones further, so each wheel is compared with the car’s forward speed less, or plus, its turning rate times 0.75 m, half a typical track width. Front and rear are counted apart.</dd>
-          <dt>Wheelspin</dt><dd>With the throttle over 20% and the brake at 5% or less, a wheel turning more than 10% faster than the car is rolling there, after the same correction.</dd>
-          <dt>Slide</dt><dd>The car pointing more than 8° away from the way its rear axle (taken as 1.2 m behind the middle) is travelling, at 40 km/h or more. From 90° it is called spun. The direction of a slide is not detected.</dd>
-          <dt>Understeer</dt><dd>More steering than this car usually needs at that speed for its best cornering, without more cornering: over 1.25 times that steering, for 0.2 s or more, with the lateral g between 60% and 100% of what it usually reaches. “Usual” is learned from every complete lap of this track and car, in 20 km/h speed bands, so it is relative to how the car was driven here: a car that understeers everywhere can look normal. It is left out while a front wheel is locking, which also pushes the car wide and is marked as a lock, and on kerbs, off the track, under 40 km/h and in slides (the tail more than 8° out or 2° in). Where it can’t be learned, for want of laps with enough different amounts of steering, or a lap has no steering or G-force data, it is shown as unknown, which is not the same as none.</dd>
-          <dt>Locks, wheelspin, slides and understeer</dt><dd>Each lock, wheelspin or slide lasts 0.1 s or more; gaps of up to 0.1 s are joined, for understeer too. Nothing is counted off the track, in the pits, or on ground driven again after a reset. Locks and wheelspin need 30 km/h or more and are left out while the car is over 20° sideways, as wheel speeds mean nothing in a spin. The thresholds are fixed judgement values, the same for every car, not measured limits of its tyres. An event belongs to the lap it starts in and to the first corner whose exit comes after it starts. A recording without the wheel speeds shows none, which is not the same as none happening.</dd>
-          <dt>Flags</dt><dd>Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap.</dd>
+          <dt id="d-corner-time">Corner time and gates</dt><dd id="dd-corner-time"><span class="short">The time between two places that are the same for every lap: from before the braking to the corner’s exit.</span> The start is the earlier of where the corner’s window begins and 20 m before the reference lap first braked for it, but never before the previous corner’s exit, so no ground is counted twice. The end is the corner’s exit: the point where exit speed is read. The note under the table gives both in metres. A lap can be quickest through a corner and still lose the time on the straight after it with a slow exit, so read it with exit speed. An incomplete lap has a corner time only if it covers both places.</dd>
+          <dt id="d-entry">Entry speed</dt><dd id="dd-entry">Speed where the bend begins on the reference lap, the same place for every lap.</dd>
+          <dt id="d-brake-point">Brake point</dt><dd id="dd-brake-point">Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
+          <dt id="d-board">Brake board</dt><dd id="dd-board"><span class="short">Metres left to the corner when the brakes went on, as on 200, 100 and 50 m boards, so a smaller number means later braking.</span> Zero is the reference lap’s turn-in, or the start of the bend if no turn-in was found, and is the same for every lap. Negative means braking began after that point. The recording doesn’t hold the positions of the circuit’s real boards, so those can differ by a fixed amount at each corner.</dd>
+          <dt id="d-release">Brake release</dt><dd id="dd-release">Brake back under 5%.</dd>
+          <dt id="d-turn-in">Turn-in</dt><dd id="dd-turn-in">Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
+          <dt id="d-pickup">Throttle pickup</dt><dd id="dd-pickup">Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
+          <dt id="d-full">Full throttle</dt><dd id="dd-full">Throttle first over 95%, held 0.25 s.</dd>
+          <dt id="d-line">Line B − A</dt><dd id="dd-line">How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position.</dd>
+          <dt id="d-edges">Track edges</dt><dd id="dd-edges">The files hold no map of the circuit, so the edges are measured from your own driving: where the middle of the car ran along a painted line, and where the wheels of one side touched a kerb. A kerb contact is corrected by how far it typically differs from the paint where both were measured. Every lap of the track counts, in any car, ticked or not; slides, the pit road and stretches driven backwards or across the track don’t. Gaps of up to 20 m are joined; longer ones are left empty. Position is from GPS, and the edge from one lap usually agrees with the edge from the others to about 0.3 m; that is agreement, not a survey. Sessions imported before this was added need importing again.</dd>
+          <dt id="d-map-colour">Map colour</dt><dd id="dd-map-colour"><span class="short">Paints the track map by time, speed or pedals. For time, it shows how fast the gap between A and B is changing, in seconds per 100 m.</span> The time colouring looks about 15 m either side.</dd>
+          <dt id="d-gap">B − A</dt><dd id="dd-gap">Negative (tinted as good) means lap B was faster. Rows in the zoomed part of the traces are highlighted.</dd>
+          <dt id="d-typical">Typical and typical loss</dt><dd id="dd-typical">Typical is the middle (median) time over the measured laps. Typical loss is typical minus best.</dd>
+          <dt id="d-spread">Spread</dt><dd id="dd-spread">The sample standard deviation between laps: smaller is steadier. Blank under three values.</dd>
+          <dt id="d-stint">Stint</dt><dd id="dd-stint"><span class="short">Consecutive laps without a pit visit, reset, gap in lap numbers or added fuel.</span> These figures use every complete lap of the session, ticked or not.</dd>
+          <dt id="d-pace">Pace lap</dt><dd id="dd-pace"><span class="short">No pit, stop, reset or incident, and within 107% of the session’s best such lap. On the chart, filled dots are pace laps and hollow circles are laps left out.</span> A hollow triangle is a lap off the scale. Lines join the laps of one stint. The chart uses every complete lap of the session, ticked or not.</dd>
+          <dt id="d-trend">Trend</dt><dd id="dd-trend"><span class="short">How lap time changes per lap over a stint of at least five pace laps: the median slope between every pair of them (Theil–Sen).</span> It is the net of fuel burning off, tyres wearing and the driver and track changing, so it isn’t tyre wear by itself.</dd>
+          <dt id="d-race">Race fuel</dt><dd id="dd-race">Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
+          <dt id="d-compressed">Compressed files</dt><dd id="dd-compressed">.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
+          <dt id="d-import">Import again</dt><dd id="dd-import">The app keeps what it read from a file, not the file. A session imported by an older version lacks whatever later versions began to read, and is marked “Import again” until its file is imported once more. Ticked laps, names, the reference lap and laps A and B stay as they are. A file that holds less of the recording than the stored copy doesn’t replace it. A session that is up to date but has no such data came from a file without it.</dd>
+          <dt id="d-incomplete">Incomplete lap</dt><dd id="dd-incomplete"><span class="short">An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow. It can be lap A or B only and has no lap time.</span> It covers at least a tenth of the track, with pit road and standing still trimmed from its ends. A segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
+          <dt id="d-slide-detect">Corner detection through a slide</dt><dd id="dd-slide-detect">Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
+          <dt id="d-downshift">Downshift</dt><dd id="dd-downshift">A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
+          <dt id="d-shift-g">Cornering at a downshift</dt><dd id="dd-shift-g">The lateral g the car measured at the moment of the shift, either way. A lap without G-force readings shows none and is never flagged or counted as clean.</dd>
+          <dt id="d-shift-risk">Turning and braking downshift</dt><dd id="dd-shift-risk"><span class="short">A downshift with the brake over 5% while cornering at half or more of what these laps reach in bends. It is a sign of risk, not proof of what caused a spin.</span> Turning means the lateral g at the shift is at least 50% of the 95th percentile reached in bends on the complete laps of this track and car.</dd>
+          <dt id="d-shift-incident">Incident after a downshift</dt><dd id="dd-shift-incident">Yes means an incident was recorded between the shift and 150 m past the corner exit.</dd>
+          <dt id="d-multi">More than two laps</dt><dd id="dd-multi"><span class="short">Up to three more laps can be added to the traces as C, D and E, dashed, each keeping its letter while it stays.</span> Deltas and line offsets are then each lap against A. Quickest 5 adds the three quickest ticked laps that aren’t A or B. The coloured map, the tables, the brake ticks and the G-G figures stay with A and B.</dd>
+          <dt id="d-g">G-forces</dt><dd id="dd-g"><span class="short">The car’s own accelerometer readings: lateral (+ to the left) and longitudinal (+ speeding up).</span> They are smoothed by a centred 0.15 s average. Gravity is in them, so slopes and banking count. They are never estimated: a lap without them shows nothing.</dd>
+          <dt id="d-grip-limit">Grip limit</dt><dd id="dd-grip-limit"><span class="short">Not the tyre’s true limit, only what this car has shown on this track, speed by speed.</span> It is the 98th percentile of lateral g and of braking g over all complete laps, ticked or not, leaving out kerbs, running off, slides, the pits, incidents and speeds under 40 km/h. It never falls as speed rises, because a speed with few quick corners shows only what was asked for. Braking includes aerodynamic drag.</dd>
+          <dt id="d-grip-used">Grip used</dt><dd id="dd-grip-used"><span class="short">Cornering and braking g as a share of what this car has shown at that speed. Over 100% happens and isn’t a slide by itself.</span> Lateral and braking g are each taken as shares of the limit and combined as the root of the sum of squares. Off the brakes only the lateral share counts, as the engine limits how hard the car can speed up. The trace and averages count only braking (over 5%) or cornering at 30% of the limit or more. In the corner tables it is the average from the brake onset (or turn-in) to throttle pickup (or minimum speed). Over 100% happens because the limit is a high percentile, not the maximum: it means more G than this car has usually shown at that speed, and locks, wheelspin and slides are found separately, from the wheel speeds. More grip used doesn’t always mean a quicker corner.</dd>
+          <dt id="d-peak">Peak lateral g</dt><dd id="dd-peak">The highest lateral g reading in the corner, kerbs and bumps included, so it can pass the grip limit.</dd>
+          <dt id="d-locking">Locking</dt><dd id="dd-locking"><span class="short">With the brake over 5%, a wheel turning more than 15% slower than the car is rolling at that wheel.</span> Over 50% slower it has nearly stopped turning. In a bend the inside wheels have less far to go and the outside ones further, so each wheel is compared with the car’s forward speed less, or plus, its turning rate times 0.75 m, half a typical track width. Front and rear are counted apart.</dd>
+          <dt id="d-spin">Wheelspin</dt><dd id="dd-spin">With the throttle over 20% and the brake at 5% or less, a wheel turning more than 10% faster than the car is rolling at that wheel, allowing for the inside wheels having less far to go in a bend.</dd>
+          <dt id="d-slide">Slide</dt><dd id="dd-slide">The car pointing more than 8° away from the way its rear axle (taken as 1.2 m behind the middle) is travelling, at 40 km/h or more. From 90° it is called spun. The direction of a slide is not detected.</dd>
+          <dt id="d-under">Understeer</dt><dd id="dd-under"><span class="short">More steering than this car usually needs at that speed for its best cornering, without more cornering. It is judged against how the car was driven here.</span> It is over 1.25 times that steering, for 0.2 s or more, with the lateral g between 60% and 100% of what it usually reaches. “Usual” is learned from every complete lap of this track and car, in 20 km/h speed bands, so a car that understeers everywhere can look normal. It is left out while a front wheel is locking, which also pushes the car wide and is marked as a lock, and on kerbs, off the track, under 40 km/h and in slides (the tail more than 8° out or 2° in). Where it can’t be learned, for want of laps with enough different amounts of steering, or a lap has no steering or G-force data, it is shown as unknown, which is not the same as none.</dd>
+          <dt id="d-events">Locks, wheelspin, slides and understeer</dt><dd id="dd-events"><span class="short">Where a wheel locked or spun, or the car slid or understeered. The tables count every complete lap, ticked or not.</span> A cell gives the laps it happened on, then the wheel that did it longest, where one did, and the time in all. For one lap, understeer’s percentage is the most extra steering. An event belongs to the lap it starts in and to the first corner whose exit comes after it starts. Each lock, wheelspin or slide lasts 0.1 s or more; gaps of up to 0.1 s are joined, for understeer too. Nothing is counted off the track, in the pits, or on ground driven again after a reset. Locks and wheelspin need 30 km/h or more and are left out while the car is over 20° sideways, as wheel speeds mean nothing in a spin. The thresholds are fixed judgement values, the same for every car, not measured limits of its tyres. A recording without the wheel speeds shows none, which is not the same as none happening.</dd>
+          <dt id="d-flags">Flags</dt><dd id="dd-flags">Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap.</dd>
         </dl>
         <p id="def-conditions"></p>
         <p id="def-laps"></p>
@@ -3180,6 +3197,107 @@ SOFTWARE.*/
 })();
 </script>
 <script>
+/* Definitions where the words are. A term is anything with data-def="name"; what it says is read from the Definitions card
+ * (dt#d-name, dd#dd-name, of which span.short is the first part), so there is one text to keep. One popover serves them all. */
+(function () {
+  'use strict';
+  const HOVER = 400, GRACE = 250;
+  const make = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text) e.textContent = text; return e; };
+  const pop = make('div', 'pop');
+  pop.id = 'pop'; pop.hidden = true;
+  pop.setAttribute('role', 'dialog'); pop.setAttribute('aria-labelledby', 'pop-title');
+  /* the term it is open for, and whether a tap, click or key put it there, rather than the pointer passing */
+  let at = null, pinned = false, wait = 0, leaving = 0, frame = 0, down = null;
+  const termOf = (node) => (node && node.closest ? node.closest('[data-def]') : null);
+  const shown = (el) => el.isConnected && el.getClientRects().length > 0;
+  const watch = new MutationObserver(() => { if (at && !shown(at)) close(); });
+
+  function place() {
+    if (!at) return;
+    const r = (at.querySelector('text') || at).getBoundingClientRect(), vw = document.documentElement.clientWidth, vh = window.innerHeight;
+    if (r.bottom < 0 || r.top > vh || r.right < 0 || r.left > vw) return close();
+    pop.style.maxHeight = 'none';
+    const w = pop.offsetWidth, h = pop.offsetHeight, below = vh - r.bottom - 14, above = r.top - 14;
+    const under = h <= below || below >= above, room = Math.max(80, Math.min(360, under ? below : above));
+    pop.style.maxHeight = room + 'px';
+    pop.style.left = Math.max(8, Math.min(vw - w - 8, r.left)) + 'px';
+    pop.style.top = Math.max(8, under ? r.bottom + 6 : r.top - 6 - Math.min(h, room)) + 'px';
+  }
+
+  function open(el, pin) {
+    const name = el.getAttribute('data-def'), dt = document.getElementById('d-' + name), dd = document.getElementById('dd-' + name);
+    close();
+    if (!dt || !dd || !shown(el)) return;
+    at = el; pinned = pin;
+    const short = dd.querySelector('.short'), first = (short || dd).textContent.trim(), rest = short ? dd.textContent.trim().slice(first.length).trim() : '';
+    const title = make('b', 'pop-title', dt.textContent);
+    title.id = 'pop-title';
+    pop.replaceChildren(title, make('p', null, first));
+    if (rest) {
+      const more = make('button', 'pop-more', 'More');
+      more.type = 'button';
+      more.onclick = (ev) => { pinned = true; more.replaceWith(make('p', null, rest)); place(); if (!ev.detail) pop.focus(); };
+      pop.append(more);
+    }
+    pop.tabIndex = -1;
+    /* an open dialog is above everything outside it */
+    (el.closest('dialog') || document.body).append(pop);
+    pop.hidden = false; pop.scrollTop = 0;
+    el.setAttribute('aria-expanded', 'true'); el.setAttribute('aria-controls', 'pop');
+    watch.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ['hidden', 'open'] });
+    place();
+  }
+
+  function close(refocus) {
+    clearTimeout(wait); clearTimeout(leaving);
+    if (!at) return;
+    const el = at;
+    at = null; pop.hidden = true; watch.disconnect();
+    el.setAttribute('aria-expanded', 'false'); el.removeAttribute('aria-controls');
+    if (refocus && el.isConnected) el.focus({ preventScroll: true });
+  }
+
+  /* first of all, so that a term never also does what lies under it */
+  window.addEventListener('click', (ev) => {
+    const el = termOf(ev.target);
+    if (!el) return;
+    ev.preventDefault(); ev.stopPropagation();
+    clearTimeout(wait);
+    if (at !== el) open(el, true); else if (pinned) close(); else pinned = true;
+  }, true);
+  window.addEventListener('keydown', (ev) => {
+    const el = termOf(ev.target);
+    if (ev.key === 'Escape' && at) { ev.preventDefault(); ev.stopPropagation(); return close(el === at || pop.contains(ev.target)); }
+    /* a button does this by itself; a term drawn in a chart doesn't */
+    if (el && el.tagName !== 'BUTTON' && (ev.key === 'Enter' || ev.key === ' ')) { ev.preventDefault(); ev.stopPropagation(); if (at === el && pinned) close(); else open(el, true); return; }
+    if (ev.key !== 'Tab' || !at) return;
+    if (ev.target === at && !ev.shiftKey && pop.querySelector('button')) { ev.preventDefault(); pop.querySelector('button').focus(); } else if (pop.contains(ev.target)) { ev.preventDefault(); close(true); }
+  }, true);
+  /* a tap or click elsewhere closes it; a swipe that scrolls ends in pointercancel, and leaves it */
+  window.addEventListener('pointerdown', (ev) => { down = { x: ev.clientX, y: ev.clientY, target: ev.target }; }, true);
+  window.addEventListener('pointerup', (ev) => {
+    if (at && down && Math.hypot(ev.clientX - down.x, ev.clientY - down.y) < 10 && !pop.contains(down.target) && termOf(down.target) !== at) close();
+  }, true);
+  window.addEventListener('pointerover', (ev) => {
+    if (ev.pointerType !== 'mouse') return;
+    const el = termOf(ev.target);
+    if (pop.contains(ev.target) || (el && el === at)) return clearTimeout(leaving);
+    if (el && !(at && pinned)) { clearTimeout(wait); wait = setTimeout(() => open(el, false), HOVER); }
+  });
+  window.addEventListener('pointerout', (ev) => {
+    if (ev.pointerType !== 'mouse') return;
+    const to = ev.relatedTarget, el = termOf(ev.target);
+    if (el && termOf(to) !== el) clearTimeout(wait);
+    if (at && !pinned && (el === at || pop.contains(ev.target)) && termOf(to) !== at && !pop.contains(to)) { clearTimeout(leaving); leaving = setTimeout(close, GRACE); }
+  });
+  const follow = (ev) => { if (at && ev.target !== pop) { cancelAnimationFrame(frame); frame = requestAnimationFrame(place); } };
+  window.addEventListener('scroll', follow, { capture: true, passive: true });
+  window.addEventListener('resize', follow, { passive: true });
+
+  window.Tips = { close };
+})();
+</script>
+<script>
 /* Page behaviour. Everything that comes from a file is put on the page with textContent only. */
 (function () {
   'use strict';
@@ -3201,6 +3319,21 @@ SOFTWARE.*/
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null, consist: null, fuel: null };
   const preps = new WeakMap(), cache = {};
   let model = null;
+
+  /* a word that explains itself: see tips.js. The name is that of its entry in the Definitions card */
+  const term = (name, text) => (name ? h('button', { type: 'button', class: 'term', 'data-def': name, 'aria-expanded': 'false', text }) : text);
+  const headCell = (name, text, attrs) => h('th', Object.assign({ scope: 'col' }, attrs), term(name, text));
+  /* the same in a chart: the text already placed at x, its dotted rule and a taller thing to hit */
+  function svgTerm(text, name) {
+    const node = text.node(), g = document.createElementNS('http://www.w3.org/2000/svg', 'g');
+    node.parentNode.insertBefore(g, node); g.append(node);
+    const x = +node.getAttribute('x') || 0, y = +node.getAttribute('y') || 0, w = node.getComputedTextLength();
+    const sel = d3.select(g).attr('class', 'term').attr('data-def', name).attr('role', 'button').attr('tabindex', 0).attr('aria-expanded', 'false');
+    sel.insert('rect', 'text').attr('class', 'term-hit').attr('x', x - 4).attr('y', y - 21).attr('width', w + 8).attr('height', 30);
+    sel.append('line').attr('class', 'term-rule').attr('x1', x).attr('x2', x + w).attr('y1', y + 3).attr('y2', y + 3);
+    return g;
+  }
+  const inTerm = (ev) => !!(ev.target.closest && ev.target.closest('[data-def]'));
 
   /* ---------- formatting ---------- */
   const lapTime = (s) => { const ms = Math.round(s * 1000); return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0'); };
@@ -3392,7 +3525,10 @@ SOFTWARE.*/
     return who + ' locking, ' + pct + '% slow' + (e.worst < A.SLIP.stopped ? ', nearly stopped turning' : '');
   }
   const noSlip = (l) => (stale(l.session) ? 'import this session again to see locks and slides.' : 'this recording has no wheel speed data, so locks and slides can’t be marked.');
-  const slipKey = (kind, text) => h('span', { class: 'slip-item' }, swatch(SLIPS[kind][1]), h('span', { class: 'slip-letter-key', text: SLIPS[kind][0] }), ' ' + (text || SLIPS[kind][2].toLowerCase()));
+  const SLIP_DEFS = { 'front lock': 'locking', 'rear lock': 'locking', spin: 'spin', slide: 'slide', understeer: 'under' };
+  /* the whole key is the button: one inside it could only wrap on its own, which would widen the headings */
+  const slipKey = (kind, text) => h('button', { type: 'button', class: 'term slip-item', 'data-def': SLIP_DEFS[kind], 'aria-expanded': 'false' },
+    swatch(SLIPS[kind][1]), h('span', { class: 'slip-letter-key', text: SLIPS[kind][0] }), ' ' + (text || SLIPS[kind][2].toLowerCase()));
   const slipLegend = (unknown) => A.SLIP_KINDS.map((k) => slipKey(k, k === 'understeer' && unknown ? 'understeer (unknown here)' : null));
   /* the events at a distance, give or take `near` metres, one line per lap. sets carry .slip */
   function slipsAt(sets, d, near) {
@@ -3597,7 +3733,7 @@ SOFTWARE.*/
   function incompleteNote(s) {
     const list = model.partials.filter((l) => l.session === s);
     if (!list.length) return null;
-    return h('div', { class: 'muted small partials', text: 'Incomplete laps: ' + list.map((l) => 'lap ' + l.lap.key + ' (' + coverage(l) + ')').join(', ') + '. Choose them as lap A or B under Lap traces.' });
+    return h('div', { class: 'muted small partials' }, term('incomplete', 'Incomplete laps'), ': ' + list.map((l) => 'lap ' + l.lap.key + ' (' + coverage(l) + ')').join(', ') + '. Choose them as lap A or B under Lap traces.');
   }
 
   /* ---------- navigator: every imported session, by track then car or the other way round ---------- */
@@ -3659,7 +3795,7 @@ SOFTWARE.*/
     setTimeout(() => node.classList.remove('flash'), 1600);
   }
 
-  function resetView() { view.a = view.b = view.turn = view.at = view.range = view.consist = view.fuel = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
+  function resetView() { view.locked = false; view.a = view.b = view.turn = view.at = view.range = view.consist = view.fuel = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
   function tickLap(l, on) {
     const o = prefs.overrides[l.session.id] || (prefs.overrides[l.session.id] = {});
     o[l.lap.key] = on;
@@ -3706,7 +3842,7 @@ SOFTWARE.*/
     return [0, L];
   }
   function setZoom(z, range) {
-    view.zoom = z; view.range = range || null; view.at = null;
+    view.zoom = z; view.range = range || null; if (!view.locked) view.at = null;
     renderTraceControls();
     drawTraces();
     if (model.result) renderPair();
@@ -4007,6 +4143,9 @@ SOFTWARE.*/
   }
 
   let hideCross = null, touched = false;
+  /* a held reading stays on screen as the page scrolls. One listener for good; each drawing of the traces says where its box goes */
+  let placeHeld = null, dropHeld = null, heldFrame = 0;
+  const follow = () => { if (!placeHeld) return; cancelAnimationFrame(heldFrame); heldFrame = requestAnimationFrame(() => { if (placeHeld) placeHeld(); }); };
   function drawTraces() {
     const el = $('traces');
     if (!model || !(model.result || model.bare)) return;
@@ -4021,6 +4160,9 @@ SOFTWARE.*/
     let i0 = Math.max(0, Math.floor(x0)); const i1 = Math.min(d.length - 1, x1 >= L ? d.length - 1 : Math.floor(x1));
     if (i0 >= i1) i0 = Math.max(0, i1 - 1);
     const zoomed = view.zoom !== 'all';
+    /* a lock holds one place on one track and car */
+    if (view.locked && (view.lockGroup !== prefs.group || view.at === null || view.at < i0 || view.at > i1)) view.locked = false;
+    placeHeld = null;
 
     const full = el.clientWidth || 320;
     const wide = full >= 760;
@@ -4139,7 +4281,7 @@ SOFTWARE.*/
     const holder = d3.select(el).append('div').style('position', 'relative').style('width', W + 'px');
     const svg = holder.append('svg').attr('class', 'sf-svg sf-plot').attr('width', W).attr('role', 'group').attr('tabindex', 0)
       .attr('aria-label', 'Time delta, speed, throttle, brake' + (showing('gear') && P.grid.gearStep && Q.grid.gearStep ? ', gear' : '') + (showing('steer') ? ', steering' : '') + (showing('g') && gs.some(Boolean) ? ', g-forces' : '')
-        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (slipOn ? ', locks and slides' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, plus and minus zoom, 0 resets.');
+        + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (slipOn ? ', locks and slides' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, L or Enter locks it, Escape lets go, plus and minus zoom, 0 resets.');
     svg.append('defs').append('clipPath').attr('id', 'clip').append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', 2000);
 
     /* corner labels, in as many rows as needed */
@@ -4195,16 +4337,16 @@ SOFTWARE.*/
     const top1 = (series, least) => Math.max(least, d3.max(series.flatMap((v) => v[0]), Math.abs) || 0) * 1.08;
     if (showing('g') && gs.some(Boolean)) {
       const lat = gSeries('lat'), lon = gSeries('lon'), a = top1(lat, 1), b = top1(lon, 1);
-      panels.push({ title: 'Lateral G, + = left', h: 90, zero: true, ticks: 3, dom: [-a, a], series: lat });
-      panels.push({ title: 'Longitudinal G, + = speeding up', h: 90, zero: true, ticks: 3, dom: [-b, b], series: lon });
+      panels.push({ def: 'g', title: 'Lateral G, + = left', h: 90, zero: true, ticks: 3, dom: [-a, a], series: lat });
+      panels.push({ def: 'g', title: 'Longitudinal G, + = speeding up', h: 90, zero: true, ticks: 3, dom: [-b, b], series: lon });
     }
     if (showing('grip') && gs.some((g) => g && g.shown)) {
       const series = gSeries('shown');
-      panels.push({ title: 'Grip used (%)', h: 80, ticks: 3, dom: [0, top1(series, 105)], limit: 100, series });
+      panels.push({ def: 'grip-used', title: 'Grip used (%)', h: 80, ticks: 3, dom: [0, top1(series, 105)], limit: 100, series });
     }
     if (showing('line') && offset) {
       const series = extra ? per((s) => (s.off ? idx.map((i) => s.off[i]) : []), 1) : [[idx.map((i) => offset[i]), 'var(--fg)']], max = top1(series, 1);
-      panels.push({ title: extra ? 'Line against A (m), + = further left' : 'Line B − A (m), + = B further left', h: 80, dom: [-max, max], zero: true, ticks: 3, series });
+      panels.push({ def: 'line', title: extra ? 'Line against A (m), + = further left' : 'Line B − A (m), + = B further left', h: 80, dom: [-max, max], zero: true, ticks: 3, series });
     }
     let top = head;
     for (const p of panels) {
@@ -4215,7 +4357,8 @@ SOFTWARE.*/
         if (p.key === 'speed') p.dom = pad(d3.extent(all), 0.06);
         else { const max = Math.max(10, d3.max(all, Math.abs) || 0) * 1.08; p.dom = [-max, max]; }
       }
-      svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      const title = svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      if (p.def) svgTerm(title, p.def);
       const y = d3.scaleLinear(p.dom, [top + 20 + p.h, top + 20]);
       for (const v of p.tickValues || y.ticks(p.ticks)) {
         svg.append('line').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v)).attr('class', 'grid');
@@ -4245,15 +4388,75 @@ SOFTWARE.*/
     let gg = null;
     const brush = svg.append('rect').attr('class', 'brush').attr('y', head).attr('height', top - 8 - head).style('display', 'none');
     const cross = svg.append('line').attr('y1', head).attr('y2', top - 8).attr('class', 'cross').style('display', 'none');
+    const pin = svg.append('path').attr('class', 'cross-pin').style('display', 'none');
     /* narrow screens: a strip of one height that stays above the traces; otherwise a box beside the crosshair */
     const rowsPerLap = narrow || extra;
     const tip = holder.insert('div', narrow ? 'svg' : null).attr('class', narrow ? 'sf-tip sf-strip' : 'sf-tip');
     /* until then the strip's room holds only the hint, and stays where it is in the page */
+    /* the reading goes in `body`; the button beside it is one node for good, so it keeps the focus */
+    let body = null;
+    const lockButton = h('button', { type: 'button', class: 'lock-button', 'aria-pressed': 'false', text: 'Lock', onclick: () => { setLock(!view.locked); if (!view.locked && !narrow && !touched) hide(); } });
     const idle = () => { if (narrow) tip.classed('idle', true).text('Touch a trace to read the laps'); else tip.style('display', 'none'); };
     if (narrow) tip.style('height', (sets.length + 2 + (slipOn ? sets.length : 0)) * 16 + 10 + 'px');
     idle();
-    let current = null;
-    const hide = () => { current = null; view.at = null; cross.style('display', 'none'); idle(); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
+    let current = null, tipY = head + 180;
+    const hide = () => { current = null; view.at = null; setLock(false); cross.style('display', 'none'); idle(); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
+    /* where the box of the reading goes. Wide: beside the crosshair and inside the part of the plot in the window; held, inside the
+     * part of the whole card in the window, moving aside for the G-G diagram below. Narrow: held, at the top of the window */
+    const spacer = h('div', { class: 'sf-spacer' });
+    if (narrow) holder.node().insertBefore(spacer, tip.node());
+    /* back to its own place, with none of the marks of being held */
+    const unplace = () => {
+      const node = tip.node();
+      spacer.style.display = 'none';
+      node.classList.remove('held', 'pinned');
+      if (narrow) node.style.top = node.style.left = node.style.width = '';
+      node.style.visibility = '';
+    };
+    const place = () => {
+      const node = tip.node(), card = $('traces-card').getBoundingClientRect(), box = holder.node().getBoundingClientRect(), vh = window.innerHeight;
+      if (narrow) {
+        unplace();
+        if (!view.locked) return;
+        node.classList.add('held');
+        /* its own place is the top of the plot's column. It stays there while that is in the window, or the card starts below the
+         * top; otherwise it is pinned, for as long as the card is, and a space of its size keeps everything else where it was */
+        const th = node.offsetHeight;
+        if (box.top >= 0 && (box.top + th <= vh || card.top > 0)) return;
+        spacer.style.height = th + 'px'; spacer.style.display = 'block';
+        node.classList.add('pinned');
+        node.style.left = box.left + 'px'; node.style.width = box.width + 'px';
+        const least = parseFloat(getComputedStyle(node).top) || 0, last = card.bottom - th;
+        if (last < least) node.style.top = last + 'px';
+        if (card.bottom <= 0 || card.top >= vh) node.style.visibility = 'hidden';
+        return;
+      }
+      node.classList.toggle('held', view.locked);
+      node.style.visibility = '';
+      const w = node.offsetWidth, th = node.offsetHeight, px = x(d[current]);
+      let left = px + 14;
+      if (left + w > W) left = px - 14 - w;
+      left = Math.max(0, Math.min(W - w, left));
+      let y = tipY - th - 24;
+      if (y < 0) y = tipY + 28;
+      const from = view.locked ? card.top : box.top, to = view.locked ? card.bottom : box.top + H;
+      const low = Math.max(0, from, view.locked ? -Infinity : box.top) - box.top, high = Math.min(vh, to) - box.top - th;
+      if (view.locked && (card.bottom <= 0 || card.top >= vh || high < low)) node.style.visibility = 'hidden';
+      y = Math.max(low, Math.min(Math.max(low, high), y));
+      if (view.locked && y + th > H) left = W - w;
+      tip.style('left', left + 'px').style('top', y + 'px');
+    };
+    function setLock(on) {
+      if (on && current === null) return;
+      view.locked = on;
+      view.lockGroup = prefs.group;
+      lockButton.textContent = on ? 'Unlock' : 'Lock';
+      lockButton.setAttribute('aria-pressed', String(on));
+      cross.classed('locked', on);
+      if (on) { const px = x(d[current]); pin.attr('d', 'M' + (px - 6) + ' ' + (head - 9) + 'h12l-6 9z'); }
+      pin.style('display', on ? null : 'none');
+      if (current !== null) { lockButton.hidden = !(narrow || on || touched); place(); } else unplace();
+    }
     const show = (i, py) => {
       i = Math.max(i0, Math.min(i1, i));
       current = i; view.at = i;
@@ -4262,10 +4465,13 @@ SOFTWARE.*/
       if (known(i)) dot.attr('cx', mx(X[i])).attr('cy', my(Y[i])).style('display', null); else dot.style('display', 'none');
       if (lines) lines.show(i);
       if (gg) gg.show(i);
-      tip.classed('idle', false).style('display', null).text('');
+      tip.classed('idle', false).style('display', null);
+      if (!body || body.parentNode !== tip.node()) { tip.text(''); body = h('div'); tip.node().append(body, lockButton); }
+      body.textContent = '';
+      const say = d3.select(body);
       const lineText = offset && showing('line') ? 'Line B − A ' + (Number.isNaN(offset[i]) ? '—' : signed(offset[i], 1) + ' m') : '';
-      tip.append('div').text(Math.round(d[i]) + ' m' + (extra ? '' : ' · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s') + (narrow && lineText ? ' · ' + lineText : '')));
-      const table = tip.append('table');
+      say.append('div').attr('class', 'sf-first').text(Math.round(d[i]) + ' m' + (extra ? '' : ' · delta ' + (Number.isNaN(delta(i)) ? '—' : signed(delta(i), 2) + ' s') + (narrow && lineText ? ' · ' + (W < 340 ? lineText.replace(' B − A', '') : lineText) : '')));
+      const table = say.append('table');
       const line = (cells, tag) => { const tr = table.append('tr'); cells.forEach((c, j) => tr.append(j === 0 ? 'th' : tag).text(c)); return tr; };
       const events = slipsAt(sets, d[i], Math.max(1, 2 * (x1 - x0) / (W - m.l - m.r)));
       if (rowsPerLap) {
@@ -4280,24 +4486,16 @@ SOFTWARE.*/
           line([name, ...[P, Q].map((q) => (key === 'gearStep' ? gearText(q.grid[key][i]) : num(q.grid[key][i] * scale, dp)))], 'td');
         }
         for (const [name, cells] of gRows(gs, i, showing('g'), showing('grip'))) line([name, ...cells], 'td');
-        if (lineText) tip.append('div').text(lineText);
+        if (lineText) say.append('div').text(lineText);
       }
-      for (const text of events) tip.append('div').attr('class', 'slip-now').text(text);
-      if (narrow) return;
-      const w = tip.node().offsetWidth, th = tip.node().offsetHeight;
-      let left = px + 14;
-      if (left + w > W) left = px - 14 - w;
-      left = Math.max(0, Math.min(W - w, left));
-      let y = py - th - 24;
-      if (y < 0) y = py + 28;
-      /* and inside the part of the plot that is in the window */
-      const top1 = holder.node().getBoundingClientRect().top, low = Math.max(0, -top1), high = Math.max(low, Math.min(H - th, window.innerHeight - top1 - th));
-      tip.style('left', left + 'px').style('top', Math.max(low, Math.min(high, y)) + 'px');
+      for (const text of events) say.append('div').attr('class', 'slip-now').text(text);
+      tipY = py;
+      setLock(view.locked);
     };
     const nearest = (px) => Math.max(0, Math.min(d.length - 1, Math.round(x.invert(Math.max(m.l, Math.min(W - m.r, px))))));
     /* on a phone, lifting a finger, scrolling or tapping elsewhere keeps the reading; a swipe that scrolls the page puts back the one before it */
     let drag = null, before = null;
-    const leave = () => { if (!(narrow && touched)) hide(); };
+    const leave = () => { if (!view.locked && !(narrow && touched)) hide(); };
     const move = (ev) => {
       const [px, py] = d3.pointer(ev, svg.node());
       /* a finger that has gone sideways was reading, not scrolling (a cancelled touch carries no position of its own) */
@@ -4306,35 +4504,58 @@ SOFTWARE.*/
         const a = Math.max(m.l, Math.min(drag, px)), b = Math.min(W - m.r, Math.max(drag, px));
         brush.attr('x', a).attr('width', Math.max(0, b - a)).style('display', null);
       }
-      show(nearest(px), py);
+      if (!view.locked) show(nearest(px), py);
     };
     const zoomTo = (a, b) => {
       a = Math.max(0, Math.round(a)); b = Math.min(L, Math.round(b));
       if (b - a >= 30) { setZoom('range', [a, b]); return true; }
       return false;
     };
+    /* a click without a drag holds the reading there, or lets go of it; the second of a double click puts back what the first found */
+    /* pressed: a drag that zoomed leaves its click to the plot drawn in its place, which saw no press */
+    let dragged = false, pressed = false, found = null;
+    svg.on('click', (ev) => {
+      if (touched || inTerm(ev) || dragged || !pressed) return;
+      pressed = false;
+      const [px, py] = d3.pointer(ev, svg.node());
+      if (ev.detail < 2) {
+        found = { locked: view.locked, at: current };
+        if (view.locked) { setLock(false); show(nearest(px), py); } else { show(nearest(px), py); setLock(true); }
+      } else if (found) {
+        setLock(false);
+        show(found.locked ? found.at : nearest(px), py);
+        setLock(found.locked);
+      }
+    });
     svg.on('pointerdown', (ev) => {
+      if (inTerm(ev)) return;
+      dragged = false;
+      pressed = ev.pointerType !== 'touch' && ev.button === 0;
       touched = ev.pointerType === 'touch';
       before = touched && current !== null ? { i: current, x: ev.clientX } : null;
       move(ev);
       if (ev.pointerType !== 'touch' && ev.button === 0) { drag = d3.pointer(ev, svg.node())[0]; svg.node().setPointerCapture(ev.pointerId); }
-    }).on('pointermove', move)
+    }).on('pointermove', (ev) => { if (!inTerm(ev) || drag !== null) move(ev); })
       .on('pointerup', (ev) => {
         if (drag === null) return;
         const px = d3.pointer(ev, svg.node())[0], a = drag;
         drag = null; brush.style('display', 'none');
-        if (Math.abs(px - a) > 6) zoomTo(x.invert(Math.max(m.l, Math.min(a, px))), x.invert(Math.min(W - m.r, Math.max(a, px))));
+        dragged = Math.abs(px - a) > 6;
+        if (dragged) zoomTo(x.invert(Math.max(m.l, Math.min(a, px))), x.invert(Math.min(W - m.r, Math.max(a, px))));
       })
       .on('dblclick', () => { if (view.zoom !== 'all') setZoom('all'); })
       .on('pointerleave', (ev) => { if (ev.pointerType === 'mouse' && drag === null) leave(); })
       .on('pointercancel', (ev) => {
         drag = null; brush.style('display', 'none');
+        if (view.locked) return;
         if (!(narrow && ev.pointerType === 'touch')) return hide();
         if (before) show(before.i, head + 180);
       })
       .on('blur', () => leave())
       .on('keydown', (ev) => {
+        if (inTerm(ev)) return;
         touched = false;
+        if (ev.key === 'l' || ev.key === 'L' || ev.key === 'Enter') { ev.preventDefault(); return setLock(!view.locked); }
         if (ev.key === 'Escape') { drag = null; brush.style('display', 'none'); return hide(); }
         if (ev.key === '0') return setZoom('all');
         if (ev.key === '+' || ev.key === '=' || ev.key === '-') {
@@ -4351,22 +4572,27 @@ SOFTWARE.*/
         show(current === null ? i0 : current + by, head + 120);
       });
     hideCross = leave;
-    gg = drawGG(sets, i0, i1, (i) => show(i, head + 180));
+    dropHeld = hide;
+    gg = drawGG(sets, i0, i1, (i) => { if (!view.locked) show(i, head + 180); });
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
+    placeHeld = () => { if (view.locked && current !== null && tip.node().isConnected) place(); };
+    placeHeld();
   }
 
   /* a lane per lap, a row per kind in it: a bar over the distance of each event, never too thin to see. Returns where it ends */
   function drawSlips(svg, sets, { top, x, m, W, turns }) {
     const ROW = 9, LANE = ROW * A.SLIP_KINDS.length;
-    svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text('Locks and slides');
+    svgTerm(svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text('Locks and slides'), 'events');
     let kx = 0, ky = top + 27;
     for (const kind of A.SLIP_KINDS) {
       const g = svg.append('g').attr('class', 'slip-key');
       g.append('rect').attr('y', -8).attr('width', 8).attr('height', 8).style('fill', SLIPS[kind][1]);
-      g.append('text').attr('x', 11).text(SLIPS[kind][0] + ' ' + SLIPS[kind][2].toLowerCase());
-      const w = 11 + g.select('text').node().getComputedTextLength();
+      const label = g.append('text').attr('x', 11).text(SLIPS[kind][0] + ' ' + SLIPS[kind][2].toLowerCase());
+      const w = 11 + label.node().getComputedTextLength();
       if (kx && kx + w > W) { kx = 0; ky += 15; }
       g.attr('transform', 'translate(' + kx + ' ' + ky + ')');
+      /* rows of keys are close: each takes its own row to hit and no more */
+      d3.select(svgTerm(label, SLIP_DEFS[kind])).select('.term-hit').attr('x', 0).attr('y', -11).attr('width', w + 8).attr('height', 15);
       kx += w + 14;
     }
     let y = ky + 8;
@@ -4404,9 +4630,7 @@ SOFTWARE.*/
     const laps = sets.map((s) => s.l), gs = sets.map((s) => s.g), extra = sets.length > 2;
     const box = $('gg'), limits = gripLimits(), on = showing('g') || showing('grip');
     const why = sets.map((s, j) => (gs[j] ? '' : 'Lap ' + LETTERS[s.k] + ': ' + noG(s.l))).filter(Boolean);
-    const over = showing('grip') && limits && gs.some(Boolean) ? 'Over 100% isn’t a slide by itself: it means more G than this car has usually shown at that speed.'
-      + (sets.some((s) => s.slip) ? ' Locks and slides are marked separately.' : '') : [];
-    $('g-note').textContent = !on ? '' : why.concat(gs.some(Boolean) && !limits ? 'There is no grip figure yet: it needs complete laps with G-force data.' : [], over).join(' ');
+    $('g-note').textContent = !on ? '' : why.concat(gs.some(Boolean) && !limits ? 'There is no grip figure yet: it needs complete laps with G-force data.' : []).join(' ');
     $('how-g').textContent = !on || !gs.some(Boolean) ? '' : 'G-forces are the car’s own readings, smoothed over 0.15 s.'
       + (limits ? ' Grip used is measured against the most this car has shown on this track, not the tyre’s limit; its trace has gaps where the car was barely braking or cornering.' : '');
     $('gg-wrap').hidden = !showing('g') || !gs.some(Boolean);
@@ -4464,13 +4688,13 @@ SOFTWARE.*/
       if (best !== null) point(best);
     };
     svg.on('pointerdown', nearest).on('pointermove', nearest);
-    d3.select(box).append('p').attr('class', 'note gg-key').text('One dot per metre of ' + (view.zoom === 'all' ? 'the lap' : 'the zoomed stretch') + (extra ? ' (other laps are dashed lines).' : '.')
-      + (at === null ? '' : ' Dashed outline: the grip limit at ' + Math.round(at * speedFactor()) + ' ' + speedUnit() + ', with no top as the engine limits speeding up.'));
+    box.append(h('p', { class: 'note gg-key' }, 'One dot per metre of ' + (view.zoom === 'all' ? 'the lap' : 'the zoomed stretch') + (extra ? ' (other laps are dashed lines).' : '.'),
+      ...(at === null ? [] : [' Dashed outline: the ', term('grip-limit', 'grip limit'), ' at ' + Math.round(at * speedFactor()) + ' ' + speedUnit() + ', with no top as the engine limits speeding up.'])));
     const sums = gs.slice(0, 2).map((g) => g && A.gripSummary(g, i0, i1));
-    const row = (name, key, dp) => h('tr', null, h('th', { scope: 'row', text: name }), ...sums.map((s) => h('td', { text: num(s ? s[key] : null, dp) })));
+    const row = (name, key, dp, def) => h('tr', null, h('th', { scope: 'row' }, term(def, name)), ...sums.map((s) => h('td', { text: num(s ? s[key] : null, dp) })));
     const table = h('table', { class: 'data gg-table' }, h('thead', null, h('tr', null, h('th', { scope: 'col', text: '' }), ...['A', 'B'].map((n, j) => h('th', { scope: 'col', title: laps[j].name }, h('span', { class: 'key key' + j }), 'Lap ' + n)))),
       h('tbody', null, row('Peak lateral left, g', 'left', 2), row('Peak lateral right, g', 'right', 2), row('Peak braking, g', 'braking', 2),
-        ...(limits ? [row('Grip used braking, %', 'whileBraking', 0), row('Braking and turning, %', 'whileBoth', 0), row('Turning, %', 'whileTurning', 0)] : [])));
+        ...(limits ? [row('Grip used braking, %', 'whileBraking', 0, 'grip-used'), row('Braking and turning, %', 'whileBoth', 0), row('Turning, %', 'whileTurning', 0)] : [])));
     box.append(table);
     return {
       show: (i) => gs.forEach((g, j) => { if (g && !Number.isNaN(g.lat[i])) marks[j].attr('transform', 'translate(' + x(g.lat[i]) + ' ' + y(g.lon[i]) + ')').style('display', null); else marks[j].style('display', 'none'); }),
@@ -4535,6 +4759,7 @@ SOFTWARE.*/
     ['entry_speed_kmh', 'Entry speed', true], ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'], ['exit_speed_kmh', 'Exit speed', true],
     ['grip', 'Grip used (%)', false, 0], ['peak_lat_g', 'Peak lateral g', false, 2]];
   const cornerHead = ([, name, sp]) => (sp ? name + ' (' + speedUnit() + ')' : name);
+  const CORNER_DEFS = { board: 'board', brake_onset_m: 'brake-point', brake_release_m: 'release', turn_in_m: 'turn-in', entry_speed_kmh: 'entry', throttle_pickup_m: 'pickup', full_throttle_m: 'full', grip: 'grip-used', peak_lat_g: 'peak', corner_s: 'corner-time' };
   function cornerCell(l, t, [key, , sp, dp]) {
     const m = metricsOf(l).turns[t.name];
     if (!m) return '—';
@@ -4565,7 +4790,7 @@ SOFTWARE.*/
     const total = (l) => (l.partial ? null : r.segments.reduce((sum, s, i) => sum + time(l, i), 0));
     const minus = (q, p) => (q === null || p === null ? null : q - p);
     $('pair-segments').replaceChildren(
-      h('thead', null, h('tr', null, h('th', { text: 'Segment', scope: 'col' }), lapHead(a, 0, 'A: ' + a.name + ' (s)'), lapHead(b, 1, 'B: ' + b.name + ' (s)'), h('th', { text: 'B − A (s)', scope: 'col' }))),
+      h('thead', null, h('tr', null, h('th', { text: 'Segment', scope: 'col' }), lapHead(a, 0, 'A: ' + a.name + ' (s)'), lapHead(b, 1, 'B: ' + b.name + ' (s)'), headCell('gap', 'B − A (s)'))),
       h('tbody', null, ...r.segments.map((s, i) => h('tr', { class: segOn(s, i) ? 'sf-ref' : null }, h('th', { scope: 'row', text: s.shown }),
         h('td', { text: num(time(a, i), 3) }), h('td', { text: num(time(b, i), 3) }), gap(minus(time(b, i), time(a, i))))),
       h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Whole lap' }), h('td', { text: num(total(a), 3) }), h('td', { text: num(total(b), 3) }), gap(minus(total(b), total(a))))));
@@ -4573,7 +4798,7 @@ SOFTWARE.*/
     $('pair-corners-wrap').hidden = !r.turns.length;
     $('pair-corners').replaceChildren(
       h('thead', null,
-        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), h('th', { colspan: 3, scope: 'colgroup', class: 'pair-a', text: 'Corner time (s)' }), ...CORNER_COLS.map((c) => h('th', { colspan: 2, scope: 'colgroup', class: 'pair-a', text: cornerHead(c) }))),
+        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), headCell('corner-time', 'Corner time (s)', { colspan: 3, scope: 'colgroup', class: 'pair-a' }), ...CORNER_COLS.map((c) => headCell(CORNER_DEFS[c[0]], cornerHead(c), { colspan: 2, scope: 'colgroup', class: 'pair-a' }))),
         h('tr', null, lapHead(a, 0, 'A'), lapHead(b, 1, 'B'), h('th', { scope: 'col', text: 'B − A' }), ...CORNER_COLS.flatMap(() => [lapHead(a, 0, 'A'), lapHead(b, 1, 'B')]))),
       h('tbody', null, ...r.turns.map((t) => h('tr', { class: turnOn(t) ? 'sf-ref' : null }, h('th', { scope: 'row', text: t.label }),
         h('td', { class: 'pair-a', text: num(cornerTime(a, t), 3) }), h('td', { text: num(cornerTime(b, t), 3) }), gap(minus(cornerTime(b, t), cornerTime(a, t))),
@@ -4621,7 +4846,7 @@ SOFTWARE.*/
     const order = byCorner ? ranked.concat(model.byTime.filter((l) => cornerTime(l, t) === null)) : model.byTime;
     if (ranked.length) $('corner-best').textContent = 'Quickest through ' + t.label + ': ' + ranked[0].name + ', ' + best.toFixed(3) + ' s'
       + (ranked.length > 1 ? ', ' + (cornerTime(ranked[1], t) - best).toFixed(3) + ' s ahead of the next.' : '.');
-    const head = h('tr', null, ...['Lap', 'Corner time (s)', 'Gap to best (s)', 'Lap time (s)', ...CORNER_COLS.map(cornerHead)].map((text) => h('th', { scope: 'col', text })));
+    const head = h('tr', null, headCell(null, 'Lap'), headCell('corner-time', 'Corner time (s)'), headCell(null, 'Gap to best (s)'), headCell(null, 'Lap time (s)'), ...CORNER_COLS.map((c) => headCell(CORNER_DEFS[c[0]], cornerHead(c))));
     const rows = order.map((l) => {
       const v = cornerTime(l, t), fastest = v !== null && v - best < 0.0005;
       return h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
@@ -4632,9 +4857,9 @@ SOFTWARE.*/
     table.replaceChildren(h('thead', null, head), h('tbody', null, ...rows));
     $('corner-grip').textContent = shortfall(t, ranked[0]);
     $('corners-note').textContent = 'Rows are sorted by ' + (byCorner ? 'corner time' : 'lap time') + '; the reference lap, ' + model.ref.name + ', is highlighted. '
-      + (t.gate ? 'Corner time runs from ' + Math.round(((t.gate[0] % model.L) + model.L) % model.L) + ' m to ' + Math.round(((t.gate[1] % model.L) + model.L) % model.L) + ' m, the same for every lap. A lap can be quickest through a corner and still lose it on the next straight with a slow exit, so read it with exit speed. ' : '')
-      + 'Entry speed is at ' + Math.round(((t.entry % model.L) + model.L) % model.L) + ' m, where the bend begins on the reference lap. Brake board is the brake point as a distance board: metres left to '
-      + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m, so a smaller number means later braking. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
+      + (t.gate ? 'Corner time runs from ' + Math.round(((t.gate[0] % model.L) + model.L) % model.L) + ' m to ' + Math.round(((t.gate[1] % model.L) + model.L) % model.L) + ' m, the same for every lap. ' : '')
+      + 'Entry speed is at ' + Math.round(((t.entry % model.L) + model.L) % model.L) + ' m, where the bend begins on the reference lap. Brake board counts metres left to '
+      + (t.board.from === 'turn_in' ? 'the reference lap’s turn-in' : 'the start of the bend') + ' at ' + Math.round(t.board.m) + ' m. The other distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
   }
 
@@ -4687,7 +4912,6 @@ SOFTWARE.*/
         if (k === 'understeer') return h('td', { title: unsure ? 'Unknown: ' + unsure : null, text: unsure ? 'unknown' : !c ? '—' : secs(c.seconds) + ' +' + Math.round((c.worst - 1) * 100) + '%' });
         return h('td', { text: !c ? '—' : secs(c.seconds) + (c.wheel ? ' ' + c.wheel : (c.worst >= 90 ? ', spun ' : ', ') + Math.round(c.worst) + '°') });
       }))))));
-    $('slip-note').textContent = !have.length ? '' : 'Every complete lap, ticked or not. An event counts for the first corner whose exit comes after it starts. Each cell gives the laps it happened on, then the wheel that did it longest, where one did, and the time in all. For one lap, understeer’s percentage is the most extra steering. Thresholds are in Definitions.';
   }
 
   /* ---------- downshifts into one corner, on every lap of the track and car ---------- */
@@ -4697,7 +4921,7 @@ SOFTWARE.*/
     table.replaceChildren();
     if (!t) return;
     const r = model.result, L = model.L, turn = r.turns.indexOf(t), top = corneringLimit();
-    $('shift-title').textContent = 'Downshifts, ' + t.label;
+    $('shift-title').replaceChildren(term('downshift', 'Downshifts'), ', ' + t.label);
     $('all-shifts').checked = prefs.allShifts;
     const exit = ((t.exit % L) + L) % L;
     const all = model.laps.concat(model.partials);
@@ -4718,8 +4942,8 @@ SOFTWARE.*/
     $('shift-scroll').hidden = !any;
     const without = all.length - geared.length;
     note.textContent = !geared.length ? '' : (without ? without + (without === 1 ? ' lap without gear data is' : ' laps without gear data are') + ' left out. ' : '')
-      + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '. Board is metres left to the same point as the brake board. Cornering is the car’s own lateral g reading at the shift' + (top === null ? '' : '; turning means at least ' + (A.TURNING_SHARE * top).toFixed(2) + ' g, half of the ' + top.toFixed(2) + ' g these laps reach')
-        + '. A flagged shift is a sign of risk, not proof of what went wrong. Incident says one was recorded between the shift and 150 m past the corner exit.' : '');
+      + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '.'
+        + (top === null ? '' : ' Turning means at least ' + (A.TURNING_SHARE * top).toFixed(2) + ' g, half of the ' + top.toFixed(2) + ' g these laps reach.') : '');
     /* what couldn't be checked, and what would help */
     const rest = [];
     if (old) rest.push('Import again to check ' + laps(old) + '.');
@@ -4756,7 +4980,8 @@ SOFTWARE.*/
           i ? null : h('td', { class: 'flags', rowspan: rows.length > 1 ? rows.length : null }, ...flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })))));
       });
     }
-    table.replaceChildren(h('thead', null, h('tr', null, ...heads.map((text) => h('th', { scope: 'col', text })))), h('tbody', null, ...body));
+    const defs = [null, null, null, 'board', null, null, 'shift-g', null, 'shift-risk', 'shift-incident', 'flags'];
+    table.replaceChildren(h('thead', null, h('tr', null, ...heads.map((text, i) => headCell(defs[i], text)))), h('tbody', null, ...body));
   }
 
   /* ---------- consistency ---------- */
@@ -4784,7 +5009,7 @@ SOFTWARE.*/
     const scale = Math.max(0.2, c.segments[worst].loss);
     const sum = (k) => c.segments.reduce((a, s) => a + s[k], 0);
     $('consist-segments').replaceChildren(
-      h('thead', null, h('tr', null, ...['Segment', 'Best (s)', 'Typical (s)', 'Typical loss (s)', 'Spread ± (s)'].map((t) => h('th', { scope: 'col', text: t })))),
+      h('thead', null, h('tr', null, headCell(null, 'Segment'), headCell(null, 'Best (s)'), headCell('typical', 'Typical (s)'), headCell('typical', 'Typical loss (s)'), headCell('spread', 'Spread ± (s)'))),
       h('tbody', null, ...c.segments.map((s, i) => {
         const loss = h('td', { text: s.loss.toFixed(2) });
         if (s.loss >= 0.005) loss.style.backgroundColor = 'color-mix(in srgb, var(--bad) ' + Math.round(s.loss / scale * 32) + '%, transparent)';
@@ -4794,7 +5019,7 @@ SOFTWARE.*/
 
     $('consist-corners-wrap').hidden = !r.turns.length;
     $('consist-corners').replaceChildren(
-      h('thead', null, h('tr', null, h('th', { scope: 'col', text: model.profile ? 'Turn' : 'Detected corner' }), ...CONSIST_COLS.map(([, name, sp, unit]) => h('th', { scope: 'col', text: name + ' ± (' + (sp ? speedUnit() : unit || 'm') + ')' })))),
+      h('thead', null, h('tr', null, h('th', { scope: 'col', text: model.profile ? 'Turn' : 'Detected corner' }), ...CONSIST_COLS.map(([key, name, sp, unit]) => headCell(key === 'board' ? 'brake-point' : CORNER_DEFS[key], name + ' ± (' + (sp ? speedUnit() : unit || 'm') + ')')))),
       h('tbody', null, ...r.turns.map((t, i) => h('tr', null, h('th', { scope: 'row', text: t.label }), ...CONSIST_COLS.map(([key, , sp, , dp]) => {
         const v = c.corners[i][key], part = v.n < laps.length;
         return h('td', { text: num(v.sd === null ? null : v.sd * (sp ? speedFactor() : 1), dp || 1) + (part ? ' *' : ''), title: part ? 'Found on ' + v.n + ' of ' + laps.length + ' laps' : null });
@@ -4819,7 +5044,7 @@ SOFTWARE.*/
     $('fuel-none').hidden = !!use;
     const keys = (g) => ranges(g.map((l) => l.num));
     $('stint-table').replaceChildren(
-      h('thead', null, h('tr', null, ...['Stint', 'Laps', 'Fuel at start (L)', 'Fuel per lap (L)', 'Typical lap', 'Trend (s/lap)'].map((t) => h('th', { scope: 'col', text: t })))),
+      h('thead', null, h('tr', null, headCell('stint', 'Stint'), headCell(null, 'Laps'), headCell(null, 'Fuel at start (L)'), headCell(null, 'Fuel per lap (L)'), headCell('typical', 'Typical lap'), headCell('trend', 'Trend (s/lap)'))),
       h('tbody', null, ...stints.map((t, i) => h('tr', null, h('th', { scope: 'row', text: String(i + 1) }), h('td', { text: keys(t.laps) }),
         h('td', { text: num(t.fuelStart, 1) }), h('td', { text: num(t.perLap, 2) }), h('td', { text: t.typical === null ? '—' : lapTime(t.typical) }),
         h('td', { text: t.trend === null ? '—' : signed(t.trend, 3) })))));
@@ -4857,7 +5082,7 @@ SOFTWARE.*/
       .attr('aria-label', 'Lap time' + (use ? ' and fuel used' : '') + ' by lap number. Arrow keys step through the laps.');
     const good = (l) => !l.flags.pit && !l.flags.stop && !l.flags.reset && l.cond.fuelUsed > 0.001;
     const clock10 = (v) => { const t = Math.round(v * 10); return Math.floor(t / 600) + ':' + ((t % 600) / 10).toFixed(1).padStart(4, '0'); };
-    const panels = [{ title: 'Lap time', h: 120, get: (l) => l.official, fit: (l) => pace.has(l), full: (l) => pace.has(l), format: clock10, least: 0.5 }];
+    const panels = [{ def: 'pace', title: 'Lap time', h: 120, get: (l) => l.official, fit: (l) => pace.has(l), full: (l) => pace.has(l), format: clock10, least: 0.5 }];
     if (use) panels.push({ title: 'Fuel used (L)', h: 80, get: (l) => (l.cond.fuelUsed > 0.001 ? l.cond.fuelUsed : null), fit: good, full: (l) => pace.has(l), format: (v) => v.toFixed(2), least: 0.1 });
     let top = 0;
     for (const p of panels) {
@@ -4867,7 +5092,8 @@ SOFTWARE.*/
       const pad = Math.max((hi - lo) * 0.15, p.least / 2);
       lo -= pad; hi += pad;
       const y = d3.scaleLinear([lo, hi], [top + 24 + p.h, top + 24]);
-      svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      const title = svg.append('text').attr('class', 'sf-ptitle').attr('x', 0).attr('y', top + 12).text(p.title);
+      if (p.def) svgTerm(title, p.def);
       for (const v of y.ticks(4)) {
         svg.append('line').attr('class', 'grid').attr('x1', m.l).attr('x2', W - m.r).attr('y1', y(v)).attr('y2', y(v));
         svg.append('text').attr('x', m.l - 5).attr('y', y(v) + 4).attr('text-anchor', 'end').text(p.format(v));
@@ -4910,9 +5136,11 @@ SOFTWARE.*/
       const px = d3.pointer(ev, svg.node())[0];
       show(d3.minIndex(laps, (l) => Math.abs(x(l.lap.num) - px)));
     };
-    svg.on('pointerdown', move).on('pointermove', move).on('pointerleave', (ev) => { if (ev.pointerType === 'mouse') hide(); }).on('blur', hide)
-      .on('focus', () => { if (current === null) show(0); })
+    const read = (ev) => { if (!inTerm(ev)) move(ev); };
+    svg.on('pointerdown', read).on('pointermove', read).on('pointerleave', (ev) => { if (ev.pointerType === 'mouse') hide(); }).on('blur', hide)
+      .on('focus', (ev) => { if (current === null && !inTerm(ev)) show(0); })
       .on('keydown', (ev) => {
+        if (inTerm(ev)) return;
         const to = { ArrowLeft: (current || 0) - 1, ArrowRight: current === null ? 0 : current + 1, Home: 0, End: laps.length - 1 }[ev.key];
         if (ev.key === 'Escape') return hide();
         if (to === undefined) return;
@@ -5053,7 +5281,7 @@ SOFTWARE.*/
 
     $('group').onchange = (e) => showGroup(groups().get(e.target.value)[0]);
     for (const by of ['track', 'car']) $('nav-by-' + by).onchange = () => { prefs.navBy = by; savePrefs(); renderNav(); };
-    $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; view.at = null; savePrefs(); render(); };
+    $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; if (!view.locked) view.at = null; savePrefs(); render(); };
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
     $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); renderFuel(); };
     $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); renderPair(); renderFuel(); };
@@ -5092,11 +5320,17 @@ SOFTWARE.*/
       render();
     };
 
+    /* Escape lets go of a held reading wherever the focus is, on its own button say; an open definition or map takes it first */
+    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && view.locked && dropHeld && !$('mapview').open) dropHeld(); });
     document.addEventListener('pointerdown', (ev) => {
       const inside = (sel) => ev.target.closest && ev.target.closest(sel);
-      if (hideCross && !inside('.sf-plot')) hideCross();
+      if (hideCross && !inside('.sf-plot, .sf-tip, .pop')) hideCross();
       if (hideFuel && !inside('.sf-fuel')) hideFuel();
     });
+    window.addEventListener('scroll', follow, { passive: true });
+    window.addEventListener('resize', follow, { passive: true });
+    /* and when something above it opens or closes */
+    new ResizeObserver(follow).observe(document.body);
     let width = 0, frame = 0;
     new ResizeObserver(() => {
       const w = $('traces').clientWidth;
