@@ -137,7 +137,7 @@ test('over several laps: how many had it, the wheel that did it longest, and whe
 
 test('a session from version 2 is stale and lacks locks and slides; a current file without the channels is not stale', async () => {
   const bare = await read({ slip: false });
-  assert.equal(DATA_VERSION, 3);
+  assert.equal(DATA_VERSION, 4);
   assert.equal(bare.dataVersion, DATA_VERSION);
   assert.ok(!A.isStale(bare, DATA_VERSION) && A.missingData(bare).includes('locks and slides'));
   const old = Object.assign({}, bare, { dataVersion: 2 });

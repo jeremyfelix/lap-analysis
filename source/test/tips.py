@@ -19,8 +19,8 @@ put('a', { laps: 5, slip: true, accel: true, tyre: true, pace: [1, .995, .99, .9
 put('other', { laps: 2, startDate: 1780100000, car: 'Other Car', carPath: 'other' });"""
 # entries with no label on screen to hang them from: read in the Definitions card
 NOWHERE = {'edges', 'compressed', 'import', 'slide-detect'}
-# only there while there are such laps, or such a stretch
-RARE = {'incomplete'}
+# only there while there are such laps, such a stretch or a wet session
+RARE = {'incomplete', 'wet'}
 
 with sync_playwright() as p:
     work = pathlib.Path(tempfile.mkdtemp())
