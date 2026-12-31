@@ -32,6 +32,14 @@ with sync_playwright() as p:
         pg.goto(PAGE); pg.wait_for_selector('body[data-ready]')
         return ctx, pg
 
+    PREFS = """() => new Promise((ok) => { const r = indexedDB.open('lap-analysis'); r.onsuccess = () => {
+      const q = r.result.transaction('prefs').objectStore('prefs').get('prefs'); q.onsuccess = () => { r.result.close(); ok(JSON.stringify((q.result || {}).names || {})); }; }; })"""
+    def stored_name(name, gone=False):
+        """waits for a rename, or its removal, to be in IndexedDB, so that a reload can't overtake the write"""
+        for _ in range(300):
+            if (name in pg.evaluate(PREFS)) != gone: return
+            pg.wait_for_timeout(100)
+        raise AssertionError(f'{name!r} {"still" if gone else "not"} stored')
     def imported(pg, n):
         expect(pg.locator('.job.done, .job.failed')).to_have_count(n, timeout=60000)
 
@@ -123,14 +131,14 @@ with sync_playwright() as p:
     pg.keyboard.press('+'); check(opt('#zoom') == 'Dragged range', 'keyboard zoom'); pg.keyboard.press('0')
 
     pg.click('#rename-corners summary')
-    box = pg.locator('[data-rename=corners][data-auto=T7]'); box.fill('Hairpin <b>x</b>'); box.press('Enter'); pg.wait_for_timeout(100)
+    box = pg.locator('[data-rename=corners][data-auto=T7]'); box.fill('Hairpin <b>x</b>'); box.press('Enter'); stored_name('Hairpin <b>x</b>')
     check(opt('#turn') == 'Hairpin <b>x</b>' and pg.locator('#corners-card b').count() == 0, 'rename corner, as text only')
     pg.click('#rename-segments summary')
-    box = pg.locator('[data-rename=segments][data-auto=T17]'); box.fill('Sunset'); box.press('Enter'); pg.wait_for_timeout(100)
+    box = pg.locator('[data-rename=segments][data-auto=T17]'); box.fill('Sunset'); box.press('Enter'); stored_name('Sunset')
     pg.reload(); pg.wait_for_selector('body[data-ready]')
     check('Sunset' in pg.inner_text('#segments-table') and 'Hairpin' in pg.eval_on_selector('#turn', 'e => e.innerText + e.textContent'), 'names persist')
     for kind, auto in (('corners', 'T7'), ('segments', 'T17')):
-        pg.click(f'#rename-{kind} summary'); box = pg.locator(f'[data-rename={kind}][data-auto={auto}]'); box.fill(''); box.press('Enter'); pg.wait_for_timeout(100); pg.click(f'#rename-{kind} summary')
+        pg.click(f'#rename-{kind} summary'); box = pg.locator(f'[data-rename={kind}][data-auto={auto}]'); box.fill(''); box.press('Enter'); stored_name('Sunset' if kind == 'segments' else 'Hairpin', gone=True); pg.click(f'#rename-{kind} summary')
 
     pg.check('#unit-mph')
     check('(mph)' in pg.inner_text('#corners-table thead') and '51.6' in pg.inner_text('#corners-table tbody tr:first-child'), 'mph')

@@ -355,8 +355,8 @@ dt{font-weight:600;margin-top:8px}dd{margin:0}
           <dt>Incomplete lap</dt><dd>An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow or the end of the recording, covering at least a tenth of the track. Pit road and standing still are trimmed from its ends. It can be lap A or B only: it has no lap time, and a segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
           <dt>Slides</dt><dd>Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
           <dt>Downshift</dt><dd>A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
-          <dt>Cornering (estimated)</dt><dd>Speed times how fast the direction of travel turns, in g, over 0.15 s either side. It is an estimate of the sideways load, from GPS position. Without GPS it comes from the yaw rate, which misreads a sliding car.</dd>
-          <dt>Turning and braking downshift</dt><dd>Turning means the estimate is at least 50% of the 95th percentile reached in bends on the complete laps of this track and car; braking means over 5% brake. It is a sign of risk at the moment of the shift, not proof of what caused a spin.</dd>
+          <dt>Cornering at a downshift</dt><dd>The lateral g the car measured at the moment of the shift, either way. A lap without G-force readings shows none and is never flagged or counted as clean.</dd>
+          <dt>Turning and braking downshift</dt><dd>Turning means that reading is at least 50% of the 95th percentile reached in bends on the complete laps of this track and car; braking means over 5% brake. It is a sign of risk at the moment of the shift, not proof of what caused a spin.</dd>
           <dt>More than two laps</dt><dd>Up to three more laps can be added to the traces as C, D and E, dashed, each keeping its letter while it stays. Deltas and line offsets are then each lap against A. Quickest 5 adds the three quickest ticked laps that aren’t A or B. The coloured map, the tables, the brake ticks and the G-G figures stay with A and B.</dd>
           <dt>G-forces</dt><dd>The car’s own accelerometer readings, smoothed by a centred 0.15 s average: lateral (+ to the left) and longitudinal (+ speeding up). Gravity is in them, so slopes and banking count. They are never estimated: a lap without them shows nothing.</dd>
           <dt>Grip limit</dt><dd>Not the tyre’s true limit, only what this car has shown on this track: by speed, the 98th percentile of lateral g and of braking g over all complete laps, ticked or not, leaving out kerbs, running off, slides, the pits, incidents and speeds under 40 km/h. It never falls as speed rises, because a speed with few quick corners shows only what was asked for. Braking includes aerodynamic drag.</dd>
@@ -1355,44 +1355,26 @@ SOFTWARE.*/
     }
     return out;
   }
-  /* estimated cornering load in g: speed x how fast the line driven turns, between the 0.15 s before and after.
-   * The yaw rate would also count the car rotating on the spot in a slide. Without GPS the line itself comes from the yaw rate. */
-  const loads = new WeakMap();
-  function corneringG(s) {
-    let out = loads.get(s);
-    if (out) return out;
-    const m = s.d.length, { t, x, y } = s, W = 0.1501;
-    out = new Float64Array(m);
-    for (let i = 0, a = 0, b = 0; i < m; i++) {
-      while (t[a] < t[i] - W) a++;
-      while (b < m - 1 && t[b + 1] <= t[i] + W) b++;
-      const time = (t[b] - t[a]) / 2;
-      if (a === i || b === i || !(time > 0)) continue;
-      let turn = Math.atan2(y[b] - y[i], x[b] - x[i]) - Math.atan2(y[i] - y[a], x[i] - x[a]);
-      turn -= 2 * Math.PI * Math.round(turn / (2 * Math.PI));
-      out[i] = Math.abs(s.speed[i] * turn / time) / 9.81;
-    }
-    loads.set(s, out);
-    return out;
-  }
-  /* every move down to a lower forward gear within the lap itself, at the first sample in the new gear */
+  /* every move down to a lower forward gear within the lap itself, at the first sample in the new gear. g is the lateral load
+   * the car measured there, null where it has no readings */
   function downshifts(lap) {
     const s = lap.s, gear = cleanGear(s);
     if (!gear) return [];
-    const g = corneringG(s), out = [];
+    const g = gForces(lap), out = [];
     for (let i = Math.max(1, lap.n0); i <= lap.n1; i++) {
       const from = gear[i - 1], to = gear[i], speed = s.speed[i] * 3.6;
       if (to < 1 || to >= from || speed < 20) continue;
-      out.push({ m: s.d[i], t: s.t[i], from, to, speed, steer: s.steer ? s.steer[i] * (180 / Math.PI) : null, brake: s.brk[i] * 100, g: g[i] });
+      out.push({ m: s.d[i], t: s.t[i], from, to, speed, steer: s.steer ? s.steer[i] * (180 / Math.PI) : null, brake: s.brk[i] * 100, g: g ? Math.abs(g.lat[i]) : null });
     }
     return out;
   }
-  /* what the car can do in a corner: the 95th percentile of the load over these laps, leaving out the straights */
+  /* what the car can do in a corner: the 95th percentile of the measured load over these laps, leaving out the straights.
+   * Laps without readings are left out; null if that leaves none */
   function corneringLimit(laps) {
     const v = [];
     for (const lap of laps) {
-      const s = lap.s, g = corneringG(s);
-      for (let i = lap.n0; i <= lap.n1; i++) if (g[i] > 0.3 && s.speed[i] * 3.6 > 20) v.push(g[i]);
+      const s = lap.s, g = gForces(lap);
+      for (let i = lap.n0; g && i <= lap.n1; i++) if (Math.abs(g.lat[i]) > 0.3 && s.speed[i] * 3.6 > 20) v.push(Math.abs(g.lat[i]));
     }
     if (!v.length) return null;
     return Float64Array.from(v).sort()[Math.floor(0.95 * (v.length - 1))];
@@ -1400,7 +1382,7 @@ SOFTWARE.*/
   /* turning: at least this share of the limit */
   const TURNING_SHARE = 0.5;
   function classifyShift(shift, limit) {
-    if (limit === null || !(shift.g >= TURNING_SHARE * limit)) return null;
+    if (limit === null || shift.g === null || !(shift.g >= TURNING_SHARE * limit)) return null;
     return shift.brake > 5 ? 'turning-braking' : 'turning';
   }
   /* the corner a point leads into: the first whose exit is at or after it, round the lap */
@@ -2582,7 +2564,7 @@ SOFTWARE.*/
     if (laps.length && !laps.some((l) => l.s.mat)) out.push('track edges');
     if (s.hasLatLon && !s.origin) out.push('line comparison across sessions');
     if (!s.partials) out.push('incomplete laps');
-    if (laps.length && !laps.some((l) => l.s.gLat)) out.push('G-forces');
+    if (laps.length && !laps.some((l) => l.s.gLat)) out.push(...(laps.some((l) => l.s.gear) ? ['G-forces', 'downshift checks'] : ['G-forces']));
     return out;
   }
 
@@ -3040,7 +3022,7 @@ SOFTWARE.*/
   /* from every complete lap of the track and car, ticked or not */
   let limitKey = '', limit = null;
   function corneringLimit() {
-    const key = model.laps.map((l) => l.id).join();
+    const key = dataRev + '|' + model.laps.map((l) => l.id).join();
     if (key !== limitKey || limit === null) { limitKey = key; limit = A.corneringLimit(model.laps.map((l) => l.lap)); }
     return limit;
   }
@@ -4189,16 +4171,26 @@ SOFTWARE.*/
     const listed = geared.sort(order).map((l) => ({ l, shifts: shiftsOf(l.lap).filter((v) => A.cornerAfter(v.m, r.turns, L) === turn) }))
       .filter(({ l, shifts }) => !l.partial || shifts.length || (l.lap.from <= Math.max(0, from) && l.lap.to >= Math.min(L, to)));
     const flagged = (v) => A.classifyShift(v, top) === 'turning-braking';
-    const risky = listed.filter((x) => x.shifts.some(flagged));
+    /* a lap without g readings can't be checked, so it is never counted as clean */
+    const checked = top === null ? [] : listed.filter((x) => A.gForces(x.l.lap));
+    const risky = checked.filter((x) => x.shifts.some(flagged));
+    const unread = listed.filter((x) => !A.gForces(x.l.lap));
+    const old = unread.filter((x) => stale(x.l.session)).length, never = unread.length - old, laps = (n) => n + ' lap' + (n === 1 ? '' : 's');
     const note = $('shift-note'), summary = $('shift-summary');
     const any = listed.some((x) => x.shifts.length);
     $('shift-scroll').hidden = !any;
     const without = all.length - geared.length;
     note.textContent = !geared.length ? '' : (without ? without + (without === 1 ? ' lap without gear data is' : ' laps without gear data are') + ' left out. ' : '')
-      + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '. Board is metres left to the same point as the brake board. Cornering is estimated from speed and the line driven' + (top === null ? '' : '; turning means at least ' + (A.TURNING_SHARE * top).toFixed(2) + ' g, half of the ' + top.toFixed(2) + ' g these laps reach')
+      + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '. Board is metres left to the same point as the brake board. Cornering is the car’s own lateral g reading at the shift' + (top === null ? '' : '; turning means at least ' + (A.TURNING_SHARE * top).toFixed(2) + ' g, half of the ' + top.toFixed(2) + ' g these laps reach')
         + '. A flagged shift is a sign of risk, not proof of what went wrong. Incident says one was recorded between the shift and 150 m past the corner exit.' : '');
-    summary.textContent = !geared.length ? 'These recordings have no gear data.' : !any ? 'No lap downshifts before this corner.'
-      : risky.length + ' of ' + listed.length + ' listed lap' + (listed.length === 1 ? '' : 's') + ' downshifted while turning and braking before this corner.';
+    /* what couldn't be checked, and what would help */
+    const rest = [];
+    if (old) rest.push('Import again to check ' + laps(old) + '.');
+    if (never) rest.push('This recording has no G-force data' + (never < listed.length ? ', so ' + laps(never) + (never === 1 ? ' isn’t' : ' aren’t') + ' checked.' : '.'));
+    if (!checked.length && !unread.length) rest.push('Turning can’t be checked without a complete lap with G-force data.');
+    const count = checked.length ? [risky.length + ' of ' + checked.length + (checked.length < listed.length ? ' lap' + (checked.length === 1 ? '' : 's') + ' with G-force data' : ' listed lap' + (checked.length === 1 ? '' : 's'))
+      + ' downshifted while turning and braking before this corner.'] : [];
+    summary.textContent = !geared.length ? 'These recordings have no gear data.' : !any ? 'No lap downshifts before this corner.' : count.concat(rest).join(' ');
     if (!any) return;
 
     /* did the lap record an incident between the shift and 150 m past the exit, which may be on the next lap */
@@ -4207,7 +4199,7 @@ SOFTWARE.*/
       const next = end > L && all.find((x) => x.session === l.session && x.lap.num === l.lap.num + 1);
       return l.incidents.some((x) => x.d >= v.m && x.d <= end) || !!(next && next.incidents.some((x) => x.d <= end - L));
     };
-    const kv = speedFactor(), heads = ['Lap', 'Shift', 'Point (m)', 'Board (m)', 'Speed (' + speedUnit() + ')', 'Steering (°)', 'Cornering (g, est.)', 'Brake (%)', 'While turning', 'Incident', 'Flags'];
+    const kv = speedFactor(), heads = ['Lap', 'Shift', 'Point (m)', 'Board (m)', 'Speed (' + speedUnit() + ')', 'Steering (°)', 'Cornering (g)', 'Brake (%)', 'While turning', 'Incident', 'Flags'];
     const body = [];
     let session = null;
     for (const { l, shifts } of listed) {

@@ -33,6 +33,8 @@ test('only what a session lacks is named', async () => {
   const old = without(full);
   old.laps = old.laps.map((l) => Object.assign({}, l, { s: Object.assign({}, l.s, { gLat: null }) }));
   old.partials = [];
+  assert.deepEqual(A.missingData(old), ['G-forces', 'downshift checks']);
+  old.laps = old.laps.map((l) => Object.assign({}, l, { s: Object.assign({}, l.s, { gear: null }) }));
   assert.deepEqual(A.missingData(old), ['G-forces']);
 });
 

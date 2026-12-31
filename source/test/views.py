@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Racing lines, map colouring, consistency and fuel views in dist/lap-analysis.html opened from file://, using synthetic files only.
 usage: python3 test/views.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
-import os, json, pathlib, tempfile, shutil, subprocess
+import os, re, json, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
 
 APP = pathlib.Path(__file__).resolve().parent.parent
@@ -24,7 +24,9 @@ FILES = {
     # two complete laps and one cut short at 40%
     'short': dict(startDate=START + 18000, laps=3, pace=[0.985, 0.975, 0.98], tow=[2, .4], carPath='bits', car='Bits Car'),
     # gear 3 into the last bend of each lap, 2 once on the straight before it; on lap 4 the change comes late, while braking and turning
-    'gears': dict(startDate=START + 21600, laps=4, pace=[0.985, 0.975, 0.98, 0.99], outlap=True, tow=[3, .97], incident=2, gears=2, carPath='gears', car='Gear Car'),
+    'gears': dict(startDate=START + 21600, laps=4, pace=[0.985, 0.975, 0.98, 0.99], outlap=True, tow=[3, .97], incident=2, gears=2, carPath='gears', car='Gear Car', accel=True),
+    # the same driving from a recording without the G channels
+    'nog': dict(startDate=START + 39600, laps=3, gears=2, carPath='nog', car='No G Car'),
     'nogear': dict(startDate=START + 25200, laps=3, omit=['Gear'], carPath='nogear', car='No Gear Car'),
     # for the track edges: white lines 6 m either side; one file of racing laps, one lap along each line
     'edge-mid': dict(startDate=START + 28800, laps=3, pace=[0.98, 0.975, 0.97], surface={}, carPath='edge', car='Edge Car'),
@@ -57,6 +59,7 @@ DB = """([store, code, arg]) => new Promise((ok) => { const r = indexedDB.open('
   if (code === 'old-prefs') s.put({ unit: 'kmh', group: null, overrides: {}, refs: {}, names: {} }, 'prefs');
   if (code === 'no-partials') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { delete x.partials; s.put(x); } };
   if (code === 'no-surface') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { for (const l of [...x.laps, ...x.partials]) { delete l.s.mat; delete l.s.kerb; } delete x.dataVersion; s.put(x); } };
+  if (code === 'no-g') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { for (const l of [...x.laps, ...(x.partials || [])]) { delete l.s.gLat; delete l.s.gLon; } delete x.dataVersion; s.put(x); } };
   if (code === 'no-origin') s.getAll().onsuccess = (e) => { for (const x of e.target.result) { delete x.origin; s.put(x); } };
   t.oncomplete = () => { r.result.close(); ok(out); }; }; })"""
 
@@ -339,7 +342,7 @@ with sync_playwright() as p:
     turn('C5')
     check(text('#shift-title') == 'Downshifts, C5', 'title follows the Turn select')
     head = text('#shift-table thead')
-    check(all(w in head for w in ('Shift', 'Point (m)', 'Board (m)', 'Steering (°)', 'Cornering (g, est.)', 'While turning', 'Incident', 'Flags')), head)
+    check(all(w in head for w in ('Shift', 'Point (m)', 'Board (m)', 'Steering (°)', 'Cornering (g)', 'While turning', 'Incident', 'Flags')), head)
     got = shifts()
     check([r[0] for r in got] == ['Lap 0', 'Lap 1', 'Lap 2', 'Lap 3', 'Lap 4'], f'every lap, incomplete and unticked too: {[r[0] for r in got]}')
     flags = {r[0]: r[-1] for r in got}
@@ -390,6 +393,21 @@ with sync_playwright() as p:
     # sessions stored by the version before incomplete laps: same samples, so gears still work
     db('sessions', 'no-partials'); db('sessions', 'no-origin'); load(); turn('C5')
     check(gear_title() and len(shifts()) > 0 and 'Lap 0' not in text('#shift-table'), 'old stored sessions work')
+
+    # stored by an older version, before g readings: shifts stay, nothing is flagged or counted as clean
+    db('sessions', 'no-g'); load(); turn('C5'); pg.uncheck('#all-shifts')
+    got = shifts()
+    check(len(got) >= 3 and all(r[6] == '—' and r[8] == '—' for r in got) and got[0][1] == '3→2', f'old session: shifts without cornering {got[0]}')
+    check(re.fullmatch(r'Import again to check \d+ laps\.', text('#shift-summary')) and pg.locator('#shift-table td.risk').count() == 0, text('#shift-summary'))
+    check(pg.locator('.sf-plot .shift-mark').count() == 0 and 'half of the' not in text('#shift-note'), 'no dots and no threshold')
+    check('downshift checks' in text('#stale-text'), text('#stale-text'))
+
+    # a current recording without the channels
+    add('nog'); pg.wait_for_timeout(200); turn('C5')
+    got = shifts()
+    check(all(r[6] == '—' and r[8] == '—' for r in got) and got[0][4] != '—' and got[0][7] != '—', f'no channels: {got[0]}')
+    check(text('#shift-summary') == 'This recording has no G-force data.', text('#shift-summary'))
+    check(pg.locator('.sf-plot .shift-mark').count() == 0, 'no dots')
 
     # no gear channel
     add('nogear')

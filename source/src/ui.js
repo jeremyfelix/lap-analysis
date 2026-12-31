@@ -191,7 +191,7 @@
   /* from every complete lap of the track and car, ticked or not */
   let limitKey = '', limit = null;
   function corneringLimit() {
-    const key = model.laps.map((l) => l.id).join();
+    const key = dataRev + '|' + model.laps.map((l) => l.id).join();
     if (key !== limitKey || limit === null) { limitKey = key; limit = A.corneringLimit(model.laps.map((l) => l.lap)); }
     return limit;
   }
@@ -1340,16 +1340,26 @@
     const listed = geared.sort(order).map((l) => ({ l, shifts: shiftsOf(l.lap).filter((v) => A.cornerAfter(v.m, r.turns, L) === turn) }))
       .filter(({ l, shifts }) => !l.partial || shifts.length || (l.lap.from <= Math.max(0, from) && l.lap.to >= Math.min(L, to)));
     const flagged = (v) => A.classifyShift(v, top) === 'turning-braking';
-    const risky = listed.filter((x) => x.shifts.some(flagged));
+    /* a lap without g readings can't be checked, so it is never counted as clean */
+    const checked = top === null ? [] : listed.filter((x) => A.gForces(x.l.lap));
+    const risky = checked.filter((x) => x.shifts.some(flagged));
+    const unread = listed.filter((x) => !A.gForces(x.l.lap));
+    const old = unread.filter((x) => stale(x.l.session)).length, never = unread.length - old, laps = (n) => n + ' lap' + (n === 1 ? '' : 's');
     const note = $('shift-note'), summary = $('shift-summary');
     const any = listed.some((x) => x.shifts.length);
     $('shift-scroll').hidden = !any;
     const without = all.length - geared.length;
     note.textContent = !geared.length ? '' : (without ? without + (without === 1 ? ' lap without gear data is' : ' laps without gear data are') + ' left out. ' : '')
-      + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '. Board is metres left to the same point as the brake board. Cornering is estimated from speed and the line driven' + (top === null ? '' : '; turning means at least ' + (A.TURNING_SHARE * top).toFixed(2) + ' g, half of the ' + top.toFixed(2) + ' g these laps reach')
+      + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '. Board is metres left to the same point as the brake board. Cornering is the car’s own lateral g reading at the shift' + (top === null ? '' : '; turning means at least ' + (A.TURNING_SHARE * top).toFixed(2) + ' g, half of the ' + top.toFixed(2) + ' g these laps reach')
         + '. A flagged shift is a sign of risk, not proof of what went wrong. Incident says one was recorded between the shift and 150 m past the corner exit.' : '');
-    summary.textContent = !geared.length ? 'These recordings have no gear data.' : !any ? 'No lap downshifts before this corner.'
-      : risky.length + ' of ' + listed.length + ' listed lap' + (listed.length === 1 ? '' : 's') + ' downshifted while turning and braking before this corner.';
+    /* what couldn't be checked, and what would help */
+    const rest = [];
+    if (old) rest.push('Import again to check ' + laps(old) + '.');
+    if (never) rest.push('This recording has no G-force data' + (never < listed.length ? ', so ' + laps(never) + (never === 1 ? ' isn’t' : ' aren’t') + ' checked.' : '.'));
+    if (!checked.length && !unread.length) rest.push('Turning can’t be checked without a complete lap with G-force data.');
+    const count = checked.length ? [risky.length + ' of ' + checked.length + (checked.length < listed.length ? ' lap' + (checked.length === 1 ? '' : 's') + ' with G-force data' : ' listed lap' + (checked.length === 1 ? '' : 's'))
+      + ' downshifted while turning and braking before this corner.'] : [];
+    summary.textContent = !geared.length ? 'These recordings have no gear data.' : !any ? 'No lap downshifts before this corner.' : count.concat(rest).join(' ');
     if (!any) return;
 
     /* did the lap record an incident between the shift and 150 m past the exit, which may be on the next lap */
@@ -1358,7 +1368,7 @@
       const next = end > L && all.find((x) => x.session === l.session && x.lap.num === l.lap.num + 1);
       return l.incidents.some((x) => x.d >= v.m && x.d <= end) || !!(next && next.incidents.some((x) => x.d <= end - L));
     };
-    const kv = speedFactor(), heads = ['Lap', 'Shift', 'Point (m)', 'Board (m)', 'Speed (' + speedUnit() + ')', 'Steering (°)', 'Cornering (g, est.)', 'Brake (%)', 'While turning', 'Incident', 'Flags'];
+    const kv = speedFactor(), heads = ['Lap', 'Shift', 'Point (m)', 'Board (m)', 'Speed (' + speedUnit() + ')', 'Steering (°)', 'Cornering (g)', 'Brake (%)', 'While turning', 'Incident', 'Flags'];
     const body = [];
     let session = null;
     for (const { l, shifts } of listed) {
