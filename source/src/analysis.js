@@ -745,6 +745,29 @@
   }
 
   /* ---------- the whole analysis ---------- */
+  /* what one lap does at every corner and over every segment. tm: its corner metrics, if already at hand */
+  function lapMetrics(turns, segments, P, fs, tm) {
+    if (!tm) {
+      tm = {};
+      for (const t of turns) tm[t.name] = turnMetrics(P, t, fs);
+    }
+    const { d, thr, brk } = P.raw;
+    const coast = (a, b) => { let c = 0; for (let i = P.n0; i <= P.n1; i++) if (thr[i] < 5 && brk[i] < 5 && d[i] >= a && d[i] < b) c++; return c / fs; };
+    return {
+      turns: tm,
+      segments: segments.map((s) => ({ time: P.time(s.end) - P.time(s.start), exit_speed_kmh: P.val('speed', s.end), coasting_s: coast(s.start, s.end) })),
+      coasting_s: coast(-Infinity, Infinity)
+    };
+  }
+  /* the time through every corner, once the gates are set */
+  const lapTimes = (turns, P) => Object.fromEntries(turns.map((t) => [t.name, cornerTime(P, t.gate)]));
+  /* the same for a lap that had no part in the analysis: measured against the result, which it leaves as it was */
+  function guestMetrics(result, P, fs) {
+    const out = lapMetrics(result.turns, result.segments, P, fs), ref = result.perLap[result.refId].segments;
+    out.segments.forEach((s, i) => { s.delta = s.time - ref[i].time; });
+    out.times = lapTimes(result.turns, P);
+    return out;
+  }
   /* laps: [{id, prep, time, flags: [..], incidents: [{d}]}]; all of one track, config and car */
   function analyze({ laps, refId, L, fs, profile, names, cache }) {
     if (!laps.length) return null;
@@ -766,23 +789,12 @@
     if (cache && cache.sig !== sig) { cache.sig = sig; cache.map = new Map(); }
     const perLap = {};
     for (const l of laps) {
-      let tm = cache && cache.map.get(l.prep);
-      if (!tm) {
-        tm = {};
-        for (const t of turns) tm[t.name] = turnMetrics(l.prep, t, fs);
-        if (cache) cache.map.set(l.prep, tm);
-      }
-      const p = l.prep, { d, thr, brk } = p.raw;
-      const coast = (a, b) => { let c = 0; for (let i = p.n0; i <= p.n1; i++) if (thr[i] < 5 && brk[i] < 5 && d[i] >= a && d[i] < b) c++; return c / fs; };
-      perLap[l.id] = {
-        turns: tm,
-        segments: segments.map((s) => ({ time: p.time(s.end) - p.time(s.start), exit_speed_kmh: p.val('speed', s.end), coasting_s: coast(s.start, s.end) })),
-        coasting_s: coast(-Infinity, Infinity)
-      };
+      perLap[l.id] = lapMetrics(turns, segments, l.prep, fs, cache && cache.map.get(l.prep));
+      if (cache) cache.map.set(l.prep, perLap[l.id].turns);
     }
     for (const t of turns) t.board = boardZero(t, perLap[ref.id].turns[t.name], L);
     cornerGates(turns, Object.assign({ fs }, ref.prep));
-    for (const l of laps) perLap[l.id].times = Object.fromEntries(turns.map((t) => [t.name, cornerTime(l.prep, t.gate)]));
+    for (const l of laps) perLap[l.id].times = lapTimes(turns, l.prep);
     const refSeg = perLap[ref.id].segments;
     const bests = segments.map((s, i) => {
       let b = null, clean = null;
@@ -1183,6 +1195,53 @@
     let out = null;
     for (const e of events) if (e.from >= a && e.from < b) addSlip(out || (out = {}), e);
     return out;
+  }
+
+  /* ---------- who may be among the quickest through a stretch ---------- */
+  /* metres either side of the stretch that an incident spoils, as for the grip limit */
+  const CLEAN_MARGIN = 50;
+  /* where a lap's samples show it off its way: on the pit road or out of the world (surface -1), a jump in time or distance,
+   * or ground driven again after being put back, which holds the distance still. [from, to] in metres each */
+  function breaks(s, i0, i1) {
+    const out = [];
+    for (let i = i0, held = null; i <= i1; i++) {
+      if (s.mat[i] < 0) out.push([s.d[i], s.d[i]]);
+      if (i === i0) continue;
+      const dt = s.t[i] - s.t[i - 1], reach = Math.max(s.speed[i], s.speed[i - 1]) * Math.max(dt, 0) * 2 + 8;
+      if (dt < 0 || dt >= 0.5 || s.d[i] - s.d[i - 1] > reach) out.push([s.d[i - 1], s.d[i]]);
+      if (s.d[i] !== s.d[i - 1] || s.speed[i] * 3.6 <= 5) held = null;
+      else if (held === null) held = i - 1;
+      else if (s.t[i] - s.t[held] >= 0.1) out.push([s.d[i], s.d[i]]);
+    }
+    return out;
+  }
+  /* whether a stored lap was clean from a to b, in metres, either of which may be beyond the line. before and after: the laps
+   * next to it, if any, whose incidents count where the stretch runs on into them. What the lap can't say counts against it */
+  function cleanThrough(lap, a, b, L, before, after) {
+    const s = lap.s, f = lap.flags;
+    /* sessions stored by an older version don't say whether iRacing accepted the lap */
+    if (!s || !s.d || !s.t || !s.speed || !f || f.invalid !== false || !lap.incidents) return false;
+    const lo = a - CLEAN_MARGIN, hi = b + CLEAN_MARGIN;
+    if (lap.incidents.some((x) => (((x.d - lo) % L) + L) % L <= hi - lo)) return false;
+    if (before && before.incidents.some((x) => x.d - L >= lo && x.d - L <= hi)) return false;
+    if (after && after.incidents.some((x) => x.d + L >= lo && x.d + L <= hi)) return false;
+    for (let i = 0; i < s.d.length; i++) {
+      if (s.d[i] >= a && s.d[i] <= b && (s.speed[i] * 3.6 < 20 || (s.mat && s.mat[i] < 0))) return false;
+    }
+    /* the flags are for the whole lap: only samples that show where it happened can clear the stretch */
+    if (f.pit || f.reset) {
+      if (!s.mat) return false;
+      const off = breaks(s, lap.n0, lap.n1);
+      if (!off.length || off.some(([from, to]) => from <= b && to >= a)) return false;
+    }
+    return true;
+  }
+  /* of laps [{lap, session, ticked}], each session's in the order driven, those in the condition `wet` that may be listed:
+   * every ticked one, and the others that were clean from a to b */
+  function cleanLaps(laps, a, b, L, wet) {
+    const next = (x, y) => (x && y && x.session === y.session && y.lap.num === x.lap.num + 1);
+    return laps.filter((x, i) => isWetLap(x.lap) === wet
+      && (x.ticked || cleanThrough(x.lap, a, b, L, next(laps[i - 1], x) ? laps[i - 1].lap : null, next(x, laps[i + 1]) ? laps[i + 1].lap : null)));
   }
 
   /* ---------- consistency over several laps ---------- */
@@ -1701,7 +1760,7 @@
     return out;
   }
 
-  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, sectionMetrics, sectionGrip, sectionSlips, coversSection, sampleSd, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, trackProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
+  const Analysis = { CLEAN_MARGIN, cleanThrough, cleanLaps, guestMetrics, UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, sectionMetrics, sectionGrip, sectionSlips, coversSection, sampleSd, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, trackProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);

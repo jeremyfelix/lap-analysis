@@ -225,7 +225,7 @@ def run(p, work, name, view):
 
     # 3. one selected corner
     tab('compare'); pg.click('#reset-zoom') if pg.locator('#reset-zoom').is_enabled() else None
-    turns = options('#turn')
+    turns = pg.eval_on_selector_all('#turn optgroup[label="Corners"] option', 'e => e.map(o => o.value)')
     marks = pg.locator('.sf-plot .turn-go')
     check(marks.count() == len(turns) and pg.eval_on_selector_all('.turn-go', 'e => e.every(x => x.getAttribute("role") === "button" && x.tabIndex === 0 && /^Zoom to /.test(x.getAttribute("aria-label")) && x.getBoundingClientRect().height >= 20)'), f'turn numbers are buttons ({marks.count()})')
     want = marks.nth(2).get_attribute('data-go')
@@ -246,12 +246,16 @@ def run(p, work, name, view):
     seg = pg.locator('#segments-table button.go').last
     target = seg.get_attribute('data-go')
     seg.click()
-    check(current() == 'compare' and value('#zoom') == target and value('#turn') != turns[0], f'a segment name zooms the traces; the corner moves into it: {value("#turn")}')
-    inside = value('#turn')
+    # the Corners tab shows the segment meanwhile; the corner that is selected is the one stored with the view
+    corner = lambda: (settle(pg), stored()['prefs']['views'])[1][stored()['prefs']['group']]['turn']
+    check(current() == 'compare' and value('#zoom') == target and value('#turn') == target and corner() != turns[0], f'a segment name zooms the traces; the corner moves into it: {corner()}')
+    inside = corner()
     tab('consistency')
     check(big('#consist-segments button.go') and big('#consist-corners button.go'), 'names there are buttons')
     pg.locator('#consist-segments button.go').last.click()
-    check(current() == 'compare' and value('#zoom') == target and value('#turn') == inside, 'a segment holding the corner leaves it')
+    check(current() == 'compare' and value('#zoom') == target and value('#turn') == target and corner() == inside, 'a segment holding the corner leaves it')
+    pg.click('#reset-zoom')
+    check(value('#turn') == inside, 'and the whole lap goes back to that corner')
     tab('consistency')
     pg.locator('#consist-corners button.go').nth(1).click()
     check(current() == 'corners' and value('#turn') == turns[1], 'a corner name there opens the corners tab')

@@ -118,6 +118,25 @@ button.remove{flex:none;border:0;background:none;color:var(--muted);text-decorat
 .sf-svg{display:block;overflow:visible}
 /* the section's own row stands apart from the segments and corners it crosses, which are marked too */
 .data tr.section-row>th{box-shadow:inset 3px 0 0 var(--s0)}
+/* the quickest through the stretch zoomed to: rows of 32 px, buttons big enough for a finger where one is used */
+#through{margin:8px 0}#through summary{font-weight:600;overflow-wrap:anywhere}#through .note{margin-top:4px}#corner-unticked:empty{display:none}
+#corner-unticked{margin:4px 0}#corner-unticked button.go{min-width:0;padding:0}
+#through-table{width:auto;min-width:min(100%,640px)}#through-table th,#through-table td{padding:1px 6px;height:32px;vertical-align:middle}#through-table thead th{white-space:normal}
+#through-table .use-head{text-align:center}
+.unticked{color:var(--muted);font-size:12px;margin-left:8px;white-space:normal}
+.through-use button{min-width:32px;min-height:28px;padding:0 6px;margin-left:4px;touch-action:manipulation}.through-use button:first-child{margin-left:0}
+.through-use button[aria-pressed=true]{background:var(--fg);color:var(--bg);border-color:var(--fg);font-weight:600}
+@media(max-width:700px),(pointer:coarse){.through-use button{min-width:40px;min-height:40px}}
+/* on a phone each lap takes two rows, so that nothing has to scroll sideways */
+@media(max-width:520px){
+#through-table{display:block;width:100%;min-width:0;white-space:normal}#through-table tbody{display:block}
+#through-table thead{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%)}
+#through-table tbody tr{display:grid;grid-template-columns:minmax(0,1fr) auto auto;grid-template-areas:"name time gap" "lap use use" "min exit .";align-items:center;column-gap:8px;border-bottom:1px solid var(--line);padding:4px 0}
+#through-table tbody :is(th,td){border:0;padding:0;height:auto;position:static}
+#through-table tbody th{grid-area:name;min-width:0}.through .unticked{display:block;margin:0}
+.through-time{grid-area:time}.through-gap{grid-area:gap;min-width:52px}.through-lap{grid-area:lap;justify-self:start;white-space:nowrap}.through-use{grid-area:use;justify-self:end;white-space:nowrap}
+.through-min{grid-area:min;justify-self:start}.through-exit{grid-area:exit}.through .extra-col::before{content:attr(data-label);color:var(--muted)}
+}
 /* the section strip. A handle stands outside the end it moves, so the two never lie on each other; the bar is inset to leave
  * them room at the ends of the lap. Only the handles and the filled part keep a finger from scrolling the page */
 #section-strip{margin:8px 0}

@@ -151,7 +151,10 @@ def run(p, work, name, view):
     check(value('#turn') == selected and heads('#corners-table')[1] == 'Corner time (s)' and text('#corners-title') == 'Corner by corner' and pg.locator('#rename-corners').is_visible() and 'Section' not in ' '.join(labels('#turn')), 'choosing a corner goes to it')
     show(pg, 'traces')
     check(value('#zoom') == 'turn:' + selected and rows('#pair-segments')[0][0] != 'Section', 'and the section is gone')
-    pg.select_option('#zoom', 'seg:0'); chosen_turn = value('#turn'); pg.select_option('#zoom', 'custom'); pg.select_option('#zoom', 'all')
+    pg.select_option('#zoom', 'seg:0')
+    check(value('#turn') == 'seg:0', 'the Corners tab shows the segment zoomed to')
+    pg.select_option('#zoom', 'all'); chosen_turn = value('#turn')
+    pg.select_option('#zoom', 'seg:0'); pg.select_option('#zoom', 'custom'); pg.select_option('#zoom', 'all')
     check(value('#turn') == chosen_turn, 'the selected corner is kept through a section')
 
     # the mouse drags across a trace

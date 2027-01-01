@@ -14,7 +14,7 @@
   };
 
   const sessions = new Map();
-  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {}, allRows: false, moreCols: false, slipOpen: false, shiftOpen: false, mapColor: 'time', cornerSort: 'corner', raceLength: '', raceUnit: 'laps', spareLaps: '1', allShifts: false, tab: 'laps', lapsOpen: false, views: {} };
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {}, allRows: false, moreCols: false, slipOpen: false, shiftOpen: false, mapColor: 'time', cornerSort: 'corner', raceLength: '', raceUnit: 'laps', spareLaps: '1', allShifts: false, tab: 'laps', lapsOpen: false, views: {}, guests: {}, throughOpen: true };
   let store = null;
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null, consist: null, fuel: null };
   const preps = new WeakMap(), cache = {};
@@ -182,14 +182,27 @@
   /* lap A or B by id, with its samples prepared */
   function lapById(id) {
     const l = model.pool.find((x) => x.id === id);
-    if (l && !l.prep) {
+    if (l) prepOf(l);
+    return l;
+  }
+  /* a guest is an unticked lap on the traces: the analysis is made without it, and it is measured against the result */
+  const guestCache = new WeakMap();
+  function guestMetrics(l) {
+    let c = guestCache.get(model.result);
+    if (!c) guestCache.set(model.result, (c = new Map()));
+    if (!c.has(l.prep)) c.set(l.prep, A.guestMetrics(model.result, l.prep, model.first.fs));
+    return c.get(l.prep);
+  }
+  const metricsOf = (l) => (l.partial ? A.partialMetrics(model.result, l.prep, model.first.fs) : model.result.perLap[l.id] || guestMetrics(l));
+  /* a lap with its samples prepared */
+  function prepOf(l) {
+    if (!l.prep) {
       let p = preps.get(l.lap);
       if (!p || p.L !== model.L) preps.set(l.lap, (p = A.prepare(l.lap, model.L)));
       l.prep = p;
     }
-    return l;
+    return l.prep;
   }
-  const metricsOf = (l) => (l.partial ? A.partialMetrics(model.result, l.prep, model.first.fs) : model.result.perLap[l.id]);
 
   /* g-forces and grip, from measured readings only. The limit comes from every complete lap of the group, in its condition, that has them */
   let gripKey = '', gripLimit = null;
@@ -288,17 +301,21 @@
     const profile = A.trackProfile(first.track, L);
     const fs = first.fs;
     const partials = partialList(list, names);
+    const guests = keptGuests(laps, wet);
+    for (const l of guests) l.guest = true;
+    /* what can be on the traces */
+    const pool = laps.filter((l) => l.selected || l.guest).concat(partials);
     const byTime = selected.slice().sort((a, b) => a.time - b.time);
     /* lap A is settled before the analysis, which measures against it. A lap pinned in Settings takes its place as the reference */
     const pinned = selected.find((l) => l.id === prefs.refs[prefs.group]);
-    if (selected.length && (!view.pickedA || !selected.concat(partials).some((l) => l.id === view.a))) { view.a = (byTime.find((l) => !l.flags.length) || byTime[0]).id; view.pickedA = false; }
+    if (selected.length && (!view.pickedA || !pool.some((l) => l.id === view.a))) { view.a = (byTime.find((l) => !l.flags.length) || byTime[0]).id; view.pickedA = false; }
     const refId = pinned ? pinned.id : selected.some((l) => l.id === view.a) ? view.a : undefined;
     const result = selected.length ? A.analyze({ laps: selected, refId, L, fs, profile, names: { corner: cornerName }, cache: (cache[prefs.group] = cache[prefs.group] || {}) }) : null;
     /* no session of this track and car has a complete lap: the traces compare incomplete ones, with no reference lap */
     const bare = !laps.length && partials.length > 0;
     /* a section picked before has to lie within the lap */
     if (view.zoom === 'range' && !(view.range && view.range[0] >= 0 && view.range[1] <= L && view.range[1] - view.range[0] >= MIN_SECTION)) { view.zoom = 'all'; view.range = null; }
-    model = { groups: all, list, names, first, L, wet, laps, own, selected, pinned, partials, pool: selected.concat(partials), result, bare, profile: profile ? profile.name : '', trackKey: tk, cornerName };
+    model = { groups: all, list, names, first, L, wet, laps, own, selected, pinned, partials, guests, pool, result, bare, profile: profile ? profile.name : '', trackKey: tk, cornerName };
     pruneSlots();
     const has = (id) => model.pool.some((l) => l.id === id);
     if (bare) {
@@ -327,6 +344,22 @@
       const braked = result.turns.filter((t) => t.bw).sort((a, b) => a.refMin - b.refMin);
       view.turn = result.turns.length ? (braked[0] || result.turns[0]).name : null;
     }
+  }
+
+  /* ---------- guests ---------- */
+  /* an unticked lap admitted to the traces stays only while it is on them and unticked */
+  function keptGuests(laps, wet) {
+    const had = (prefs.guests || {})[prefs.group] || [];
+    if (!had.length) return [];
+    const on = new Set([view.pickedA && view.a, view.pickedB && view.b, ...slots()]);
+    const kept = laps.filter((l) => had.includes(l.id) && on.has(l.id) && !l.selected && A.isWetLap(l.lap) === wet);
+    if (kept.length !== had.length) { setGuests(kept.map((l) => l.id)); savePrefs(); }
+    return kept;
+  }
+  const setGuests = (ids) => { prefs.guests = Object.assign({}, prefs.guests, { [prefs.group]: ids }); };
+  function admit(l) {
+    const ids = (prefs.guests || {})[prefs.group] || [];
+    if (!l.selected && !ids.includes(l.id)) setGuests(ids.concat(l.id));
   }
 
   /* ---------- conditions ---------- */
@@ -376,7 +409,7 @@
     if (value !== null && value !== undefined) sel.value = value;
   }
   /* the lap and its time come first, as a narrow box cuts off the end; the session is named only where there are several */
-  const lapLabel = (l) => l.short + ' · ' + (l.partial ? coverage(l) : lapTime(l.time)) + (model.list.length > 1 ? ' · ' + model.names.get(l.session.id) : '');
+  const lapLabel = (l) => l.short + ' · ' + (l.partial ? coverage(l) : lapTime(l.time)) + (model.list.length > 1 ? ' · ' + model.names.get(l.session.id) : '') + (l.guest ? ' · unticked' : '');
   const lapOption = (l) => [l.id, lapLabel(l), model.names.get(l.session.id) + ' · ' + l.session.type];
   const partialOption = (l) => [l.id, lapLabel(l), model.names.get(l.session.id) + ' · Incomplete laps', metres(l)];
 
@@ -410,6 +443,7 @@
     /* charts can't be measured while hidden, so they are drawn when shown, if anything changed meanwhile */
     if (tab === 'compare' && tracesDirty) drawTraces();
     if (tab === 'fuel' && fuelDirty) drawFuel();
+    if (tab === 'corners' && model && model.result) renderQuicker();
     if (past) window.scrollBy(0, ['nolaps', 'bare', 'panel-' + tab].map($).find((e) => !e.hidden).getBoundingClientRect().top - stick - 8);
   }
   /* how much of the top of the window the bar takes while the page scrolls under it */
@@ -687,7 +721,8 @@
     if (!s) return;
     const g = groupKey(s);
     const snap = { s, overrides: prefs.overrides[id], ref: prefs.refs[g], extras: (prefs.extras || {})[g], saved: (prefs.views || {})[g],
-      group: prefs.group, view: Object.assign({}, view), open: $('sessions-card').open };
+      guests: (prefs.guests || {})[g], group: prefs.group, view: Object.assign({}, view), open: $('sessions-card').open };
+    if (snap.guests) prefs.guests = Object.assign({}, prefs.guests, { [g]: snap.guests.filter((x) => !x.startsWith(id + '#')) });
     sessions.delete(id);
     dataRev++;
     delete prefs.overrides[id];
@@ -745,6 +780,7 @@
     put(prefs.refs, g, u.ref);
     prefs.extras = Object.assign({}, prefs.extras); put(prefs.extras, g, u.extras);
     prefs.views = Object.assign({}, prefs.views); put(prefs.views, g, u.saved);
+    prefs.guests = Object.assign({}, prefs.guests); put(prefs.guests, g, u.guests);
     prefs.group = u.group;
     Object.assign(view, u.view, { locked: false, at: null });
     reopen(u.s);
@@ -758,7 +794,7 @@
 
   function renderTraceControls() {
     for (const key of SHOW) $('show-' + key).checked = showing(key);
-    const options = model.selected.map(lapOption).concat(model.partials.map(partialOption));
+    const options = model.pool.map((l) => (l.partial ? partialOption : lapOption)(l));
     for (const [id, value] of [['lapA', view.a], ['lapB', view.b]]) {
       fillSelect($(id), options, value);
       const l = model.pool.find((x) => x.id === value);
@@ -911,7 +947,8 @@
     drawTraces();
     renderPair();
     /* the corners tab shows the section while there is one */
-    if (model.result && (view.turn !== was || z.startsWith('turn:') || z === 'range' || from === 'range')) renderCorners();
+    /* and the segment while zoomed to one */
+    if (model.result && (view.turn !== was || /^(turn:|seg:|range)/.test(z) || /^(seg:|range)/.test(from))) renderCorners();
   }
   const selectCorner = (name) => setZoom('turn:' + name);
   /* the corner that goes with a zoom: the one zoomed to, or, in a segment without the one selected, its slowest braked corner, else its first */
@@ -927,11 +964,123 @@
     view.pickedTurn = true;
   }
 
+  /* ---------- the quickest through a stretch ---------- */
+  /* what a zoom is to: a corner between its gates, a segment or a section. Null for the whole lap */
+  function stretchAt(z) {
+    const r = model.result, [kind, key] = z.split(':');
+    if (!r) return null;
+    if (kind === 'turn') { const t = r.turns.find((x) => x.name === key); return t && t.gate ? { kind, t, sec: t.gate, name: t.label } : null; }
+    if (kind === 'seg') { const s = r.segments[+key]; return s ? { kind, i: +key, sec: [s.start, s.end], name: s.shown } : null; }
+    return kind === 'range' && view.range ? { kind, sec: view.range, name: 'this section' } : null;
+  }
+  /* a lap's time through it, and on request its speeds: the figures shown elsewhere for the same lap */
+  function passOf(l, st) {
+    const fs = model.first.fs, m = l.selected ? model.result.perLap[l.id] : null, P = prepOf(l);
+    if (st.kind === 'turn') return { l, time: m ? m.times[st.t.name] : A.cornerTime(P, st.t.gate), speeds: () => (m ? m.turns[st.t.name] : A.turnMetrics(P, st.t, fs)) };
+    const figures = () => A.sectionMetrics(P, st.sec[0], st.sec[1], fs);
+    if (st.kind === 'seg') return { l, time: m ? m.segments[st.i].time : P.time(st.sec[1]) - P.time(st.sec[0]), speeds: figures };
+    const v = figures();
+    return { l, time: v ? v.time : null, speeds: () => v };
+  }
+  /* every lap that may be listed, quickest first */
+  function passes(st) {
+    const laps = model.laps.map((l) => ({ l, lap: l.lap, session: l.session, ticked: l.selected }));
+    return A.cleanLaps(laps, st.sec[0], st.sec[1], model.L, model.wet).map((x) => passOf(x.l, st))
+      .filter((x) => Number.isFinite(x.time)).sort((p, q) => p.time - q.time || p.l.time - q.l.time);
+  }
+  const LISTED = 5;
+  /* the list on the Compare tab: null where there is none */
+  function quickThrough() {
+    const st = stretchAt(view.zoom), all = st ? passes(st) : [];
+    return all.length ? { st, rows: all.slice(0, LISTED).map((x) => Object.assign(x, { m: x.speeds() })) } : null;
+  }
+  const ordinal = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  /* why a lap in the list isn't ticked, by hand or by its weightiest flag */
+  const WHY = { reset: 'reset on this lap', pit: 'pit lap', stop: 'stopped on this lap', slow: 'slow lap' };
+  function whyUnticked(l) {
+    if ((prefs.overrides[l.session.id] || {})[l.lap.key] === false) return 'unticked by you';
+    const flag = FLAG_ORDER.find((x) => l.flags.includes(x)), turns = model.result.turns;
+    const near = (d) => { const i = A.cornerAfter(d, turns, model.L); return i < 0 ? Math.round(d) + ' m' : turns[i].label; };
+    /* where it stopped tells whether being quick here is what led to it */
+    if (flag === 'stop') {
+      const { s, n0, n1 } = l.lap, i = s.speed.findIndex((v, j) => j >= n0 && j <= n1 && v * 3.6 < 20);
+      if (i >= 0) return 'unticked: stopped at ' + near(s.d[i]);
+    }
+    if (flag !== 'incident') return 'unticked: ' + (WHY[flag] || flag);
+    const at = [...new Set(l.incidents.map((x) => near(x.d)))];
+    return 'unticked: incident' + (at.length > 1 ? 's' : '') + ' at ' + at.join(', ');
+  }
+  /* puts a lap from the list on the traces: as A, as B, or as one more, which pressed again takes it off */
+  function useLap(l, where) {
+    if (where !== '+') {
+      if (view[where] === l.id) return;
+      admit(l);
+      view[where] = l.id; view.pickedA = view.pickedB = true;
+      if (!view.locked) view.at = null;
+      saveView();
+      render();
+      return;
+    }
+    const list = slots().slice(), at = list.indexOf(l.id);
+    if (at >= 0 && taken(l.id)) { list[at] = null; setSlots(list); return; }
+    /* it may be waiting in a place of its own since it was unticked */
+    const free = at >= 0 ? at : list.findIndex((x) => !taken(x));
+    if (free < 0) return;
+    admit(l);
+    list[free] = l.id;
+    setSlots(list, !l.selected);
+  }
+  function renderThrough() {
+    const box = $('through'), table = $('through-table');
+    const focused = box.contains(document.activeElement) && document.activeElement.getAttribute('data-use');
+    box.hidden = !through;
+    if (!through) { table.replaceChildren(); return; }
+    box.open = prefs.throughOpen !== false;
+    const { st, rows } = through, best = rows[0].time, kv = speedFactor();
+    $('through-title').textContent = 'Quickest through ' + st.name + ' · ' + rows[0].l.name + ', ' + best.toFixed(3) + ' s';
+    /* a lap's place among all the laps of this condition; one iRacing didn't accept, or with a reset, has no time to rank */
+    const timed = model.own.filter((x) => !x.lap.flags.invalid && !x.lap.flags.reset);
+    const place = (l) => (timed.includes(l) ? ' · ' + ordinal(1 + timed.filter((x) => x.time < l.time).length) : '');
+    const list = slots(), full = list.every(taken);
+    const use = (l, where, text, label, on, off) => h('button', { type: 'button', 'data-use': where + '|' + l.id, 'aria-label': label, 'aria-pressed': String(on), disabled: off, text, onclick: () => useLap(l, where) });
+    const speed = (v) => num(v === null || v === undefined ? null : v * kv, 1);
+    table.replaceChildren(
+      h('thead', null, h('tr', null, headCell(null, 'Lap'), headCell(null, 'Time (s)'), headCell(null, 'Gap (s)'), headCell(null, 'Lap time'),
+        headCell(null, 'Min speed (' + speedUnit() + ')', { class: 'extra-col' }), headCell(null, 'Exit speed (' + speedUnit() + ')', { class: 'extra-col' }), h('th', { scope: 'col', class: 'use-head', text: 'On the traces' }))),
+      h('tbody', null, ...rows.map(({ l, time, m }) => {
+        const why = l.selected ? null : whyUnticked(l), at = list.indexOf(l.id), a = view.a === l.id, b = view.b === l.id, extra = !a && !b && at >= 0 && taken(l.id);
+        return h('tr', null,
+          h('th', { scope: 'row' }, h('span', { class: 'through-name', text: l.name }), why && h('span', { class: 'unticked', title: why + (l.flags.length ? ' · flags: ' + l.flags.join(', ') : ''), text: why })),
+          h('td', { class: 'through-time', text: time.toFixed(3) }), h('td', { class: 'through-gap', text: signed(time - best, 3) }),
+          h('td', { class: 'through-lap', text: lapTime(l.time) + place(l) }),
+          h('td', { class: 'extra-col through-min', 'data-label': 'Min ', text: speed(m && m.min_speed_kmh) }), h('td', { class: 'extra-col through-exit', 'data-label': 'Exit ', text: speed(m && m.exit_speed_kmh) }),
+          h('td', { class: 'through-use' },
+            use(l, 'a', 'A', 'Use ' + l.name + ' as lap A', a, false), use(l, 'b', 'B', 'Use ' + l.name + ' as lap B', b, false),
+            use(l, '+', extra ? LETTERS[at + 2] : '+', 'Add ' + l.name + ' to the traces', extra, !extra && (a || b || full))));
+      })));
+    $('through-note').textContent = rows.some((x) => !x.l.selected) ? 'Unticked laps are here because they were clean through this stretch. Using one here doesn’t tick it. One that went wrong soon after may have been carrying too much speed.' : '';
+    if (focused) { const again = [...table.querySelectorAll('[data-use]')].find((e) => e.getAttribute('data-use') === focused); if (again) again.focus({ preventScroll: true }); }
+  }
+  /* on the Corners tab: an unticked clean lap that was quicker than every ticked one */
+  function renderQuicker() {
+    const box = $('corner-unticked');
+    /* laps are prepared only for what is on show */
+    const z = /^(seg:|range)/.test(view.zoom) ? view.zoom : 'turn:' + view.turn, st = tab === 'corners' ? stretchAt(z) : null;
+    const other = st && passes(st).find((x) => !x.l.selected);
+    const quicker = other && model.byTime.every((l) => { const time = passOf(l, st).time; return !Number.isFinite(time) || other.time < time - 0.0005; });
+    keepGo(box, () => box.replaceChildren(...(quicker ? [goButton('quicker', other.l.name, () => goTo('compare', z, view.range)), ', unticked, was quicker here: ' + other.time.toFixed(3) + ' s.'] : [])));
+  }
+
   const COLORS = ['var(--s0)', 'var(--s1)', 'var(--c2)', 'var(--c3)', 'var(--c4)'];
   /* laps beyond A and B are dashed, so they can be told apart without colour; each keeps its letter while it stays */
   const DASH = [null, null, '8 3', '2 2', '9 3 2 3'], LETTERS = 'ABCDE';
   const slots = () => (prefs.extras && prefs.extras[prefs.group]) || [null, null, null];
-  function setSlots(list) { prefs.extras = Object.assign({}, prefs.extras, { [prefs.group]: list }); savePrefs(); drawTraces(); }
+  /* guests: whether one is being admitted. With any, who is in the model can change, so all of it is built again */
+  function setSlots(list, guests) {
+    prefs.extras = Object.assign({}, prefs.extras, { [prefs.group]: list });
+    savePrefs();
+    if (guests || model.guests.length) render(); else drawTraces();
+  }
   /* the laps on the traces as {l, k}: A, B, then whichever extras are on offer and not already A or B */
   function compared() {
     const out = [view.a, view.b].map((id, k) => ({ l: lapById(id), k }));
@@ -948,29 +1097,33 @@
     if (free >= 0 && id) { list[free] = id; setSlots(list); }
   }
   const taken = (id) => !!id && model.pool.some((l) => l.id === id);
-  /* the quickest ticked laps not on the traces, as many as there is room for */
+  /* the quickest laps not on the traces, as many as there is room for: of the list of those quickest through the stretch
+   * zoomed to, while there is one, else of the ticked laps */
   function quickestLeft() {
-    const list = slots(), on = new Set([view.a, view.b, ...list]);
-    return (model.byTime || []).filter((l) => !on.has(l.id)).slice(0, list.filter((id) => !taken(id)).length).map((l) => l.id);
+    const list = slots(), on = new Set([view.a, view.b, ...list.filter(taken)]);
+    const from = through ? through.rows.map((x) => x.l) : model.byTime || [];
+    return from.filter((l) => !on.has(l.id)).slice(0, list.filter((id) => !taken(id)).length);
   }
   function addQuickest() {
-    const add = quickestLeft();
-    setSlots(slots().map((id) => (taken(id) ? id : add.shift() || null)));
+    const add = quickestLeft(), guests = add.some((l) => !l.selected);
+    add.forEach(admit);
+    setSlots(slots().map((id) => (taken(id) ? id : add.length ? add.shift().id : null)), guests);
   }
   function renderExtras() {
     const list = slots(), onTraces = new Set([view.a, view.b, ...list]);
-    const options = model.selected.map(lapOption).concat(model.partials.map(partialOption)).filter((o) => !onTraces.has(o[0]));
+    const options = model.pool.map((l) => (l.partial ? partialOption : lapOption)(l)).filter((o) => !onTraces.has(o[0]));
     const full = list.every(taken);
     fillSelect($('add-lap'), [['', full ? 'Five laps shown' : 'Choose a lap…'], ...options], '');
     $('add-lap').disabled = full || !options.length;
     const add = quickestLeft().length;
-    $('quickest').textContent = 'Add ' + (add || 3) + ' quickest';
+    $('quickest').textContent = 'Add ' + (add || 3) + ' quickest' + (through ? ' here' : '');
+    $('quickest').title = through ? 'Adds the quickest in the list below not already on the traces, up to three' : 'Adds the quickest ticked laps not already on the traces, up to three';
     $('quickest').disabled = !add;
     const chips = list.map((id, j) => {
       const l = id && model.pool.find((x) => x.id === id);
       if (!l) return null;
       const k = j + 2, same = id === view.a ? ' (same as lap A)' : id === view.b ? ' (same as lap B)' : '';
-      return h('li', { class: 'chip' }, lineKey(k), h('b', { text: LETTERS[k] }), h('span', { text: l.name + same }),
+      return h('li', { class: 'chip' }, lineKey(k), h('b', { text: LETTERS[k] }), h('span', { text: l.name + (l.guest ? ' · unticked' : '') + same }),
         h('button', { type: 'button', 'data-slot': j, 'aria-label': 'Remove lap ' + LETTERS[k] + ', ' + l.name, text: '×', onclick: () => { const next = slots().slice(); next[j] = null; setSlots(next); $('add-lap').focus(); } }));
     }).filter(Boolean);
     $('lap-chips').replaceChildren(...chips);
@@ -1234,6 +1387,8 @@
   }
 
   let hideCross = null, touched = false;
+  /* the list of the quickest through the stretch zoomed to */
+  let through = null;
   /* whether a chart is out of date because it was hidden, and the width it was last drawn to */
   let tracesDirty = false, fuelDirty = false, tracesWidth = 0, fuelWidth = 0;
   /* a held reading stays on screen as the page scrolls. One listener for good; each drawing of the traces says where its box goes */
@@ -1250,7 +1405,9 @@
     /* extras first, so that A and B are drawn on top */
     const drawn = sets.slice(2).concat(sets.slice(0, 2));
     staleNote(sets.map((s) => [LETTERS[s.k], s.l]));
+    through = quickThrough();
     renderExtras();
+    renderThrough();
     const P = A0.prep, Q = B0.prep, d = P.D, L = model.L, r = model.result, corners = r ? r.turns : [];
     const [x0, x1] = zoomRange();
     let i0 = Math.max(0, Math.floor(x0)); const i1 = Math.min(d.length - 1, x1 >= L ? d.length - 1 : Math.floor(x1));
@@ -1947,7 +2104,7 @@
     if (!best) return '';
     let worst = null;
     for (const l of new Set([lapById(view.a), lapById(view.b)])) {
-      const mine = l.id !== quickest.id && cornerTime(l, t) !== null && info(l), s = mine && A.gripShortfall(t, best, mine);
+      const mine = !l.guest && l.id !== quickest.id && cornerTime(l, t) !== null && info(l), s = mine && A.gripShortfall(t, best, mine);
       if (s && (!worst || s.best - s.lap > worst.s.best - worst.s.lap)) worst = { l, s };
     }
     if (!worst) return '';
@@ -1977,21 +2134,23 @@
 
   function renderCorners() {
     const r = model.result;
-    const word = model.profile ? 'Turn' : 'Detected corner', sec = section();
-    $('turn-label').textContent = word + (sec ? ' or section' : '');
-    $('corners-title').textContent = sec ? 'Picked section' : 'Corner by corner';
-    const choices = r.turns.map((t) => [t.name, t.label, t.bw ? (model.profile ? 'Braked' : 'Braked on the reference lap') : 'Not braked']);
-    if (sec) choices.push(['section', 'Section ' + stretch(sec), 'Picked on the traces']);
-    fillSelect($('turn'), choices, sec ? 'section' : view.turn);
+    const word = model.profile ? 'Turn' : 'Detected corner', picked = section();
+    /* while zoomed to a segment or a section it takes the place of the selected corner, which is kept for afterwards */
+    const seg = view.zoom.startsWith('seg:') ? r.segments[+view.zoom.slice(4)] : null, sec = picked || (seg && [seg.start, seg.end]) || null;
+    $('turn-label').textContent = word + (picked ? ', segment or section' : ' or segment');
+    $('corners-title').textContent = seg ? 'Segment ' + seg.shown : picked ? 'Picked section' : 'Corner by corner';
+    const choices = r.turns.map((t) => [t.name, t.label, 'Corners']).concat(r.segments.map((s, i) => ['seg:' + i, s.shown, 'Segments']));
+    if (picked) choices.push(['section', 'Section ' + stretch(picked), 'Picked on the traces']);
+    fillSelect($('turn'), choices, picked ? 'section' : seg ? view.zoom : view.turn);
     $('corners-detected').hidden = model.profile;
-    /* while there is a section it takes the place of the selected corner, which is kept for afterwards */
     const t = sec ? null : r.turns.find((x) => x.name === view.turn);
     $('nocorners').hidden = !!t || !!sec;
     $('turn-show').hidden = !t && !sec;
     $('rename-corners').hidden = !!sec;
     const table = $('corners-table');
-    renderSlips(t, sec);
-    renderDownshifts(t, sec);
+    renderSlips(t, sec, seg);
+    renderDownshifts(t, sec, seg);
+    renderQuicker();
     $('corner-sort').hidden = !t && !sec;
     $('corner-best').textContent = '';
     $('corner-typical').textContent = '';
@@ -2000,8 +2159,8 @@
     if (!t && !sec) { table.replaceChildren(); return; }
     const byCorner = prefs.cornerSort !== 'lap';
     $('sort-corner').checked = byCorner; $('sort-lap').checked = !byCorner;
-    $('sort-corner-text').textContent = sec ? 'Section time' : 'Corner time';
-    if (sec) return renderSectionTable(sec, byCorner);
+    $('sort-corner-text').textContent = seg ? 'Segment time' : sec ? 'Section time' : 'Corner time';
+    if (sec) return renderSectionTable(sec, byCorner, seg);
     /* quickest first through the corner; laps without a time go last, and equal times keep lap-time order */
     const ranked = model.byTime.filter((l) => cornerTime(l, t) !== null).sort((a, b) => cornerTime(a, t) - cornerTime(b, t));
     const best = ranked.length ? cornerTime(ranked[0], t) : null;
@@ -2030,17 +2189,18 @@
   const SECTION_COLS = [['brake_onset_m', 'Brake point (m)'], ['peak_brake_pct', 'Peak brake (%)'], ['brake_release_m', 'Brake release (m)'], ['entry_speed_kmh', 'Entry speed', true],
     ['min_speed_kmh', 'Min speed', true], ['exit_speed_kmh', 'Exit speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'],
     ['braking_s', 'Braking (s)', false, 2], ['coasting_s', 'Coasting (s)', false, 2], ['grip', 'Grip used (%)', false, 0], ['peak_lat_g', 'Peak lateral g', false, 2]];
-  function renderSectionTable(sec, byTime) {
+  function renderSectionTable(sec, byTime, seg) {
+    const word = seg ? 'segment' : 'section', Word = seg ? 'Segment' : 'Section';
     const r = model.result, laps = model.byTime, of = new Map(laps.map((l) => [l, sectionOf(l, sec)]));
     const time = (l) => of.get(l).time;
     const ranked = laps.slice().sort((a, b) => time(a) - time(b)), best = time(ranked[0]);
-    $('corner-best').textContent = 'Quickest through this section: ' + ranked[0].name + ', ' + best.toFixed(3) + ' s'
+    $('corner-best').textContent = 'Quickest through this ' + word + ': ' + ranked[0].name + ', ' + best.toFixed(3) + ' s'
       + (ranked.length > 1 ? ', ' + (time(ranked[1]) - best).toFixed(3) + ' s ahead of the next.' : '.');
     const times = laps.map(time);
     if (times.length >= 3) $('corner-typical').textContent = 'Typical ' + A.median(times).toFixed(2) + ' s, spread ' + A.sampleSd(times).toFixed(2) + ' s over ' + times.length + ' laps.';
     /* no definitions on entry and exit speed: theirs are a corner's */
     const defs = { brake_onset_m: 'brake-point', brake_release_m: 'release', throttle_pickup_m: 'pickup', full_throttle_m: 'full', grip: 'grip-used', peak_lat_g: 'peak' };
-    const head = h('tr', null, headCell(null, 'Lap'), headCell('section', 'Section time (s)'), headCell(null, 'Gap to best (s)', { class: 'extra-col' }), headCell(null, 'Lap time (s)', { class: 'extra-col' }),
+    const head = h('tr', null, headCell(null, 'Lap'), headCell(seg ? null : 'section', Word + ' time (s)'), headCell(null, 'Gap to best (s)', { class: 'extra-col' }), headCell(null, 'Lap time (s)', { class: 'extra-col' }),
       ...SECTION_COLS.map((c) => headCell(defs[c[0]] || null, cornerHead(c), { class: colClass(c[0]) })));
     const rows = fewRows(byTime ? ranked : laps).map((l) => {
       const v = time(l), fastest = v - best < 0.0005;
@@ -2050,13 +2210,13 @@
         ...SECTION_COLS.map((c) => h('td', { class: colClass(c[0]), text: figure(of.get(l), c) })));
     });
     $('corners-table').replaceChildren(h('thead', null, head), h('tbody', null, ...rows));
-    $('corners-note').textContent = 'Rows are sorted by ' + (byTime ? 'section time' : 'lap time') + '; the reference lap, ' + model.ref.name + ', is highlighted. The section runs from '
-      + Math.round(sec[0]) + ' m to ' + Math.round(sec[1]) + ' m; entry speed is at its start, exit speed at its end. Brake point, peak brake and release are those of the heaviest braking that starts in the section, '
+    $('corners-note').textContent = 'Rows are sorted by ' + (byTime ? word + ' time' : 'lap time') + '; the reference lap, ' + model.ref.name + ', is highlighted. The ' + word + ' runs from '
+      + Math.round(sec[0]) + ' m to ' + Math.round(sec[1]) + ' m; entry speed is at its start, exit speed at its end. Brake point, peak brake and release are those of the heaviest braking that starts in the ' + word + ', '
       + 'by pressure over time; release is blank if it comes after the end. Throttle pickup and full throttle are looked for after that braking, or after the slowest point. Distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
   }
 
   /* ---------- locks and slides by corner, on every complete lap: many a lap with a lock isn't ticked ---------- */
-  function renderSlips(t, sec) {
+  function renderSlips(t, sec, seg) {
     $('slips').hidden = !t && !sec;
     if (!t && !sec) return;
     const r = model.result, L = model.L;
@@ -2095,7 +2255,7 @@
     });
     $('slip-over-scroll').hidden = !any && !picked;
     $('slip-over').replaceChildren(head(model.profile ? 'Turn' : 'Corner'), h('tbody', null,
-      sec && h('tr', { class: 'sf-ref section-row' }, h('th', { scope: 'row', text: 'Section', title: stretch(sec) }), ...cells(picked || {})),
+      sec && h('tr', { class: 'sf-ref section-row' }, h('th', { scope: 'row', text: seg ? 'Segment' : 'Section', title: stretch(sec) }), ...cells(picked || {})),
       ...r.turns.map((u, i) => over[i] && h('tr', { class: u === t ? 'sf-ref' : null },
         h('th', { scope: 'row' }, h('button', { type: 'button', class: 'slip-turn', 'data-slip-turn': u.name, 'aria-current': u === t ? 'true' : null, text: u.label, onclick: () => selectCorner(u.name) })),
         ...cells(over[i]))).filter(Boolean)));
@@ -2107,7 +2267,7 @@
     const hit = (x) => !!at(x) && A.SLIP_KINDS.some((k) => at(x)[k]);
     /* the laps with something to say: an event, or something not known */
     const shown = laps.filter((x) => hit(x) || !x.corners || x.unsure), withAny = laps.filter(hit).length, clear = laps.length - shown.length;
-    $('slip-title').textContent = (sec ? 'Section ' + stretch(sec) : t.label) + ', lap by lap · ' + withAny + ' of ' + count(laps.length) + ' with any';
+    $('slip-title').textContent = (seg ? seg.shown : sec ? 'Section ' + stretch(sec) : t.label) + ', lap by lap · ' + withAny + ' of ' + count(laps.length) + ' with any';
     $('slip-details').hidden = !withAny;
     $('slip-none').textContent = clear ? count(clear) + ' had none.' : '';
     $('slip-none').hidden = !clear;
@@ -2120,16 +2280,16 @@
   }
 
   /* ---------- downshifts into one corner, on every lap of the track and car ---------- */
-  function renderDownshifts(t, sec) {
+  function renderDownshifts(t, sec, seg) {
     const table = $('shift-table');
     $('shifts').hidden = !t && !sec;
     table.replaceChildren();
     if (!t && !sec) return;
     const r = model.result, L = model.L, turn = r.turns.indexOf(t), top = corneringLimit();
-    $('shift-title').replaceChildren(term('downshift', 'Downshifts'), ', ' + (sec ? 'section ' + stretch(sec) : t.label));
+    $('shift-title').replaceChildren(term('downshift', 'Downshifts'), ', ' + (seg ? 'segment ' + seg.shown : sec ? 'section ' + stretch(sec) : t.label));
     $('all-shifts').checked = prefs.allShifts;
     const exit = sec ? sec[1] : ((t.exit % L) + L) % L;
-    const where = sec ? 'in this section' : 'before this corner';
+    const where = seg ? 'in this segment' : sec ? 'in this section' : 'before this corner';
     const all = model.laps.concat(model.partials);
     const order = (a, b) => model.list.indexOf(a.session) - model.list.indexOf(b.session) || a.lap.num - b.lap.num || (a.lap.from || 0) - (b.lap.from || 0);
     /* an incomplete lap belongs here if it shifted here or drove the whole corner, or section */
@@ -2245,7 +2405,8 @@
     const list = model.list.filter((s) => s.laps.length);
     if (!list.length) return;
     if (view.fuel !== null && !list.some((s) => s.id === view.fuel)) view.fuel = null;
-    const lapA = model.result && model.pool.find((l) => l.id === view.a);
+    /* as a guest isn't one of the laps compared, the reference lap stands in for it */
+    const onA = model.result && model.pool.find((l) => l.id === view.a), lapA = onA && onA.guest ? model.ref : onA;
     const s = list.find((x) => x.id === view.fuel) || (lapA && list.includes(lapA.session) && lapA.session) || list[list.length - 1];
     fillSelect($('fuel-session'), list.map((x) => [x.id, (x.type || 'Session') + ', ' + model.names.get(x.id)]), s.id);
     const laps = model.laps.filter((l) => l.session === s);
@@ -2583,7 +2744,8 @@
       view[which] = e.target.value; view.pickedA = view.pickedB = true;
       saveView();
       /* the reference follows lap A, so everything measured against it is worked out afresh */
-      if (which === 'a' && model.result && !model.pinned) return render();
+      /* and a guest leaves the model with the traces */
+      if ((which === 'a' && model.result && !model.pinned) || model.guests.length) return render();
       drawTraces(); renderFuel();
       renderPair(); if (model.result) renderCorners();
     };
@@ -2593,8 +2755,12 @@
     $('zoom').onchange = (e) => (e.target.value === 'custom' ? setZoom('range', customRange()) : setZoom(e.target.value, view.range));
     $('reset-zoom').onclick = () => setZoom('all');
     /* the section is only listed while it is chosen already */
-    $('turn').onchange = (e) => { if (e.target.value !== 'section') selectCorner(e.target.value); };
-    $('turn-show').onclick = () => (section() ? goTo('compare', 'range', view.range) : goTo('compare', 'turn:' + view.turn));
+    $('turn').onchange = (e) => {
+      const v = e.target.value;
+      if (v.startsWith('seg:')) setZoom(v); else if (v !== 'section') selectCorner(v);
+    };
+    $('turn-show').onclick = () => (section() || view.zoom.startsWith('seg:') ? goTo('compare', view.zoom, view.range) : goTo('compare', 'turn:' + view.turn));
+    $('through').querySelector('summary').onclick = () => { prefs.throughOpen = !$('through').open; savePrefs(); };
     wireStrip();
     for (const name of TABS) $('tab-' + name).onclick = () => chooseTab(name);
     document.querySelector('[role=tablist]').onkeydown = (e) => {
@@ -2650,7 +2816,7 @@
       clearUndo();
       dropSummary();
       peek.clear();
-      sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.extras = {}; prefs.views = {}; prefs.group = null; prefs.navClosed = {}; resetView();
+      sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.extras = {}; prefs.views = {}; prefs.guests = {}; prefs.group = null; prefs.navClosed = {}; resetView();
       await store.clearSessions(); await savePrefs();
       $('jobs').replaceChildren(); tidyJobs();
       render();
