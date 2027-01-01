@@ -1,0 +1,53 @@
+name: Test
+
+# On pull requests, and before every deploy (pages.yml calls it).
+# The Sebring checks and browser.py need recordings that are not in the repository, so they are skipped here.
+on:
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  node:
+    name: Parser and analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - run: node --test test/*.test.js
+        working-directory: source
+
+  browser:
+    name: App in a browser
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: source
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - uses: actions/setup-python@v7
+        with:
+          python-version: '3.13'
+      - run: pip install -r test/requirements.txt
+      - run: python -m playwright install --with-deps chromium
+      - run: node build.mjs
+      - run: python test/run_browser.py
+        env:
+          SHOTS: ${{ runner.temp }}/shots
+      - name: Keep the screenshots of a failed run
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: screenshots
+          path: ${{ runner.temp }}/shots
+          if-no-files-found: ignore

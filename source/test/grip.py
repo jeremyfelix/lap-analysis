@@ -3,6 +3,7 @@
 usage: python3 test/grip.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
+from common import settle
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -33,7 +34,7 @@ with sync_playwright() as p:
         pg.on('console', lambda m: m.type in ('error', 'warning') and errors.append(m.text))
         pg.on('pageerror', lambda e: errors.append(str(e)))
         def load():
-            pg.goto(PAGE); pg.wait_for_selector('body[data-ready]')
+            settle(pg); pg.goto(PAGE); pg.wait_for_selector('body[data-ready]')
         titles = lambda: pg.locator('.sf-plot .sf-ptitle').all_text_contents()
         overflow = lambda: pg.evaluate('document.documentElement.scrollWidth - window.innerWidth')
         load()

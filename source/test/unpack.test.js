@@ -43,8 +43,9 @@ test('gzip: the same bytes, the name it kept or the file name less .gz, concaten
   same(data, ibt);
   const named = Buffer.concat([Buffer.from([31, 139, 8, 8, 0, 0, 0, 0, 0, 3]), Buffer.from('old/kept.ibt\0'), zlib.gzipSync(ibt).subarray(10)]);
   assert.equal((await open(named, 'renamed.gz'))[0][0], 'kept.ibt');
-  /* node joins members as gunzip does; browsers refuse, with their own message */
-  same((await open(Buffer.concat([zlib.gzipSync(ibt.subarray(0, 1000)), zlib.gzipSync(ibt.subarray(1000))]), NAME + '.gz'))[0][1], ibt);
+  /* node up to 24 joins members as gunzip does; later ones refuse as browsers do, and the message says what to do */
+  const joined = (await open(Buffer.concat([zlib.gzipSync(ibt.subarray(0, 1000)), zlib.gzipSync(ibt.subarray(1000))]), NAME + '.gz'))[0][1];
+  if (joined instanceof Error) assert.match(joined.message, /several are joined into one.*Unpack it first/); else same(joined, ibt);
 });
 
 test('zstd: with and without a checksum, several frames with a skippable one, no size in the header', needsZstd, async () => {

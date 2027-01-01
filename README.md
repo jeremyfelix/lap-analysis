@@ -46,18 +46,15 @@ In the browser's IndexedDB (database `lap-analysis`) on this computer: the sampl
 From the `source` folder (output goes to `source/dist`):
 
     node build.mjs
-    node --test test/*.test.js   # parser and analysis (the Sebring comparison needs the sample files; see IBT_DIR, IBT_TRUTH)
-    python3 test/browser.py  # needs Playwright for Python and the sample files
-    python3 test/navigator.py  # session navigator; needs Playwright for Python, uses synthetic files
-    python3 test/views.py  # racing lines, map colour, consistency and fuel; same needs
-    python3 test/compressed.py  # zip, gz, zst and tar import; same needs
-    python3 test/replace.py  # a shorter copy of a recording; same needs
-    python3 test/stale.py  # sessions stored by an older version; same needs
-    python3 test/incomplete.py  # recordings with no complete lap; same needs
-    python3 test/tips.py  # definitions as tooltips and the locked readout; same needs
-    python3 test/slip.py  # locks, wheelspin, slides and understeer; same needs
-    python3 test/wet.py  # wet and dry sessions; same needs
-    python3 test/bugatti.py  # the Circuit Bugatti turn table; same needs
+    node --test test/*.test.js        # parser and analysis
+    pip install -r test/requirements.txt && python3 -m playwright install chromium   # once, for the browser tests
+    python3 test/run_browser.py       # the built page in a browser; name tests to run only those, e.g. views wet
+
+To use a browser that is already installed, skip `playwright install` and put the path of its program (Chrome, Edge or Brave) in `CHROMIUM`.
+
+The tests make their own recordings, except `sebring.test.js` and `browser.py`. Those need two real Sebring recordings that are not in the repository, and are skipped unless `IBT_DIR` is the folder they are in. Two checks in `sebring.test.js` also compare with the results of the original Python analysis (`IBT_TRUTH`).
+
+GitHub runs all the others on every pull request and before every deploy (`.github/workflows/test.yml`).
 
 When the parser (`src/ibt.js`) starts to store something new in a session, raise `DATA_VERSION` there, say in its comment what the number added, and name it in `missingData` in `src/analysis.js`. Stored sessions with a lower number are then marked to be imported again. Don't work out stand-ins for data that importing again provides.
 
