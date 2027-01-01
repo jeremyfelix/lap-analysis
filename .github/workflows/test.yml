@@ -40,6 +40,21 @@ jobs:
           python-version: '3.13'
       - run: pip install -r test/requirements.txt
       - run: python -m playwright install --with-deps chromium
+      # The layout checks are made for fonts as wide as those of macOS, Windows and Android. The default here is a good deal
+      # wider, so use Liberation Sans, which has the widths of Arial and comes with the browser's dependencies
+      - name: Use a font of ordinary width
+        run: |
+          mkdir -p ~/.config/fontconfig
+          cat > ~/.config/fontconfig/fonts.conf <<'XML'
+          <?xml version="1.0"?>
+          <!DOCTYPE fontconfig SYSTEM "fonts.dtd">
+          <fontconfig>
+            <match target="pattern"><test name="family"><string>system-ui</string></test><edit name="family" mode="assign" binding="strong"><string>Liberation Sans</string></edit></match>
+            <match target="pattern"><test name="family"><string>sans-serif</string></test><edit name="family" mode="assign" binding="strong"><string>Liberation Sans</string></edit></match>
+            <match target="pattern"><test name="family"><string>sans</string></test><edit name="family" mode="assign" binding="strong"><string>Liberation Sans</string></edit></match>
+          </fontconfig>
+          XML
+          for name in system-ui sans-serif sans; do fc-match "$name" | tee /dev/stderr | grep -q Liberation; done
       - run: node build.mjs
       - run: python test/run_browser.py
         env:
