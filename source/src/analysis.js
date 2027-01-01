@@ -198,12 +198,42 @@
   const SEBRING_SEGMENTS = [['T1-2', 0, 780], ['T3-5', 780, 1220], ['T6', 1220, 1750], ['T7-9', 1750, 2560], ['T10-12', 2560, 3100],
     ['T13', 3100, 3550], ['T14', 3550, 3840], ['T15-16', 3840, 4800], ['T17', 4800, null]];
 
+  /* ---------- the Circuit Bugatti turn table and segments, numbered as the circuit does ---------- */
+  /* windows measured on wet laps in an F4 car, and the braking checked against dry ones; 7/8 and 13/14 are double apexes, split where the line opens between them */
+  const BUGATTI_TURNS = [
+    ['T1', 'R', [450, 650], null, 650, 'centroid', 'medium'],
+    ['T2', 'L', [770, 865], [500, 850], 866, 'max', 'high'],
+    ['T3', 'R', [866, 985], [850, 970], 1000, 'max', 'high'],
+    ['T4', 'L', [985, 1145], null, 1110, 'centroid', 'medium'],
+    ['T5', 'R', [1150, 1505], [1080, 1300], 1560, 'centroid', 'medium-high'],
+    ['T6', 'L', [1650, 1950], [1540, 1780], 2030, 'max', 'high'],
+    ['T7', 'R', [2225, 2330], [2060, 2320], 2330, 'max', 'high'],
+    ['T8', 'R', [2330, 2430], null, 2540, 'max', 'medium-high'],
+    ['T9', 'L', [2990, 3116], [2800, 3100], 3117, 'max', 'high'],
+    ['T10', 'R', [3117, 3240], null, 3300, 'max', 'medium-high'],
+    ['T11', 'R', [3400, 3570], [3300, 3540], 3560, 'max', 'high'],
+    ['T12', 'L', [3572, 3765], [3540, 3650], 3765, 'max', 'high'],
+    ['T13', 'R', [3795, 3905], [3700, 3900], 3905, 'max', 'high'],
+    ['T14', 'R', [3905, 4000], null, 4080, 'max', 'medium-high']];
+  const BUGATTI_SEGMENTS = [['T1-3', 0, 1050], ['T4-5', 1050, 1540], ['T6', 1540, 2080], ['T7-8', 2080, 2810], ['T9-10', 2810, 3310],
+    ['T11-12', 3310, 3770], ['T13-14', 3770, null]];
+
   function isSebring(track) { return track.display === 'Sebring International Raceway' && track.config === 'International'; }
-  function sebringProfile(L) {
+  /* circuits with a built-in table: name, which recordings are of it, turns, segments */
+  const PROFILES = [
+    ['Sebring International', isSebring, SEBRING_TURNS, SEBRING_SEGMENTS],
+    ['Circuit Bugatti', (track) => track.name === 'lemans bugatti' && !track.config, BUGATTI_TURNS, BUGATTI_SEGMENTS]];
+  function buildProfile([name, , turns, segments], L) {
     return {
-      turns: SEBRING_TURNS.map(([name, dir, win, bw, exit, method, confidence]) => ({ name, dir, win, bw, exit, method, confidence, wraps: false })),
-      segments: SEBRING_SEGMENTS.map(([label, a, b]) => ({ label, start: a, end: b === null ? L : b }))
+      name,
+      turns: turns.map(([name, dir, win, bw, exit, method, confidence]) => ({ name, dir, win, bw, exit, method, confidence, wraps: false })),
+      segments: segments.map(([label, a, b]) => ({ label, start: a, end: b === null ? L : b }))
     };
+  }
+  const sebringProfile = (L) => buildProfile(PROFILES[0], L);
+  function trackProfile(track, L) {
+    const p = PROFILES.find((x) => x[1](track));
+    return p ? buildProfile(p, L) : null;
   }
 
   /* apex, radius and turn-in threshold of each corner, from the reference lap */
@@ -214,7 +244,7 @@
   }
   function turnInfo(turns, ref, curv) {
     const c = curv || refCurvature(ref), N = ref.D.length, L = ref.L, M = N - 1;
-    return turns.map((t) => {
+    const out = turns.map((t) => {
       const sg = t.dir === 'L' ? 1 : -1;
       let peakK = 0, apex = Math.round(t.win[0]), sk = 0, sdk = 0, minV = Infinity, peak = 0;
       for (let m = Math.floor(t.win[0]); m < Math.floor(t.win[1]); m++) {
@@ -239,6 +269,10 @@
         turnInThreshold: rd(Math.max(8, 0.25 * peak))
       });
     });
+    /* the second of a double apex, its window starting where the first one's ends the same way round: steering held since
+     * before the first apex is that one's turn-in, not its own */
+    out.forEach((t, i) => { const p = out[i - 1]; t.heldFrom = p && p.dir === t.dir && p.win[1] === t.win[0] ? p.apex : null; });
+    return out;
   }
 
   /* ---------- automatic corner detection ---------- */
@@ -498,7 +532,7 @@
         if (p && a - p[1] < samples(0.3, fs)) p[1] = b; else merged.push([a, b]);
       }
       const c = merged.find(([a, b]) => b - a >= samples(0.2, fs) && d[a] < ap + 30 && d[b - 1] > ap - 30);
-      if (c && d[c[0]] >= ap - 150) out.turn_in_m = norm(d[c[0]]);
+      if (c && d[c[0]] >= ap - 150 && (turn.heldFrom === null || d[c[0]] > turn.heldFrom)) out.turn_in_m = norm(d[c[0]]);
     }
     /* throttle pickup and full throttle, searched up to the next corner's braking */
     const search = (x) => { let lo = v0, hi = v1; while (lo < hi) { const m = (lo + hi) >> 1; if (d[m] < x) lo = m + 1; else hi = m; } return lo; };
@@ -1565,7 +1599,7 @@
     return out;
   }
 
-  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
+  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, trackProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
