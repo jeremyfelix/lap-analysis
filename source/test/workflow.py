@@ -5,7 +5,7 @@ order of the segment table's columns.
 usage: python3 test/workflow.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, re, json, pathlib, tempfile, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, in_settings, remove_all, pick_group, show_panels, open_details
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -74,7 +74,7 @@ def run(p, work, name, view):
     overflow = lambda: pg.evaluate('document.documentElement.scrollWidth - innerWidth')
     focused = lambda: pg.evaluate('document.activeElement.id || document.activeElement.getAttribute("data-go") || document.activeElement.tagName')
     frame = lambda: pg.evaluate('() => new Promise((ok) => requestAnimationFrame(() => requestAnimationFrame(ok)))')
-    group = lambda car: pg.select_option('#group', next(v for v in options('#group') if car in v))
+    group = lambda car: pick_group(pg, next(v for v in options('#group') if car in v))
     # every button that zooms is big enough to press
     big = lambda sel: pg.eval_on_selector_all(sel, '(e, least) => e.length > 0 && e.every(x => x.getBoundingClientRect().height >= least)', 24 if wide else 32)
 
@@ -147,26 +147,31 @@ def run(p, work, name, view):
         check(current() == want and focused() == 'tab-' + want and pg.eval_on_selector_all('[role=tab]', 'e => e.filter(t => t.tabIndex === 0).length') == 1, f'{key}: {want}')
     for t, cards in (('laps', ['sessions-card', 'segments-card']), ('compare', ['traces-card']), ('corners', ['corners-card']), ('consistency', ['consistency-card']), ('fuel', ['fuel-card'])):
         tab(t)
+        # without room for the side panel beside the page, it sits at the top of the Laps tab
+        if t == 'laps' and not wide: cards = ['nav'] + cards
         shown = pg.eval_on_selector_all('[role=tabpanel] > .card', 'e => e.filter(c => c.getClientRects().length).map(c => c.id)')
         check(shown == cards and pg.locator('#definitions').is_visible() and overflow() <= 0, f'{t}: {shown}')
         pg.screenshot(path=SHOTS / f'{name}-{t}.png')
     bar = box('#bar')
     check(bar['height'] <= (100 if not wide else 90) and pg.eval_on_selector('#bar', 'e => getComputedStyle(e).position') == 'sticky', f'a compact bar {bar["height"]}')
-    check(all(pg.locator(f'#bar {s}').is_visible() for s in ('#group', '#lapA', '#lapB')) and pg.locator('.toolbar #lapA').count() == 0, 'the laps are chosen in it')
+    # the side panel, standing open where there is room, chooses the track and car instead
+    check(all(pg.locator(f'#bar {s}').is_visible() for s in ('#lapA', '#lapB')) and pg.locator('#group').is_visible() != wide and pg.locator('header #lapA').count() == 0, 'the laps are chosen in it')
     # remembered
     tab('corners'); load()
     check(current() == 'corners', 'the tab is remembered')
 
     # charts hidden while something changes are drawn afresh when shown
-    tab('laps'); pg.check('#unit-mph')
+    tab('laps'); in_settings(pg, 'check', '#unit-mph')
     tab('compare')
     width = lambda sel: pg.eval_on_selector(sel, 'e => e.getBoundingClientRect().width')
     check('Speed (mph)' in pg.text_content('.sf-plot') and width('.sf-plot') > 200, 'traces drawn when shown')
     tab('laps'); tab('fuel')
     check(width('.sf-fuel') > 200, 'and the fuel chart')
-    tab('compare'); pg.check('#unit-kmh')
+    tab('compare'); in_settings(pg, 'check', '#unit-kmh')
 
-    # the bar and what sticks under it
+    # the bar and what sticks under it, with more traces than start on, so that there is page to scroll
+    show_panels(pg, 'steer', 'g', 'line', 'slip')
+    tab('corners'); pg.click('#corner-rows'); open_details(pg); tab('compare')
     pg.evaluate("() => document.querySelector('.sf-plot').scrollIntoView({ block: 'start' })"); frame()
     under = lambda: box('#bar')['y'] + box('#bar')['height']
     check(abs(box('#bar')['y']) < 1 and box('.sf-plot')['y'] >= under() - 1, 'scrolled to, the traces start under the bar')
@@ -290,7 +295,7 @@ def run(p, work, name, view):
     add('one', 'two')  # the same recordings again change nothing
     show(pg, 'sessions')
     pg.locator('.lap input:checked').first.click()
-    pg.select_option('#ref', index=1)
+    in_settings(pg, 'select_option', '#ref', index=2)
     show(pg, 'traces')
     pg.select_option('#lapA', index=2); pg.select_option('#zoom', 'turn:' + turns[1])
     state = lambda: [value('#group'), value('#ref'), value('#lapA'), value('#lapB'), value('#zoom'), value('#turn'), pg.locator('.lap input').count(), pg.locator('.lap input:checked').count()]
@@ -328,8 +333,7 @@ def run(p, work, name, view):
     check(pg.locator('#toast-box').is_hidden() and stored()['sessions'] == saved['sessions'], 'importing it again drops the offer')
     # remove all
     show(pg, 'sessions'); pg.locator('.session', has_text='two.ibt').locator('.remove').click(); expect(pg.locator('#toast-box')).to_be_visible()
-    if not wide: tab('laps'); pg.eval_on_selector('#nav', 'e => e.open = true')
-    pg.click('#remove-all'); pg.click('#remove-all')
+    remove_all(pg)
     expect(pg.locator('#empty')).to_be_visible()
     left = stored()
     check(pg.locator('#toast-box').is_hidden() and left['sessions'] == 0 and not left['prefs'].get('views'), 'Remove all clears the offer and the views')

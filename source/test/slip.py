@@ -3,7 +3,7 @@
 usage: python3 test/slip.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, show_panels, lap_names, open_details
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -60,13 +60,15 @@ with sync_playwright() as p:
         load()
         add('plain', 'slip')
         show(pg, 'traces')
-        options = pg.eval_on_selector_all('#lapA option', 'o => o.map(x => [x.value, x.textContent])')
+        check(not pg.is_checked('#show-slip') and 'Locks and slides' not in titles(), 'off until asked for')
+        show_panels(pg, 'slip')
+        options = list(zip(pg.eval_on_selector_all('#lapA option', 'o => o.map(x => x.value)'), lap_names(pg, '#lapA')))
         of = lambda day: [v for v, t in options if t.startswith(day)]
         slip, plain = of('28 May'), of('30 May')
         pg.select_option('#lapA', slip[1]); pg.select_option('#lapB', slip[2])
 
         # the trace panel: a lane per lap, a row per kind
-        check(pg.is_checked('#show-slip') and 'Locks and slides' in titles(), 'on by default where there is data')
+        check(pg.is_checked('#show-slip') and 'Locks and slides' in titles(), 'shown once ticked, where there is data')
         lane = lambda k: pg.eval_on_selector_all(f'.slip-lane[data-lap="{k}"] .slip-bar', 'e => e.map(b => [b.classList[1], +b.getAttribute("width"), +b.getAttribute("y")])')
         a, b = lane('A'), lane('B')
         check(sorted(x[0] for x in a) == ['front-lock', 'rear-lock', 'spin', 'understeer'] and sorted(x[0] for x in b) == ['front-lock', 'slide', 'understeer'], f'bars {a} {b}')
@@ -133,7 +135,8 @@ with sync_playwright() as p:
         check(rows.count() >= 2, 'a row per corner that had any')
         other = pg.locator('#slip-over button.slip-turn:not([aria-current])').first
         name = other.inner_text(); other.click()
-        check(pg.eval_on_selector('#turn', 'e => e.options[e.selectedIndex].textContent') == name and text('#slip-title') == name + ', lap by lap', 'a corner name selects it')
+        check(pg.eval_on_selector('#turn', 'e => e.options[e.selectedIndex].textContent') == name and text('#slip-title').startswith(name + ', lap by lap · '), 'a corner name selects it')
+        open_details(pg)
         check(pg.evaluate('document.activeElement.textContent') == name, 'and keeps the focus')
         pg.locator('#slip-over button', has_text=lead.split(' at ')[1].split(':')[0]).click()
         each = pg.locator('#slip-laps tbody tr')

@@ -3,7 +3,7 @@
 usage: python3 test/stale.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, in_settings, pick_group
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -51,6 +51,8 @@ with sync_playwright() as p:
         banner = pg.locator('#stale')
 
         load(); add('other', 'one', 'two')
+        # the newest recording of the batch, of another track, is the one shown: go to the one under test
+        pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => !o.text.includes('Other')).value"))
         check(banner.is_hidden() and pg.locator('.stale-badge:visible').count() == 0, 'fresh imports are not marked')
         age(['two'], drop=True, version=NOW)
         check(banner.is_hidden(), 'the current number without surface or incomplete laps is not stale')
@@ -58,7 +60,7 @@ with sync_playwright() as p:
         def pick():
             show(pg, 'sessions')
             pg.locator('.session', has_text='one.ibt').locator('.lap input').first.uncheck()
-            pg.select_option('#ref', index=1)
+            in_settings(pg, 'select_option', '#ref', index=2)
             values = pg.eval_on_selector_all('#lapA option', 'o => o.map(x => x.value)')
             one = [v for v in values if v.startswith(pg.input_value('#ref').split('#')[0])]
             pg.select_option('#lapA', one[-1]); pg.select_option('#lapB', one[-2])
@@ -76,11 +78,13 @@ with sync_playwright() as p:
         show(pg, 'sessions')
         if not pg.evaluate("document.getElementById('nav').open"): pg.click('#nav > summary')
         check(pg.locator('.nav-session', has_text='one.ibt').locator('.stale-badge').inner_text().endswith('Import again'), 'badge and file in the navigator')
-        closed = pg.locator('.nav-outer').first
-        check(closed.locator('summary .when-closed').count() == 0 or closed.locator('summary .when-closed').is_hidden(), 'no count on an open group')
-        closed.locator('summary').click()
-        check('to import again' in closed.locator('summary').inner_text(), 'count on a closed group')
-        closed.locator('summary').click()
+        # one group inside: the entry's own button opens and closes it, and the count sits under its name
+        closed = pg.locator('.nav-outer').filter(has=pg.locator('.nav-session', has_text='one.ibt')).first
+        count = closed.locator('.when-closed')
+        check(count.count() == 0 or count.is_hidden(), 'no count on an open group')
+        closed.locator('.nav-toggle').click()
+        check(count.is_visible() and 'to import again' in count.inner_text(), 'count on a closed group')
+        closed.locator('.nav-toggle').click()
         check(overflow() <= 0, 'no horizontal overflow')
         if SHOTS:
             os.makedirs(SHOTS, exist_ok=True); pg.screenshot(path=f'{SHOTS}/stale-{scheme}.png')
@@ -92,7 +96,7 @@ with sync_playwright() as p:
         pg.click('#stale-show')
         check(pg.evaluate("document.activeElement.classList.contains('session')") and pg.locator('.session:focus .stale-badge').count() == 1, 'show them goes to a marked session')
 
-        pg.select_option('#group', index=[i for i, t in enumerate(pg.locator('#group option').all_inner_texts()) if 'Other' not in t][0])
+        pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => !o.text.includes('Other')).value"))
         pick(); kept = picks()
         msg = add('cut')
         check('Not imported: a fuller copy' in msg and 'older version' in msg and 'one.ibt' in msg, msg)

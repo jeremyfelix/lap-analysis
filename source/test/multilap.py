@@ -3,7 +3,7 @@
 usage: python3 test/multilap.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, pick_group, show_panels
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -45,7 +45,9 @@ with sync_playwright() as p:
         chips = lambda: pg.locator('#lap-chips .chip').all_inner_texts()
         lines = lambda cls: pg.eval_on_selector_all(cls, 'e => [...new Set(e.map(x => x.dataset.lap))].sort().join("")')
         load(); add('d', 'b', 'c', 'a')
-        show(pg, 'traces')
+        # the newest recording of the batch, of another track, is the one shown: go to the one under test
+        pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => !o.text.includes('bare')).value"))
+        show_panels(pg, 'g', 'grip', 'line')
         titles = lambda: pg.locator('.sf-plot .sf-ptitle').all_text_contents()
         check(not chips() and 'Delta B − A (s), up = B losing' in titles()[0] and pg.locator('.series.extra').count() == 0, 'two laps as before')
         pg.locator('.sf-plot').focus(); pg.keyboard.press('ArrowRight'); pg.keyboard.press('Shift+ArrowRight')
@@ -145,7 +147,7 @@ with sync_playwright() as p:
         pg.click('#clear-laps')
         check(not chips() and titles()[0].startswith('Delta B − A'), 'clear')
         # only incomplete laps anywhere
-        pg.select_option('#group', index=[i for i, t in enumerate(pg.locator('#group option').all_inner_texts()) if 'bare' in t][0])
+        pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => o.text.includes('bare')).value"))
         check(pg.locator('#quickest').is_disabled() and pg.locator('#bare').is_visible(), 'no complete laps: no quickest')
         check(overflow() <= 0, 'no horizontal overflow')
         ctx.close()

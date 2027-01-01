@@ -3,7 +3,7 @@
 usage: python3 test/views.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, re, json, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, in_settings, remove_all, pick_group, show_panels, open_details, lap_names, pick_lap
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -86,6 +86,7 @@ with sync_playwright() as p:
     text = lambda sel: ' '.join(pg.inner_text(sel).split())
     options = lambda sel: pg.eval_on_selector(sel, 'e => [...e.options].map(o => o.textContent)')
     chosen = lambda sel: pg.eval_on_selector(sel, 'e => e.options[e.selectedIndex].textContent')
+    named = lambda sel: lap_names(pg, sel)[pg.eval_on_selector(sel, 'e => e.selectedIndex')]
     pick = lambda sel, start: pg.select_option(sel, label=next(o for o in options(sel) if o.startswith(start)))
     plot_text = lambda: pg.eval_on_selector('.sf-plot', 'e => e.textContent')
     paint = lambda: pg.eval_on_selector_all('.map-paint', 'e => e.map(x => x.style.stroke)')
@@ -98,7 +99,7 @@ with sync_playwright() as p:
 
     load()
     add('long')
-    show(pg, 'traces')
+    show_panels(pg, 'line')
     check(chosen('#mapColor') == 'Time, B against A', 'time colouring by default')
 
     # racing lines: one session
@@ -131,9 +132,9 @@ with sync_playwright() as p:
         check(words in text('.legend') and 1 < len(paint()) <= most, f'{label}: {len(paint())} paths')
         pg.locator('.sf-mapcol').screenshot(path=SHOTS / f"map-{label.split(',')[0].lower()}-{label[-1]}.png")
     pg.select_option('#mapColor', label='Speed, lap A')
-    kmh = text('.legend'); pg.check('#unit-mph')
+    kmh = text('.legend'); in_settings(pg, 'check', '#unit-mph')
     check('km/h' in kmh and 'mph' in text('.legend') and kmh != text('.legend'), 'speed legend follows the unit')
-    pg.check('#unit-kmh')
+    in_settings(pg, 'check', '#unit-kmh')
     pg.select_option('#mapColor', label='Pedals, lap A')
     check(pg.eval_on_selector('.map-paint.brake', 'e => parseFloat(getComputedStyle(e).strokeWidth)') > 4, 'braking is thicker')
     pg.select_option('#mapColor', label='Plain')
@@ -205,19 +206,19 @@ with sync_playwright() as p:
     show(pg, 'consistency')
     check(len(options('#consist-laps')) == 3 and chosen('#consist-laps').endswith('(8 laps)'), f'defaults to the session with most laps: {chosen("#consist-laps")}')
     pick('#consist-laps', 'All ticked'); check(chosen('#consist-laps') == 'All ticked laps (12)', 'all ticked laps')
-    pg.check('#unit-mph'); check(chosen('#consist-laps').startswith('All ticked') and '(mph)' in text('#consist-corners thead'), 'the choice is kept, units follow'); pg.check('#unit-kmh')
+    in_settings(pg, 'check', '#unit-mph'); check(chosen('#consist-laps').startswith('All ticked') and '(mph)' in text('#consist-corners thead'), 'the choice is kept, units follow'); in_settings(pg, 'check', '#unit-kmh')
     names = options('#fuel-session')
     check(len(names) == 2 and chosen('#fuel-session') == names[0], 'fuel follows lap A')
-    pg.select_option('#lapA', label=next(o for o in options('#lapA') if o.startswith('11:00')))
+    pick_lap(pg, '#lapA', '11:00')
     check(chosen('#fuel-session') == names[1], 'and keeps following it')
     show(pg, 'fuel')
     pg.select_option('#fuel-session', label=names[0]); pg.select_option('#lapA', index=len(options('#lapA')) - 1)
     check(chosen('#fuel-session') == names[0], 'until picked')
 
     # lines across sessions: B runs about 3 m left of the layout, A weaves 2 m about it
-    show(pg, 'traces')
-    pg.select_option('#lapA', label=next(o for o in options('#lapA') if o.startswith('10:00 lap 2')))
-    pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('11:00 lap 2')))
+    show_panels(pg, 'line')  # the old preferences put in above leave it off
+    pick_lap(pg, '#lapA', '10:00 lap 2')
+    pick_lap(pg, '#lapB', '11:00 lap 2')
     pick('#zoom', 'C3'); hover('.sf-plot', .5)
     v = float(text('.sf-tip').split('Line B − A ')[1].split(' m')[0])
     check(0.8 < v < 5.2 and pg.locator('.sf-line').count() == 1, f'across sessions: {v} m')
@@ -234,20 +235,20 @@ with sync_playwright() as p:
 
     # sessions stored before the position was kept
     db('sessions', 'no-origin'); load(); show(pg, 'traces')
-    pg.select_option('#lapA', label=next(o for o in options('#lapA') if o.startswith('10:00 lap 2')))
-    pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('10:00 lap 3')))
+    pick_lap(pg, '#lapA', '10:00 lap 2')
+    pick_lap(pg, '#lapB', '10:00 lap 3')
     check('Line B − A' in plot_text(), 'old import: lines within one session still compare')
-    pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('11:00 lap 2')))
+    pick_lap(pg, '#lapB', '11:00 lap 2')
     pick('#zoom', 'C1')
     check(line_note().startswith('Import these sessions again') and 'Line B − A' not in plot_text() and pg.locator('.sf-line').count() == 0, 'old imports across sessions: a note instead')
     add('long', 'other')
-    pg.select_option('#lapA', label=next(o for o in options('#lapA') if o.startswith('10:00 lap 2')))
-    pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('11:00 lap 2')))
+    pick_lap(pg, '#lapA', '10:00 lap 2')
+    pick_lap(pg, '#lapB', '11:00 lap 2')
     check('Line B − A' in plot_text(), 'importing again fixes it')
 
     # no position
     add('nogps')
-    pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('12:00')))
+    pick_lap(pg, '#lapB', '12:00')
     pick('#zoom', 'C1')
     check(line_note().startswith('The recording has no GPS position') and 'Line B − A' not in plot_text() and pg.locator('.sf-line').count() == 0, 'no GPS: a note instead')
 
@@ -260,14 +261,14 @@ with sync_playwright() as p:
     check(rows('#stint-table')[0][2:4] == ['—', '—'] and 'Fuel used' not in pg.eval_on_selector('.sf-fuel', 'e => e.textContent'), 'no fuel figures')
     pg.locator('.sf-fuel').focus(); pg.keyboard.press('ArrowRight')
     check('Fuel used not recorded' in text('.sf-fuel-tip'), 'tooltip says so')
-    pg.select_option('#group', index=0)
+    pick_group(pg, pg.eval_on_selector('#group', 'e => e.options[0].value'))
     check(len(options('#fuel-session')) == 3 and pg.locator('#fuel-none').is_hidden(), 'and back')
 
     # narrow and dark
     for w, h, scheme in ((390, 844, 'light'), (390, 844, 'dark'), (1200, 900, 'dark'), (1200, 900, 'light')):
         pg.set_viewport_size({'width': w, 'height': h}); pg.emulate_media(color_scheme=scheme); load()
-        pg.select_option('#lapA', label=next(o for o in options('#lapA') if o.startswith('10:00 lap 2')))
-        pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('11:00 lap 2')))
+        pick_lap(pg, '#lapA', '10:00 lap 2')
+        pick_lap(pg, '#lapB', '11:00 lap 2')
         show(pg, 'traces'); pick('#zoom', 'C1'); pg.wait_for_timeout(300)
         for card in ('traces', 'consistency', 'fuel'):
             show(pg, card)
@@ -282,14 +283,15 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width': 1200, 'height': 900}); pg.emulate_media(color_scheme='light')
     pg.evaluate(DB, ['prefs', 'old-prefs', None]); load()
     add('bits')
-    show(pg, 'traces')
+    show_panels(pg, 'line')
     value = lambda sel: pg.eval_on_selector(sel, 'e => e.value')
-    part = lambda sel, start: pg.select_option(sel, label=next(o for o in options(sel) if o.startswith(start) and '%' in o))
+    part = lambda sel, start: pg.select_option(sel, index=next(i for i, (o, n) in enumerate(zip(options(sel), lap_names(pg, sel))) if n.startswith(start) and '%' in o))
     listed = [o for o in options('#lapB') if '%' in o]
-    check([o.rsplit('–')[0] for o in listed] == ['14:00 lap 0 · 30', '14:00 lap 2 · 0'] and listed[0].endswith('100%'), f'incomplete laps listed: {listed}')
+    # a group with one session leaves its name off the laps
+    check([o.rsplit('–')[0] for o in listed] == ['Lap 0 · 30', 'Lap 2 · 0'] and listed[0].endswith('100%'), f'incomplete laps listed: {listed}')
     check(pg.eval_on_selector('#lapB optgroup:last-child', 'e => e.label') == '14:00 · Incomplete laps', 'in their own group')
     check(pg.eval_on_selector('#lapB', 'e => e.options[e.selectedIndex].title').startswith('Covers '), 'metres in the title')
-    check(chosen('#lapA').startswith('14:00 lap 1') and chosen('#lapB') == listed[0], f'default B is the incomplete lap covering most: {chosen("#lapB")}')
+    check(named('#lapA').startswith('lap 1 ·') and chosen('#lapB') == listed[0], f'default B is the incomplete lap covering most: {chosen("#lapB")}')
     check(not any('%' in o for o in options('#ref')) and pg.locator('.lap input').count() == 1, 'not a reference and not ticked')
     check('Incomplete laps: lap ' in text('#sessions .partials') and 'lap A or B' in text('#sessions .partials'), text('#sessions .partials'))
     check(text('#consist-few').startswith('At least three') and len(rows('#stint-table')) == 1 and rows('#stint-table')[0][1] == '1', 'consistency and fuel ignore them')
@@ -316,9 +318,9 @@ with sync_playwright() as p:
     check('Lap B has no data in this range' in line_note() and pg.locator('.sf-line .lap-line').count() == 2 and 'NaN' not in pg.inner_html('#traces'), line_note())
     hover('.sf-plot', .5)
     check(pg.locator('.sf-line .marker:visible').count() == 1, 'one marker')
-    part('#lapA', '14:00 lap 0'); part('#lapB', '14:00 lap 0')
+    part('#lapA', 'lap 0'); part('#lapB', 'lap 0')
     check('Neither lap has any data' in line_note() and pg.locator('.sf-line').count() == 0 and 'NaN' not in pg.inner_html('#traces'), line_note())
-    part('#lapB', '14:00 lap 2')
+    part('#lapB', 'lap 2')
     check('Lap A has no data' in line_note() and pg.locator('.sf-line').count() == 1, 'only B there')
     pg.click('#reset-zoom')
     check(', from 669 m' in title() and rows('#pair-segments')[-1][1:] == ['—', '—', '—'], 'two incomplete laps, from the first metre both cover')
@@ -330,14 +332,14 @@ with sync_playwright() as p:
     # two sessions: B stays a complete lap when there is one; an incomplete A picks its session
     add('short')
     load()
-    check('14:00 lap 0' in chosen('#lapA') and '%' in chosen('#lapB'), f'the chosen laps are kept over a reload: {chosen("#lapA")}, {chosen("#lapB")}')
+    check('14:00 lap 0' in named('#lapA') and '%' in chosen('#lapB'), f'the chosen laps are kept over a reload: {chosen("#lapA")}, {chosen("#lapB")}')
     # with nothing chosen before
     pg.evaluate(DB, ['prefs', 'old-prefs', None]); load(); show(pg, 'traces')
     check('%' not in chosen('#lapB'), f'another complete lap is preferred: {chosen("#lapB")}')
     part('#lapB', '15:00 lap'); part('#lapA', '14:00 lap 0')
     check(chosen('#fuel-session').endswith('14:00') and 'NaN' not in pg.inner_html('#traces'), 'across sessions')
     pg.select_option('#lapA', index=0)
-    check(chosen('#fuel-session').endswith(chosen('#lapA')[:5]), 'fuel follows A')
+    check(chosen('#fuel-session').endswith(named('#lapA')[:5]), 'fuel follows A')
     for w, h, scheme in ((390, 844, 'light'), (390, 844, 'dark'), (1200, 900, 'dark')):
         pg.set_viewport_size({'width': w, 'height': h}); pg.emulate_media(color_scheme=scheme); load()
         check(sum('%' in o for o in options('#lapB')) == 3, f'{w} {scheme}: still listed after a reload')
@@ -352,10 +354,9 @@ with sync_playwright() as p:
 
     # gear trace and downshifts: a car that shifts down late into the last bend while still braking and turning
     pg.set_viewport_size({'width': 1200, 'height': 900}); pg.emulate_media(color_scheme='light')
-    pg.click('#remove-all') if pg.locator('#remove-all').is_visible() else (pg.click('#nav > summary'), pg.click('#remove-all'))
-    pg.click('#remove-all'); expect(pg.locator('#empty')).to_be_visible()
+    remove_all(pg); expect(pg.locator('#empty')).to_be_visible()
     add('gears')
-    turn = lambda name: (show(pg, 'corners'), pg.select_option('#turn', label=name))
+    turn = lambda name: (show(pg, 'corners'), open_details(pg), pg.select_option('#turn', label=name))
     show(pg, 'traces')
     gear_title = lambda: 'Gear' in pg.eval_on_selector_all('.sf-ptitle', 'e => e.map(x => x.textContent)')
     check(gear_title() and pg.locator('.sf-plot path.gear').count() == 2, 'gear panel with two stepped lines')
@@ -388,7 +389,7 @@ with sync_playwright() as p:
 
     # the marker, the note and the tooltip
     show(pg, 'sessions'); pg.locator('.lap', has_text='lap 3').locator('input').check()
-    show(pg, 'traces'); pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('16:00 lap 3')))
+    show(pg, 'traces'); pick_lap(pg, '#lapB', 'lap 3')  # one session, so no session name
     check(pg.locator('.sf-plot .shift-mark').count() == 1 and 'turning and braking' in how(), 'marker and its note')
     pg.select_option('#zoom', 'turn:C1')
     check(pg.locator('.sf-plot .shift-mark').count() == 0 and 'turning and braking' not in how(), 'no note with no marker in view')
@@ -462,7 +463,7 @@ with sync_playwright() as p:
         pick('#zoom', 'C1')
         check(pg.locator('.sf-line .edge').count() == 2 and pg.eval_on_selector_all('.sf-line .edge', 'e => e.every(x => !x.getAttribute("d"))'), f'{label}: nothing met, nothing drawn')
         check('no lap has touched' in line_note() and 'left white line' in how(), 'note says how to fill them')
-        add('edge-left', 'edge-right'); pick('#lapA', '18:00 lap 1'); pick('#lapB', '18:00 lap 2'); pick('#zoom', 'C1')
+        add('edge-left', 'edge-right'); pick_lap(pg, '#lapA', '18:00 lap 1'); pick_lap(pg, '#lapB', '18:00 lap 2'); pick('#zoom', 'C1')
         check(pg.eval_on_selector_all('.sf-line .edge', 'e => e.every(x => x.getAttribute("d").length > 100 && !x.getAttribute("d").includes("NaN"))'), 'both edges drawn from laps of the other sessions')
         check('plain bands are track edges' in how() and line_note() == '', 'note')
         check(pg.eval_on_selector('.sf-line', 'e => [...e.querySelectorAll("path")].findIndex(x => x.classList.contains("edge")) < [...e.querySelectorAll("path")].findIndex(x => x.classList.contains("lap-line"))'), 'under the lap lines')

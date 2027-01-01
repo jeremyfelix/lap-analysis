@@ -65,6 +65,7 @@ with sync_playwright() as p:
 
     pg.set_viewport_size(dict(width=390, height=844)); pg.emulate_media(color_scheme='dark'); load()
     show(pg, 'corners')
+    pg.locator('#corner-tools .more-cols').click()
     wrap = pg.locator('#corners-table').locator('xpath=..')
     wrap.scroll_into_view_if_needed()
     edge = wrap.bounding_box()

@@ -4,7 +4,7 @@ list, by dragging a trace, by the handles of the strip with mouse, finger and ke
 usage: python3 test/section.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, re, json, pathlib, tempfile, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, pick_group
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -51,6 +51,8 @@ def run(p, work, name, view):
         pg.evaluate("() => document.getElementById('jobs').replaceChildren()")
         pg.set_input_files('#file', [str(work / f'{n}.ibt') for n in names])
         expect(pg.locator('.job.done')).to_have_count(len(names), timeout=30000)
+        # the summary goes by itself after a while, which on a slow run would shift the page in the middle of a drag
+        if pg.locator('#batch-dismiss').is_visible(): pg.click('#batch-dismiss')
     text = lambda sel: ' '.join(pg.inner_text(sel).split())
     value = lambda sel: pg.eval_on_selector(sel, 'e => e.value')
     chosen = lambda sel: pg.eval_on_selector(sel, 'e => e.options[e.selectedIndex].textContent')
@@ -69,7 +71,7 @@ def run(p, work, name, view):
         m = re.fullmatch(r'Section (\d+)–(\d+) m', entry())
         return m and [int(m[1]), int(m[2])]
     def group(car):
-        pg.select_option('#group', next(v for v in options('#group') if car in v))
+        pick_group(pg, next(v for v in options('#group') if car in v))
     centre = lambda sel: (lambda b: (b['x'] + b['width'] / 2, b['y'] + b['height'] / 2))(box(sel))
     # the strip in the middle of the window
     def into_view():
@@ -139,7 +141,7 @@ def run(p, work, name, view):
     check([r[3] for r in rows('#corners-table')] == sorted((r[3] for r in table), key=float) and 'lap time' in text('#corners-note'), 'or by lap time')
     pg.check('#sort-corner')
     check(text('#corners-title') == 'Picked section' and 'section' in text('#corners-note') and 'heaviest braking' in text('#corners-note') and pg.locator('#rename-corners').is_hidden(), 'titles and notes say section')
-    check(rows('#slip-over')[0][0] == 'Section' and text('#slip-title').startswith('Section ') and text('#slip-title').endswith(', lap by lap'), f'locks and slides: {rows("#slip-over")[0]}')
+    check(rows('#slip-over')[0][0] == 'Section' and text('#slip-title').startswith('Section ') and ', lap by lap · ' in text('#slip-title'), f'locks and slides: {rows("#slip-over")[0]}')
     check(text('#shift-title').startswith('Downshifts, section ') and not any(h.startswith('Board') for h in pg.eval_on_selector_all('#shift-table th[scope=col]', 'e => e.map(c => c.textContent)')), 'downshifts, without boards')
     check(overflow() <= 0, 'no sideways overflow')
     pg.screenshot(path=SHOTS / f'{name}-corners.png', full_page=True)

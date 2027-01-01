@@ -3,7 +3,7 @@
 usage: python3 test/navigator.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, re, json, datetime, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, settings, in_settings, pick_group, remove_all
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -65,15 +65,16 @@ with sync_playwright() as p:
         expect(pg.locator('.job.done')).to_have_count(len(names), timeout=30000)
     def text(loc): return ' '.join(loc.inner_text().split())
     outers = lambda: [text(e) for e in pg.locator('.nav-outer > summary').all()]
-    outer = lambda name: pg.locator('.nav-outer').filter(has=pg.locator('summary span:first-child', has_text=name))
+    # an entry with one group inside is not a <details>: its name is on the button that shows the group
+    outer = lambda name: pg.locator('.nav-outer').filter(has=pg.locator('summary span:first-child, .nav-head .nav-group span:first-child', has_text=name))
     group = lambda o, name: outer(o).locator('.nav-inner').filter(has=pg.get_by_role('button', name=name, exact=True))
-    is_open = lambda name: outer(name).get_attribute('open') is not None
+    is_open = lambda name: outer(name).evaluate("e => e.open === true || e.classList.contains('open')")
     def current():
         check(pg.locator('.nav-group[aria-current=true]').count() == 1, 'exactly one current group')
         return pg.locator('.nav-group[aria-current=true]').inner_text()
     chosen = lambda: pg.eval_on_selector('#group', 'e => e.options[e.selectedIndex].text')
     def choose(start, end):
-        pg.select_option('#group', label=pg.eval_on_selector('#group', '(e, a) => [...e.options].find(o => o.text.startsWith(a[0]) && o.text.endsWith(a[1])).text', [start, end]))
+        pick_group(pg, pg.eval_on_selector('#group', '(e, a) => [...e.options].find(o => o.text.startsWith(a[0]) && o.text.endsWith(a[1])).value', [start, end]))
     focused = lambda: pg.evaluate("document.activeElement.getAttribute('data-nav')")
     overflow = lambda: pg.evaluate('document.documentElement.scrollWidth - innerWidth')
     in_view = "e => { const r = e.getBoundingClientRect(); return r.bottom > 0 && r.top < innerHeight; }"
@@ -86,6 +87,8 @@ with sync_playwright() as p:
     # the tree, both ways round
     check(pg.locator('#nav-by-track').is_checked(), 'grouped by track by default')
     check(outers() == ['Alpha Ring, GP 3 sessions', 'Beta Park, Full 2 sessions'], f'tracks: {outers()}')
+    check(is_open('Beta Park') and not is_open('Alpha Ring'), 'only the entry of the track and car on show is open')
+    outer('Alpha Ring').locator('summary').click()
     check(outer('Alpha Ring').locator('.nav-group').all_inner_texts() == ['Car 2', 'Car 10'], 'cars in numeric order')
     two = group('Alpha Ring', 'Car 2').locator('.nav-session')
     rows = [text(b) for b in two.all()]
@@ -93,13 +96,14 @@ with sync_playwright() as p:
     check(two.first.get_attribute('title') == 'a1-new.ibt', 'file name as title')
     check(pg.locator('.nav-session').count() == 5, 'every session listed')
     check(current() == 'Car 10' and chosen() == 'Beta Park, Full · Car 10' and pg.locator('.session').count() == 1, 'the last import is current, the card shows only its sessions')
-    pg.check('#nav-by-car')
+    in_settings(pg, 'check', '#nav-by-car')
     check(outers() == ['Car 2 3 sessions', 'Car 10 2 sessions'], f'cars: {outers()}')
+    outer('Car 2').locator('summary').click()
     check(outer('Car 2').locator('.nav-group').all_inner_texts() == ['Alpha Ring, GP', 'Beta Park, Full'], 'then tracks')
     check(current() == 'Beta Park, Full', 'current marker follows the mode')
     load()
     check(pg.locator('#nav-by-car').is_checked() and outers()[0].startswith('Car 2'), 'grouping persists')
-    pg.check('#nav-by-track')
+    in_settings(pg, 'check', '#nav-by-track')
 
     # switching from the navigator, by keyboard, keeping focus
     button = group('Alpha Ring', 'Car 2').locator('.nav-group')
@@ -111,6 +115,7 @@ with sync_playwright() as p:
 
     # a session button reveals its entry
     pg.click('#sessions-card > summary')
+    outer('Beta Park').locator('summary').click()
     other = group('Beta Park', 'Car 2').locator('.nav-session')
     sid = other.get_attribute('data-session'); other.click()
     entry = pg.locator('.session.flash')
@@ -141,35 +146,38 @@ with sync_playwright() as p:
     check(best() == min(times), 'ticked again')
 
     # collapsed nodes: saved on the user's toggle only, and opened when the current group moves there
-    check(pg.evaluate(PREFS)['navClosed'] == {}, 'rendering saved no collapsed state')
+    # true for closed by hand, false for opened by hand; both are remembered
+    ALPHA, CAR2, BETA = 'track:alpha|GP', 'car:car2', 'track:beta|Full'
+    check(pg.evaluate(PREFS)['navClosed'] == {ALPHA: False, CAR2: False, BETA: False}, 'rendering saved nothing but what was clicked')
     outer('Beta Park').locator('summary').click()
-    check(not is_open('Beta Park') and pg.evaluate(PREFS)['navClosed'] == {'track:beta|Full': True}, 'collapse saved')
-    pg.check('#unit-mph'); pg.check('#unit-kmh')
+    check(not is_open('Beta Park') and pg.evaluate(PREFS)['navClosed'] == {ALPHA: False, CAR2: False, BETA: True}, 'collapse saved')
+    in_settings(pg, 'check', '#unit-mph'); in_settings(pg, 'check', '#unit-kmh')
     check(not is_open('Beta Park'), 'stays collapsed through a re-render')
     load()
     check(not is_open('Beta Park') and is_open('Alpha Ring'), 'collapse persists over a reload')
     choose('Beta Park', 'Car 10')
-    check(is_open('Beta Park') and pg.evaluate(PREFS)['navClosed'] == {}, 'choosing in the dropdown opens its node')
+    check(is_open('Beta Park') and pg.evaluate(PREFS)['navClosed'] == {ALPHA: False, CAR2: False}, 'choosing it opens its node')
     s = outer('Alpha Ring').locator('summary')
     s.focus(); pg.keyboard.press('Enter'); pg.wait_for_timeout(50)
-    check(not is_open('Alpha Ring') and 'track:alpha|GP' in pg.evaluate(PREFS)['navClosed'], 'collapse by keyboard')
-    pg.check('#unit-mph'); pg.check('#unit-kmh'); s.focus(); pg.evaluate("document.getElementById('unit-kmh').onchange()")
+    check(not is_open('Alpha Ring') and pg.evaluate(PREFS)['navClosed'][ALPHA] is True, 'collapse by keyboard')
+    in_settings(pg, 'check', '#unit-mph'); in_settings(pg, 'check', '#unit-kmh'); s.focus(); pg.evaluate("document.getElementById('unit-kmh').onchange()")
     check(focused() == 'outer:alpha|GP', 'focus kept on a summary')
-    pg.check('#nav-by-car')
+    in_settings(pg, 'check', '#nav-by-car')
     check(is_open('Car 2') and is_open('Car 10'), 'each mode has its own collapsed state')
-    pg.check('#nav-by-track')
+    in_settings(pg, 'check', '#nav-by-track')
     check(not is_open('Alpha Ring'), 'track mode remembered')
     add('late')
     check(is_open('Alpha Ring') and current() == 'Car 10' and 'track:alpha|GP' not in pg.evaluate(PREFS)['navClosed'], 'an import opens its node')
     outer('Alpha Ring').locator('summary').click()
-    check(pg.evaluate(PREFS)['navClosed'] == {'track:alpha|GP': True}, 'current node collapsed by hand')
+    check(pg.evaluate(PREFS)['navClosed'] == {ALPHA: True, CAR2: False}, 'current node collapsed by hand')
     load()
     check(not is_open('Alpha Ring'), 'a reload leaves even the current node collapsed')
     outer('Alpha Ring').locator('summary').click()
-    check(is_open('Alpha Ring') and pg.evaluate(PREFS)['navClosed'] == {}, 'open again by hand')
+    check(is_open('Alpha Ring') and pg.evaluate(PREFS)['navClosed'] == {ALPHA: False, CAR2: False}, 'open again by hand')
 
     # focus and the navigator's own scroll survive a re-render
     pg.set_viewport_size({'width': 1200, 'height': 420})
+    outer('Beta Park').locator('summary').click()
     pg.locator('.nav-session').last.focus(); key = focused()
     top = pg.evaluate("() => { const n = document.getElementById('nav'); n.scrollTop = n.scrollHeight; return n.scrollTop; }")
     pg.evaluate("document.getElementById('unit-kmh').onchange()")
@@ -193,10 +201,10 @@ with sync_playwright() as p:
     # text from files stays text
     add('evil')
     check(EVIL['display'] in pg.locator('#nav').inner_text() and '<script>window.pwned=2</script>' in pg.locator('#nav').inner_text(), 'hostile names shown as text')
-    pg.check('#nav-by-car')
+    in_settings(pg, 'check', '#nav-by-car')
     check(EVIL['display'] in pg.locator('#nav').inner_text(), 'also by car')
     check(pg.locator('#nav img, #nav script, #nav b, #nav i, #nav u').count() == 0 and pg.evaluate('window.pwned') is None, 'and never run')
-    pg.check('#nav-by-track')
+    in_settings(pg, 'check', '#nav-by-track')
 
     # widths and screenshots
     for w, h, scheme in ((390, 844, 'light'), (390, 844, 'dark'), (1200, 900, 'light'), (1600, 900, 'dark')):
@@ -231,8 +239,8 @@ with sync_playwright() as p:
 
     # remove all
     outer('Beta Park').locator('summary').click()
-    check(pg.locator('#nav #remove-all').count() == 1 and pg.locator('#sessions-card #remove-all').count() == 0, 'Remove all is in the navigator')
-    pg.click('#remove-all')
+    check(pg.locator('#settings #remove-all').count() == 1 and pg.locator('#sessions-card #remove-all').count() == 0, 'Remove all is in Settings')
+    pg.click('#settings-button'); pg.click('#remove-all')
     check(pg.locator('#remove-all').inner_text() == 'Click again to remove all', 'asks again')
     pg.click('#remove-all')
     expect(pg.locator('#empty')).to_be_visible()
@@ -246,20 +254,20 @@ with sync_playwright() as p:
     show(pg, 'sessions')
     laps = pg.locator('.session .lap'); box = laps.nth(1).locator('input')
     times = [x.inner_text() for x in laps.locator('.lap-time').all()]
-    row = lambda: text(group('Gamma Loop', 'Car 2').locator('.nav-session'))
+    row = lambda: text(outer('Gamma Loop').locator('.nav-session'))
     best = lambda t: row().endswith(f'best {t}') and t in pg.inner_text('#lead')
     check(times[1] == min(times) and laps.nth(1).locator('.flag-incident').count() == 1 and laps.locator('.flag').count() == 1, f'the fastest lap is listed and flagged {times}')
     check(not pg.is_checked('#incidents') and not box.is_checked() and best(sorted(times)[1]), 'and left out by default')
     pg.screenshot(path=SHOTS / 'incidents.png')
-    pg.check('#incidents')
+    in_settings(pg, 'check', '#incidents')
     check(box.is_checked() and best(times[1]), 'the option ticks it and the best follows')
     load(); show(pg, 'sessions')
     check(pg.is_checked('#incidents') and box.is_checked() and best(times[1]), 'the option persists')
-    pg.uncheck('#incidents'); box.check(); pg.check('#incidents'); pg.uncheck('#incidents')
+    in_settings(pg, 'uncheck', '#incidents'); box.check(); in_settings(pg, 'check', '#incidents'); in_settings(pg, 'uncheck', '#incidents')
     check(box.is_checked() and best(times[1]), 'a lap ticked by hand stays ticked')
-    box.uncheck(); pg.check('#incidents'); load(); show(pg, 'sessions')
+    box.uncheck(); in_settings(pg, 'check', '#incidents'); load(); show(pg, 'sessions')
     check(not box.is_checked() and best(sorted(times)[1]), 'a lap unticked by hand stays unticked')
-    pg.uncheck('#incidents')
+    in_settings(pg, 'uncheck', '#incidents')
     for i in (0, 2): laps.nth(i).locator('input').uncheck()
     check(pg.locator('#nolaps').is_visible() and 'incidents start unticked' in pg.inner_text('#nolaps'), 'no laps ticked message')
 

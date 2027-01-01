@@ -3,7 +3,7 @@
 usage: python3 test/browser.py [chromium|chrome|firefox|webkit]   (IBT_DIR, SHOTS override paths)"""
 import os, sys, time, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, in_settings, remove_all, pick_group, lap_names, pick_lap
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -55,7 +55,7 @@ with sync_playwright() as p:
         print(f'  import via input, {os.path.getsize(f) / 1e6:.0f} MB: {time.time() - t:.2f} s')
     check(pg.locator('.job.failed').count() == 0, 'both files imported')
     show(pg, 'sessions')
-    pg.check('#incidents')  # the figures below include incident laps that are on the pace; the choice is saved
+    in_settings(pg, 'check', '#incidents')  # the figures below include incident laps that are on the pace; the choice is saved
     check(pg.locator('#title').inner_text() == 'Sebring FIA F4 lap analysis', 'title from the data')
     print('  lead:', pg.inner_text('#lead')); print('  sub:', pg.inner_text('#subnote'))
     ticked = pg.eval_on_selector_all('.lap', 'e => e.map(l => l.querySelector("input").checked + " " + l.innerText.replace(/\\s+/g, " "))')
@@ -76,11 +76,11 @@ with sync_playwright() as p:
     settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]')
     check(pg.inner_text('#lead') == lead, 'and after reload')
     pg.set_input_files('#file', FILES[0]); imported(pg, 1)
-    check('replaced' in pg.inner_text('#jobs') and pg.locator('.session').count() == 2 and pg.inner_text('#lead') == lead, 'same file again is replaced, not doubled')
+    check('replaced' in pg.text_content('#jobs') and pg.locator('.session').count() == 2 and pg.inner_text('#lead') == lead, 'same file again is replaced, not doubled')
 
     # remove all (in the session navigator, open at this width), then drag and drop
     check(pg.locator('#nav').get_attribute('open') is not None and pg.locator('.nav-session').count() == 2, 'navigator lists both sessions')
-    pg.click('#remove-all'); pg.click('#remove-all')
+    remove_all(pg)
     expect(pg.locator('#empty')).to_be_visible()
     settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]')
     check(pg.locator('#empty').is_visible(), 'remove all persists')
@@ -98,7 +98,8 @@ with sync_playwright() as p:
     check(pg.inner_text('#lead') == lead, 'same result by drop')
 
     opt = lambda sel: pg.eval_on_selector(sel, 'e => e.options[e.selectedIndex].text')
-    check(opt('#lapA').startswith('15:00 lap 2') and opt('#lapB').startswith('15:13 lap 6'), 'default A/B as on the original page')
+    named = lambda sel: lap_names(pg, sel)[pg.eval_on_selector(sel, 'e => e.selectedIndex')]
+    check(named('#lapA').startswith('15:00 lap 2') and named('#lapB').startswith('15:13 lap 6'), 'default A/B as on the original page')
     check(opt('#turn') == 'T7', 'default corner T7')
     show(pg, 'corners')
     pg.check('#sort-lap')  # the corner table starts sorted by corner time
@@ -109,17 +110,18 @@ with sync_playwright() as p:
     check('T7-9' in segs and '+1.01' in segs and '18.983' in segs, 'segment table values: ' + ' '.join(segs.split()))
 
     pg.select_option('#lapA', index=2); pg.select_option('#lapB', index=0)
-    check(opt('#lapA').startswith('15:00 lap 3'), 'lap selects')
-    pg.select_option('#ref', index=3)
+    check(named('#lapA').startswith('15:00 lap 3'), 'lap selects')
+    in_settings(pg, 'select_option', '#ref', index=4)
     check('15:00 lap 4' in pg.inner_text('#segments-note'), 'reference change')
-    pg.select_option('#ref', index=1)
+    in_settings(pg, 'select_option', '#ref', index=2)
+    show(pg, 'corners'); pg.click('#corner-rows')  # every lap, not only the first few
     n = pg.locator('#corners-table tbody tr').count()
     show(pg, 'sessions')
     pg.locator('.lap input').nth(0).click()
     check(pg.locator('#corners-table tbody tr').count() == n - 1, 'untick removes the lap')
     t = pg.evaluate("() => { const b = document.querySelectorAll('.lap input')[0]; const t = performance.now(); b.click(); return performance.now() - t; }")
     check(t < 800, f'recalculation and redraw after a tick: {t:.0f} ms')
-    pg.select_option('#lapA', index=1); pg.select_option('#lapB', label=pg.eval_on_selector('#lapB', 'e => [...e.options].find(o => o.text.startsWith("15:13 lap 6")).text'))
+    pg.select_option('#lapA', index=1); pick_lap(pg, '#lapB', '15:13 lap 6')
 
     show(pg, 'traces')
     pg.select_option('#zoom', label='T7-9')
@@ -152,12 +154,12 @@ with sync_playwright() as p:
         show(pg, 'segments' if kind == 'segments' else 'corners')
         pg.click(f'#rename-{kind} summary'); box = pg.locator(f'[data-rename={kind}][data-auto={auto}]'); box.fill(''); box.press('Enter'); stored_name('Sunset' if kind == 'segments' else 'Hairpin', gone=True); pg.click(f'#rename-{kind} summary')
 
-    pg.check('#unit-mph')
+    in_settings(pg, 'check', '#unit-mph')
     show(pg, 'corners')
     check('(mph)' in pg.inner_text('#corners-table thead') and '51.6' in pg.inner_text('#corners-table tbody tr:first-child'), 'mph')
     show(pg, 'traces')
     check('Speed (mph)' in pg.eval_on_selector('.sf-plot', 'e => e.textContent'), 'mph in traces')
-    pg.check('#unit-kmh')
+    in_settings(pg, 'check', '#unit-kmh')
 
     for w in (390, 1200, 1600):
         for scheme in ('light', 'dark'):
@@ -172,7 +174,7 @@ with sync_playwright() as p:
     show(pg, 'segments')
     pg.locator('#segments-table').evaluate('e => e.parentElement.scrollLeft = 400')
     pg.locator('#segments-card').screenshot(path=SHOTS / f'{NAME}-390-scrolled.png')
-    show(pg, 'traces')
+    show(pg, 'traces'); pg.wait_for_timeout(100)  # drawn afresh for the new width on the next frame, as above
     plot = pg.locator('.sf-plot'); plot.evaluate("e => e.scrollIntoView({ block: 'start' })"); bb = plot.bounding_box()
     pg.mouse.move(bb['x'] + bb['width'] - 12, bb['y'] + 120)
     tip = pg.locator('.sf-tip').bounding_box()
@@ -211,11 +213,11 @@ with sync_playwright() as p:
         check(pg.locator('#corners-table tbody tr').count() == 3, f'{name}: three laps compared, only its own')
         pg.screenshot(path=SHOTS / f'{NAME}-syn-{name}.png', full_page=True)
     check(pg.locator('#group option').count() == 4, 'group picker lists four track/car groups')
-    pg.select_option('#group', label=pg.eval_on_selector('#group', 'e => [...e.options].find(o => o.text.startsWith("Sebring")).text'))
+    pick_group(pg, pg.eval_on_selector('#group', 'e => [...e.options].find(o => o.text.startsWith("Sebring")).value'))
     check(pg.locator('#title').inner_text().startswith('Sebring'), 'switching group')
     check(pg.locator('.nav-session').count() == 4, 'navigator lists every group, the card only the current one')
     for name in ('acrossLine', 'chicane', 'flatOval'):
-        pg.select_option('#group', label=pg.eval_on_selector('#group', '(e, n) => [...e.options].find(o => o.text.startsWith(n)).text', name))
+        pick_group(pg, pg.eval_on_selector('#group', '(e, n) => [...e.options].find(o => o.text.startsWith(n)).value', name))
         expect(pg.locator('.session')).to_have_count(1)
         show(pg, 'sessions')
         pg.locator('.session .remove').click()

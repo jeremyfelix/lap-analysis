@@ -3,7 +3,7 @@
 usage: python3 test/tips.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, pick_group, show_panels
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -41,7 +41,8 @@ with sync_playwright() as p:
         expect(pg.locator('.job.done')).to_have_count(2, timeout=30000)
         pg.evaluate("() => document.getElementById('jobs-card').hidden = true")
         group = pg.eval_on_selector_all('#group option', 'o => o.map(x => [x.value, x.textContent])')
-        pg.select_option('#group', next(v for v, t in group if 'Test Car' in t))
+        pick_group(pg, next(v for v, t in group if 'Test Car' in t))
+        show_panels(pg, 'steer', 'g', 'grip', 'line', 'slip')
         pg.wait_for_timeout(300)
         text = lambda sel: ' '.join(pg.inner_text(sel).split())
         count = lambda sel: pg.locator(sel).count()
@@ -87,6 +88,8 @@ with sync_playwright() as p:
 
         # open, read, More, close
         show(pg, 'corners')
+        # a narrow screen leaves the columns used here out until asked
+        if size[0] <= 700: pg.locator('#corner-tools .more-cols').click()
         board = pg.locator('#corners-table thead [data-def=board]')
         centred(board)
         press(board); wait()
@@ -284,7 +287,7 @@ with sync_playwright() as p:
         if not locked(): pg.select_option('#zoom', 'all'); wait(150)
         else: check(first().split(' ')[0] == here, 'a zoom that keeps it stays locked')
         pg.select_option('#zoom', 'all'); wait(150); plot.focus(); pg.keyboard.press('ArrowRight'); pg.keyboard.press('l'); check(locked(), 'locked')
-        pg.select_option('#group', next(v for v, t in group if 'Other Car' in t)); wait(200)
+        pick_group(pg, next(v for v, t in group if 'Other Car' in t)); wait(200)
         check(not locked(), 'another car unlocks')
         settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]'); wait(300)
         check(not locked(), 'not kept over a reload')

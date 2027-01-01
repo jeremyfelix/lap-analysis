@@ -3,7 +3,7 @@
 usage: python3 test/incomplete.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, re, json, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, settings, in_settings, pick_group
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -117,7 +117,7 @@ with sync_playwright() as p:
     pg.click('#reset-zoom'); pg.click('.map-enlarge')
     check(pg.locator('.sf-big .marker').count() == 2 and not broken(), 'enlarged over the whole lap')
     pg.click('#mv-close')
-    pg.locator('#unit-mph').check()
+    in_settings(pg, 'check', '#unit-mph')
     load()
     bare('after reload')
     check(pg.locator('#unit-mph').is_checked() and 'mph' in pg.eval_on_selector('.sf-plot', 'e => e.textContent'), 'preferences kept')
@@ -125,9 +125,12 @@ with sync_playwright() as p:
     # a complete lap arrives
     check('3 complete laps.' in add('full') or 'complete lap' in pg.inner_text('.job-msg'), 'complete laps')
     def visible(s, tab):
-        show(pg, tab); return pg.locator(s).is_visible()
+        show(pg, tab)
+        if s == '#ref-wrap':
+            with settings(pg): return pg.locator(s).is_visible()
+        return pg.locator(s).is_visible()
     check(pg.locator('#bare').is_hidden() and all(visible(s, t) for s, t in [('#ref-wrap', 'segments'), ('#segments-card', 'segments'), ('#corners-card', 'corners'), ('#consistency-card', 'consistency'), ('#fuel-card', 'fuel'), ('#pair-segments-wrap', 'traces')]), 'back to normal')
-    check('lap' in chosen('#lapA') and '%' not in chosen('#lapA'), 'A is the reference again')
+    check('lap' in chosen('#lapA').lower() and '%' not in chosen('#lapA'), 'A is the reference again')
     inc = [o for o in options('#lapB') if '%' in o]
     check(len(inc) >= 3, f'incomplete laps still on offer {len(inc)}')
     pg.select_option('#lapA', label=inc[0])
@@ -145,7 +148,7 @@ with sync_playwright() as p:
     other = pg.eval_on_selector('#zoom', 'e => [...e.options].filter(o => o.value.startsWith("turn:")).pop().value')
     edges = lambda: (pg.select_option('#zoom', other), pg.eval_on_selector_all('.sf-line .edge', 'e => e.map(x => (x.getAttribute("d") || "").length)'))[1]
     with_them = edges()
-    pg.select_option('#group', label=next(o for o in options('#group') if 'New Car' in o))
+    pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => o.text.includes('New Car')).value"))
     bare('switching back')
     for name in ['out.ibt', 'two.ibt']:
         show(pg, 'sessions')
@@ -162,7 +165,7 @@ with sync_playwright() as p:
 
     pg.set_viewport_size(dict(width=390, height=844)); pg.emulate_media(color_scheme='dark')
     add('out'); add('two')
-    pg.select_option('#group', label=next(o for o in options('#group') if 'New Car' in o))
+    pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => o.text.includes('New Car')).value"))
     pg.wait_for_timeout(200)
     bare('390 px dark')
     check(pg.evaluate('document.documentElement.scrollWidth - innerWidth') <= 0, 'no page overflow')

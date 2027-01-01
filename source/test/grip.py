@@ -3,7 +3,7 @@
 usage: python3 test/grip.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show
+from common import settle, show, show_panels, lap_names
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -41,8 +41,8 @@ with sync_playwright() as p:
         pg.set_input_files('#file', [str(work / 'plain.ibt'), str(work / 'g.ibt')])
         try: expect(pg.locator('.job.done')).to_have_count(2, timeout=8000)
         except AssertionError: print(pg.inner_text('#jobs'), errors); raise
-        show(pg, 'traces')
-        options = pg.eval_on_selector_all('#lapA option', 'o => o.map(x => [x.value, x.textContent])')
+        show_panels(pg, 'g', 'grip', 'steer', 'line')
+        options = list(zip(pg.eval_on_selector_all('#lapA option', 'o => o.map(x => x.value)'), lap_names(pg, '#lapA')))
         of = lambda day: [v for v, t in options if t.startswith(day)]
         with_g, without = of('28 May'), of('30 May')
         pg.select_option('#lapA', with_g[0]); pg.select_option('#lapB', with_g[1])
@@ -56,6 +56,8 @@ with sync_playwright() as p:
         check(all(k in text for k in ('Peak lateral left', 'Peak lateral right', 'Peak braking', 'Braking and turning')), 'and a text summary')
         check('not the tyre' in pg.text_content('#how-g') and '0.15 s' in pg.text_content('#how-g'), 'the note says what the limit is')
         show(pg, 'corners')
+        # a narrow screen leaves these columns out until asked
+        if touch: pg.locator('#corner-tools .more-cols').click()
         head = pg.inner_text('#corners-table thead')
         check('Grip used (%)' in head and 'Peak lateral g' in head, 'corner table columns')
         check('Grip used (%)' in pg.inner_text('#pair-corners'), 'pair table too')
