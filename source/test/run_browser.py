@@ -34,5 +34,10 @@ if not (HERE.parent / 'dist' / 'lap-analysis.html').exists(): sys.exit('build fi
 with ThreadPoolExecutor(int(os.environ.get('JOBS', 4))) as pool: results = list(pool.map(run, tests))
 failed = [r for r in results if r[1] != 0]
 for name, code, out in failed: print(f'\n===== {name} ({code})\n' + '\n'.join(out.splitlines()[-40:]))
+if os.environ.get('GITHUB_ACTIONS'):  # shown on the pull request, so the log need not be opened
+    for name, code, out in failed:
+        text = f'exit {code}\n' + '\n'.join(out.splitlines()[-25:])[-3500:]
+        for char, escaped in (('%', '%25'), ('\r', '%0D'), ('\n', '%0A')): text = text.replace(char, escaped)
+        print(f'::error title=Browser test {name}::{text}')
 print(f'\n{len(results) - len(failed)} of {len(results)} browser tests passed')
 sys.exit(1 if failed or not results else 0)
