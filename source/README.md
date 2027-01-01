@@ -46,18 +46,15 @@ In the browser's IndexedDB (database `lap-analysis`) on this computer: the sampl
 From the `source` folder (output goes to `source/dist`):
 
     node build.mjs
-    node --test test/*.test.js   # parser and analysis (the Sebring comparison needs the sample files; see IBT_DIR, IBT_TRUTH)
-    python3 test/browser.py  # needs Playwright for Python and the sample files
-    python3 test/navigator.py  # session navigator; needs Playwright for Python, uses synthetic files
-    python3 test/views.py  # racing lines, map colour, consistency and fuel; same needs
-    python3 test/compressed.py  # zip, gz, zst and tar import; same needs
-    python3 test/replace.py  # a shorter copy of a recording; same needs
-    python3 test/stale.py  # sessions stored by an older version; same needs
-    python3 test/incomplete.py  # recordings with no complete lap; same needs
-    python3 test/tips.py  # definitions as tooltips and the locked readout; same needs
-    python3 test/slip.py  # locks, wheelspin, slides and understeer; same needs
-    python3 test/wet.py  # wet and dry sessions; same needs
-    python3 test/bugatti.py  # the Circuit Bugatti turn table; same needs
+    node --test test/*.test.js        # parser and analysis
+    pip install -r test/requirements.txt && python3 -m playwright install chromium   # once, for the browser tests
+    python3 test/run_browser.py       # the built page in a browser; name tests to run only those, e.g. views wet
+
+To use a browser that is already installed, skip `playwright install` and put the path of its program (Chrome, Edge or Brave) in `CHROMIUM`.
+
+The tests make their own recordings, except `sebring.test.js` and `browser.py`. Those need two real Sebring recordings that are not in the repository, and are skipped unless `IBT_DIR` is the folder they are in. Two checks in `sebring.test.js` also compare with the results of the original Python analysis (`IBT_TRUTH`).
+
+GitHub runs all the others on every pull request and before every deploy (`.github/workflows/test.yml`).
 
 When the parser (`src/ibt.js`) starts to store something new in a session, raise `DATA_VERSION` there, say in its comment what the number added, and name it in `missingData` in `src/analysis.js`. Stored sessions with a lower number are then marked to be imported again. Don't work out stand-ins for data that importing again provides.
 
@@ -69,9 +66,11 @@ When the parser (`src/ibt.js`) starts to store something new in a session, raise
 - A lock is a wheel more than 15% slower than the car is rolling there with the brake over 5%; wheelspin, one more than 10% faster with the throttle over 20% and the brake off; a slide, the rear axle's direction of travel over 8° from where the car points, at 40 km/h or more. Each lasts 0.1 s or more. The inside and outside wheels in a bend are allowed for with a typical 1.5 m track width. These are fixed judgement values, not measured for each car. The app's Definitions give the rest.
 - Understeer is steering over 1.25 times what this car usually needed at that speed for its best cornering, without more lateral g, for 0.2 s or more. The usual figure is learned from the complete laps of the same track and car, so it is relative to how the car was driven there: one that understeers everywhere can look normal. It is left out on kerbs, in slides and while a front wheel locks. Without enough laps to learn from it is shown as unknown, not as none.
 - The line maps draw brake ticks and the marks for locks and slides for laps A and B only, and the G-G figures and lap-against-lap tables are for A and B.
-- Corners and segments are detected (numbered C1…) except at Sebring International and Circuit Bugatti, which have built-in turn tables with the official numbers (Bugatti’s windows were measured on wet laps in an F4 car, and its braking zones checked against dry ones). Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
+- Corners and segments are detected (numbered C1…) except at Sebring International and Circuit Bugatti, which have built-in turn tables with the official numbers (Bugatti’s windows were measured on wet laps in an F4 car, and its braking zones checked against dry ones). Detection takes the middle curvature of the ticked laps at each metre, so changing the reference lap doesn't renumber corners; ticking or unticking laps occasionally can, when a gentle bend is on the edge of counting. Bends gentler than about 700 m radius are not counted as corners, and a right-left may count as two.
 - The brake board counts down to the reference lap's turn-in. The files don't hold the circuit's real board positions, so those can differ by a fixed amount at each corner.
 - Laps are compared only within the same track, configuration and car, and wet or dry.
+- A lap iRacing gave no time because it did not accept it is flagged invalid, starts unticked and is never the best that others are judged against. Ticked by hand, it is compared like any other, with its time measured at the line.
+- Times run on the recording's tick count, which agrees with iRacing's lap times; its SessionTime slips by a sample (17 ms) now and then.
 - A lap is wet if the track was very lightly wet or wetter on average over it, and a session is wet if most of its complete laps are (of its incomplete ones, if it has none). Wet and dry laps of a track and car are kept in separate groups and so can't be compared with each other. Recordings without the track wetness channel count as dry.
 - The files hold no map of the circuit. Track edges are measured from where your laps ran over the painted line or put a wheel on a kerb, so they exist only where a lap did that, and are left out elsewhere. To fill the gaps, drive one slow lap with the middle of the car over the left white line and one over the right, and import it; incomplete laps and other cars count. On the track this was checked on, an edge from one lap and from the others usually agreed to about 0.3 m. Neither edges nor lines are better than the GPS position. Sessions imported before this was added need importing again.
 - Comparing lines across sessions imported before the app kept their position needs those files imported again.

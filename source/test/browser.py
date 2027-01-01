@@ -3,11 +3,13 @@
 usage: python3 test/browser.py [chromium|chrome|firefox|webkit]   (IBT_DIR, SHOTS override paths)"""
 import os, sys, time, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
+from common import settle
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
 UP = pathlib.Path(os.environ.get('IBT_DIR', '/mnt/user-data/uploads'))
-FILES = [str(UP / f'formulair04_sebring_international_2026-12-26_{t}.ibt') for t in ('15-00-16', '15-13-14')]
+# as iRacing names them, or with underscores for the spaces
+FILES = [str(next((f for f in UP.glob(f'formulair04_sebring?international?2026-12-26?{t}.ibt')), UP / f'{t}.ibt')) for t in ('15-00-16', '15-13-14')]
 SHOTS = pathlib.Path(os.environ.get('SHOTS', tempfile.gettempdir() + '/lap-shots')); SHOTS.mkdir(exist_ok=True)
 NAME = sys.argv[1] if len(sys.argv) > 1 else 'chromium'
 
@@ -67,9 +69,9 @@ with sync_playwright() as p:
     check('15:00 lap 2' in lead and '2:07.243' in lead and '126.41' in lead and '0.84' in lead, 'lead sentence equals the original page: ' + lead)
 
     # persistence across a browser restart, and duplicates
-    ctx.close(); ctx, pg = launch()
+    settle(pg); ctx.close(); ctx, pg = launch()
     check(pg.inner_text('#lead') == lead and pg.locator('.lap input').count() == 17, 'sessions and ticks persist after restart')
-    pg.reload(); pg.wait_for_selector('body[data-ready]')
+    settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]')
     check(pg.inner_text('#lead') == lead, 'and after reload')
     pg.set_input_files('#file', FILES[0]); imported(pg, 1)
     check('replaced' in pg.inner_text('#jobs') and pg.locator('.session').count() == 2 and pg.inner_text('#lead') == lead, 'same file again is replaced, not doubled')
@@ -78,7 +80,7 @@ with sync_playwright() as p:
     check(pg.locator('#nav').get_attribute('open') is not None and pg.locator('.nav-session').count() == 2, 'navigator lists both sessions')
     pg.click('#remove-all'); pg.click('#remove-all')
     expect(pg.locator('#empty')).to_be_visible()
-    pg.reload(); pg.wait_for_selector('body[data-ready]')
+    settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]')
     check(pg.locator('#empty').is_visible(), 'remove all persists')
     pg.evaluate("() => { const i = document.createElement('input'); i.type = 'file'; i.multiple = true; i.id = 'tmp'; i.hidden = true; document.body.append(i); }")
     pg.set_input_files('#tmp', FILES)
@@ -99,7 +101,7 @@ with sync_playwright() as p:
     row = pg.inner_text('#corners-table tbody tr:first-child').split()
     check('1840.2' in row and '95.6' in row and '1954.1' in row and '83.0' in row and '150.7' in row, 'T7 reference row: ' + ' '.join(row))
     segs = pg.inner_text('#segments-table tbody')
-    check('T7-9' in segs and '+1.01' in segs and '18.967' in segs, 'segment table values')
+    check('T7-9' in segs and '+1.01' in segs and '18.983' in segs, 'segment table values: ' + ' '.join(segs.split()))
 
     pg.select_option('#lapA', index=2); pg.select_option('#lapB', index=0)
     check(opt('#lapA').startswith('15:00 lap 3'), 'lap selects')
@@ -135,7 +137,7 @@ with sync_playwright() as p:
     check(opt('#turn') == 'Hairpin <b>x</b>' and pg.locator('#corners-card b').count() == 0, 'rename corner, as text only')
     pg.click('#rename-segments summary')
     box = pg.locator('[data-rename=segments][data-auto=T17]'); box.fill('Sunset'); box.press('Enter'); stored_name('Sunset')
-    pg.reload(); pg.wait_for_selector('body[data-ready]')
+    settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]')
     check('Sunset' in pg.inner_text('#segments-table') and 'Hairpin' in pg.eval_on_selector('#turn', 'e => e.innerText + e.textContent'), 'names persist')
     for kind, auto in (('corners', 'T7'), ('segments', 'T17')):
         pg.click(f'#rename-{kind} summary'); box = pg.locator(f'[data-rename={kind}][data-auto={auto}]'); box.fill(''); box.press('Enter'); stored_name('Sunset' if kind == 'segments' else 'Hairpin', gone=True); pg.click(f'#rename-{kind} summary')
@@ -176,7 +178,7 @@ with sync_playwright() as p:
     pg.screenshot(path=SHOTS / f'{NAME}-errors.png')
     pg.locator('.session .remove').first.click()
     expect(pg.locator('.session')).to_have_count(1)
-    pg.reload(); pg.wait_for_selector('body[data-ready]')
+    settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]')
     check(pg.locator('.session').count() == 1, 'remove one session persists')
 
     # other tracks: a second group, never compared with Sebring; a corner over the line

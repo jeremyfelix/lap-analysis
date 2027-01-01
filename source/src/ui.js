@@ -1750,7 +1750,7 @@
     const laps = model.laps.filter((l) => l.session === s);
     const stints = A.stints(s.laps), use = A.fuelUse(s.laps);
     const pace = new Set(stints.flatMap((t) => t.pace));
-    const times = (pace.size ? [...pace] : s.laps.filter((l) => !l.flags.pit && !l.flags.stop && !l.flags.reset)).map((l) => l.official);
+    const times = (pace.size ? [...pace] : s.laps.filter((l) => !l.flags.pit && !l.flags.stop && !l.flags.reset && !l.flags.invalid)).map((l) => l.official);
     fuel = { s, laps, stints, use, pace, lapTime: A.median(times) };
     $('fuel-none').hidden = !!use;
     const keys = (g) => ranges(g.map((l) => l.num));
@@ -1866,12 +1866,13 @@
     $('def-conditions').textContent = used.map((s) => model.names.get(s.id) + ': ' + (condText(sessionCond(s, model.selected), false, s.rubber ? 'rubber ' + s.rubber : '') || 'conditions not recorded') + '.').join(' ');
     const inc = model.selected.filter((l) => l.incidents.length).map((l) => l.name + ' has an incident at ' + l.incidents.map((x) => Math.round(x.d) + ' m').join(', ') + '.');
     const notes = [];
-    if (used.some((s) => s.laps.some((l) => l.timeSource === 'crossing'))) notes.push('A lap time marked ~ was measured from the line crossings because the sim did not record one.');
+    if (used.some((s) => s.laps.some((l) => l.timeSource === 'crossing'))) notes.push('A lap time marked ~ was measured from the line crossings because the sim recorded no time for it.');
+    if (used.some((s) => s.laps.some((l) => l.flags.invalid))) notes.push('For a lap flagged invalid, iRacing gave no time because it did not accept the lap.');
     notes.push(...inc);
     $('def-laps').textContent = notes.join(' ');
     $('def-corners').textContent = model.bare ? '' : model.profile
       ? 'Turn numbers and segments come from the built-in ' + model.profile + ' table, placed by distance round the lap.'
-      : 'Corners were detected from the reference lap’s yaw rate and speed. Their numbers are this app’s, not the circuit’s official ones. Segment boundaries sit on flat-out, off-brake stretches before braking zones.';
+      : 'Corners were detected from the ticked laps’ yaw rate and speed, taking the middle value at each metre, so the reference lap doesn’t change them but ticking other laps can. Their numbers are this app’s, not the circuit’s official ones. Segment boundaries sit on flat-out, off-brake stretches before braking zones.';
   }
 
   /* ---------- import ---------- */

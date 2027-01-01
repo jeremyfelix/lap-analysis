@@ -3,6 +3,7 @@
 usage: python3 test/corners.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
+from common import settle
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -26,7 +27,7 @@ with sync_playwright() as p:
     pg.on('console', lambda m: m.type in ('error', 'warning') and errors.append(m.text))
     pg.on('pageerror', lambda e: errors.append(str(e)))
     def load():
-        pg.goto(PAGE); pg.wait_for_selector('body[data-ready]')
+        settle(pg); pg.goto(PAGE); pg.wait_for_selector('body[data-ready]')
     rows = lambda sel: [[c.strip() for c in r] for r in pg.eval_on_selector_all(sel + ' tbody tr', 'e => e.map(r => [...r.cells].map(c => c.textContent))')]
     heads = lambda sel: pg.eval_on_selector_all(sel + ' thead tr:first-child th', 'e => e.map(c => c.textContent)')
     text = lambda sel: ' '.join(pg.inner_text(sel).split())

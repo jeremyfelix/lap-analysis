@@ -247,7 +247,7 @@ button.term.wet-badge{font-size:12px;font-weight:600;border:1px solid var(--s0);
 
       <details class="card" id="sessions-card" open>
         <summary><h2>Sessions and laps</h2></summary>
-        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset, incident or slow (over 107% of the best) start unticked, as does a lap flagged wet or dry: one driven in the other condition from the rest of its group. With the box below ticked, incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way.</p>
+        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset, invalid, incident or slow (over 107% of the best) start unticked, as does a lap flagged wet or dry: one driven in the other condition from the rest of its group. With the box below ticked, incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way.</p>
         <label class="option"><input type="checkbox" id="incidents"> Include laps with incidents</label>
         <div id="sessions"></div>
       </details>
@@ -316,7 +316,7 @@ button.term.wet-badge{font-size:12px;font-weight:600;border:1px solid var(--s0);
         <h2>Corner by corner</h2>
         <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
         <p class="note" id="corners-detected">Corner numbers are detected by this app, not the circuit’s official ones.</p>
-        <p class="note" id="nocorners" hidden>No corners were detected on the reference lap.</p>
+        <p class="note" id="nocorners" hidden>No corners were detected on the ticked laps.</p>
         <p id="corner-best"></p>
         <p id="corner-grip"></p>
         <fieldset class="nav-by sort" id="corner-sort"><legend>Sort by</legend>
@@ -382,7 +382,7 @@ button.term.wet-badge{font-size:12px;font-weight:600;border:1px solid var(--s0);
           <dt id="d-brake-point">Brake point</dt><dd id="dd-brake-point">Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
           <dt id="d-board">Brake board</dt><dd id="dd-board"><span class="short">Metres left to the corner when the brakes went on, as on 200, 100 and 50 m boards, so a smaller number means later braking.</span> Zero is the reference lap’s turn-in, or the start of the bend if no turn-in was found, and is the same for every lap. Negative means braking began after that point. The recording doesn’t hold the positions of the circuit’s real boards, so those can differ by a fixed amount at each corner.</dd>
           <dt id="d-release">Brake release</dt><dd id="dd-release">Brake back under 5%.</dd>
-          <dt id="d-turn-in">Turn-in</dt><dd id="dd-turn-in">Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s.</dd>
+          <dt id="d-turn-in">Turn-in</dt><dd id="dd-turn-in">Steering past the larger of 8° and 25% of the reference lap’s peak, held 0.2 s. In a gentle bend, where that peak is under 16°, half the peak (at least 2°) is used instead of 8°.</dd>
           <dt id="d-pickup">Throttle pickup</dt><dd id="dd-pickup">Throttle first over 20% after brake release (or after minimum speed if not braked). Blank if the throttle never went under 20%.</dd>
           <dt id="d-full">Full throttle</dt><dd id="dd-full">Throttle first over 95%, held 0.25 s.</dd>
           <dt id="d-line">Line B − A</dt><dd id="dd-line">How far lap B ran to the side of lap A at the same distance, square to lap A’s direction of travel. Positive is further left. From GPS position.</dd>
@@ -413,7 +413,7 @@ button.term.wet-badge{font-size:12px;font-weight:600;border:1px solid var(--s0);
           <dt id="d-slide">Slide</dt><dd id="dd-slide">The car pointing more than 8° away from the way its rear axle (taken as 1.2 m behind the middle) is travelling, at 40 km/h or more. From 90° it is called spun. The direction of a slide is not detected.</dd>
           <dt id="d-under">Understeer</dt><dd id="dd-under"><span class="short">More steering than this car usually needs at that speed for its best cornering, without more cornering. It is judged against how the car was driven here.</span> It is over 1.25 times that steering, for 0.2 s or more, with the lateral g between 60% and 100% of what it usually reaches. “Usual” is learned from every complete lap of this track and car, in 20 km/h speed bands, so a car that understeers everywhere can look normal. It is left out while a front wheel is locking, which also pushes the car wide and is marked as a lock, and on kerbs, off the track, under 40 km/h and in slides (the tail more than 8° out or 2° in). Where it can’t be learned, for want of laps with enough different amounts of steering, or a lap has no steering or G-force data, it is shown as unknown, which is not the same as none.</dd>
           <dt id="d-events">Locks, wheelspin, slides and understeer</dt><dd id="dd-events"><span class="short">Where a wheel locked or spun, or the car slid or understeered. The tables count every complete lap, ticked or not.</span> A cell gives the laps it happened on, then the wheel that did it longest, where one did, and the time in all. For one lap, understeer’s percentage is the most extra steering. An event belongs to the lap it starts in and to the first corner whose exit comes after it starts. Each lock, wheelspin or slide lasts 0.1 s or more; gaps of up to 0.1 s are joined, for understeer too. Nothing is counted off the track, in the pits, or on ground driven again after a reset. Locks and wheelspin need 30 km/h or more and are left out while the car is over 20° sideways, as wheel speeds mean nothing in a spin. The thresholds are fixed judgement values, the same for every car, not measured limits of its tyres. A recording without the wheel speeds shows none, which is not the same as none happening.</dd>
-          <dt id="d-flags">Flags</dt><dd id="dd-flags">Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Incident: the incident count went up. Slow: over 107% of the best lap. Wet, in a dry group, or dry, in a wet one: the lap was driven in the other condition, and is not judged slow or counted as the best.</dd>
+          <dt id="d-flags">Flags</dt><dd id="dd-flags">Pit: on pit road. Stop: under 20 km/h. Reset: tow, reset or a jump in distance. Invalid: iRacing did not accept the lap and gave it no time. Incident: the incident count went up. Slow: over 107% of the best lap. Wet, in a dry group, or dry, in a wet one: the lap was driven in the other condition, and is not judged slow or counted as the best.</dd>
           <dt id="d-wet">Wet and dry</dt><dd id="dd-wet"><span class="short">A lap is wet if the track was “very lightly wet” or wetter on average over it, and a session is wet if most of its laps are.</span> Wet and dry sessions of a track and car are kept in separate groups, so their laps can’t be compared with each other. The grip limit, usual steering and cornering limit of a group come from its laps in its own condition. A recording that doesn’t say how wet the track was counts as dry.</dd>
         </dl>
         <p id="def-conditions"></p>
@@ -960,8 +960,9 @@ SOFTWARE.*/
    *   1: the number itself
    *   2: G-forces (LatAccel, LongAccel)
    *   3: wheel speeds and the car's velocity in its own frame, for locks and slides
-   *   4: how wet the track was, the rain and the tyres, to keep wet and dry apart */
-  const DATA_VERSION = 4;
+   *   4: how wet the track was, the rain and the tyres, to keep wet and dry apart
+   *   5: laps iRacing did not accept (flags.invalid), and times by the sim's own tick count */
+  const DATA_VERSION = 5;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -1073,6 +1074,24 @@ SOFTWARE.*/
   function fileNameStart(name) {
     const m = /(\d{4})-(\d\d)-(\d\d)[ _](\d\d)-(\d\d)-(\d\d)/.exec(name || '');
     return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : 0;
+  }
+
+  /* SessionTime slips by a sample now and then against the sim's tick count, which puts a lap and the segment it happens
+   * in about 17 ms out. The ticks agree with the official lap times, so time runs on them. Where the two part by more
+   * than a slip (a gap, a new session) the step is SessionTime's. */
+  function steadyClock(ch, n, fs) {
+    const T = ch.SessionTime, K = ch.SessionTick;
+    if (!K) return;
+    const slip = 3.5 / fs;
+    let ticks = 0, time = 0;
+    for (let i = 1; i < n; i++) { const dk = K[i] - K[i - 1], dt = T[i] - T[i - 1]; if (dk >= 0 && dk < fs / 2 && dt >= 0 && dt < 0.5) { ticks += dk; time += dt; } }
+    /* ticks at some other rate than the recording's */
+    if (!(time > 0) || Math.abs(ticks / time / fs - 1) > 0.02) return;
+    for (let i = 1, was = T[0]; i < n; i++) {
+      const dt = T[i] - was, dk = K[i] - K[i - 1];
+      was = T[i];
+      T[i] = T[i - 1] + (dk >= 0 && Math.abs(dt - dk / fs) <= slip ? dk / fs : dt);
+    }
   }
 
   /* Split the recording into complete laps at real start/finish crossings. */
@@ -1225,7 +1244,7 @@ SOFTWARE.*/
     const n0 = i0 - a, n1 = i1 - a, computed = t1 - t0;
 
     /* official time: LapLastLapTime once it has updated after the line, checked against the crossing time */
-    let official = computed, timeSource = 'crossing';
+    let official = computed, timeSource = 'crossing', invalid = false;
     const last = ch.LapLastLapTime;
     if (last) {
       const tol = Math.max(0.05, 2 / fs);
@@ -1233,11 +1252,15 @@ SOFTWARE.*/
       const end = Math.min(n - 1, i1 + Math.round(8 * fs));
       if (Math.abs(last[at] - computed) <= tol) { official = last[at]; timeSource = 'official'; }
       else for (let i = i1 + 1; i <= end; i++) if (Math.abs(last[i] - computed) <= tol) { official = last[i]; timeSource = 'official'; break; }
+      /* -1 once the sim has had time to publish: it did not accept the lap */
+      invalid = timeSource === 'crossing' && i1 + Math.round(3 * fs) <= n - 1 && last[end] < 0;
     }
     official = Math.round(official * 1e4) / 1e4;
 
     const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : lap.seq;
-    return Object.assign({ num, official, computed, timeSource }, summarise(ch, L, i0, i1, lap.jump, tyres), { n0, n1, s });
+    const sum = summarise(ch, L, i0, i1, lap.jump, tyres);
+    sum.flags.invalid = invalid;
+    return Object.assign({ num, official, computed, timeSource }, sum, { n0, n1, s });
   }
 
   /* Incomplete laps: unbroken running that belongs to no complete lap, covering a tenth of the track or more. */
@@ -1285,6 +1308,7 @@ SOFTWARE.*/
     const { ch, n } = await readChannels(blob, hd, onProgress);
     const info = sessionInfo(hd.yaml, ch.SessionNum ? ch.SessionNum[n - 1] : 0);
     const fs = hd.tickRate;
+    steadyClock(ch, n, fs);
     let L = info.track.lengthM;
     const stated = !!L;
     if (!L) {
@@ -1556,7 +1580,7 @@ SOFTWARE.*/
   /* name, direction, speed window, brake window, exit point, apex method */
   const SEBRING_TURNS = [
     ['T1', 'L', [400, 650], [250, 600], 700, 'max', 'high'],
-    ['T2', 'R', [690, 790], null, 780, 'max', 'medium-high'],
+    ['T2', 'R', [690, 830], null, 780, 'centroid', 'medium-high'],
     ['T3', 'L', [880, 975], [780, 960], 1000, 'max', 'high'],
     ['T4', 'R', [976, 1045], null, 1045, 'max', 'medium-high'],
     ['T5', 'L', [1058, 1195], [1030, 1180], 1220, 'max', 'high'],
@@ -1643,7 +1667,8 @@ SOFTWARE.*/
       for (const stop = Math.floor(t.win[0]); entry > stop && bendAt(entry - 1) >= 0.25 * peakK;) entry--;
       return Object.assign({}, t, {
         apex: Math.floor(apex), apexLap, entry, minRadius: peakK > 0 ? Math.round(1 / peakK) : null, refMin: rd(minV),
-        turnInThreshold: rd(Math.max(8, 0.25 * peak))
+        /* a quarter of the peak, at least 8 degrees; a bend that takes less than 16 goes by half its peak, or it would never be reached */
+        turnInThreshold: rd(Math.max(2, Math.min(8, 0.5 * peak), 0.25 * peak))
       });
     });
     /* the second of a double apex, its window starting where the first one's ends the same way round: steering held since
@@ -1732,11 +1757,33 @@ SOFTWARE.*/
     }
     return groups;
   }
-  /* gps: the reference lap's x and y are positions, not a path worked out from the yaw rate itself */
-  function detectCorners(ref, gps) {
+  /* gps: the lap's x and y are positions, not a path worked out from the yaw rate itself */
+  function lapBends(prep, gps) {
+    const c = refCurvature(prep);
+    return gps === false || prep.D.length < 50 ? { curv: c, slid: [] } : mendSlides(c, prep, 1 / 700);
+  }
+  /* The bends of the track as the laps usually drive them: the median curvature at each metre. One lap's line makes a
+   * gentle bend come and go and moves the tightest point of a long one, so corners found on the reference lap alone
+   * changed number with it. */
+  const bendsOf = new WeakMap();
+  function usualBends(laps) {
+    const each = laps.map((l) => { let b = bendsOf.get(l.prep); if (!b) bendsOf.set(l.prep, (b = lapBends(l.prep, l.gps))); return b; });
+    if (each.length === 1) return each[0];
+    const n = each[0].curv.length, curv = new Float64Array(n), slid = new Array(n), at = new Float64Array(each.length), h = each.length >> 1;
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      each.forEach((b, k) => { at[k] = b.curv[i]; if (b.slid[i]) s++; });
+      at.sort();
+      curv[i] = each.length % 2 ? at[h] : (at[h - 1] + at[h]) / 2;
+      slid[i] = s * 2 > each.length;
+    }
+    return { curv, slid };
+  }
+  /* bends: from usualBends; without it, those of the reference lap. Braking is the reference lap's either way */
+  function detectCorners(ref, gps, bends) {
     const L = ref.L, N = Math.max(8, ref.D.length - 1);
     const TH = 1 / 700;
-    const yawCurv = refCurvature(ref), { curv: c, slid } = gps === false || ref.D.length < 50 ? { curv: yawCurv, slid: [] } : mendSlides(yawCurv, ref, TH);
+    const { curv: c, slid } = bends || lapBends(ref, gps);
     let start = 0;
     for (let i = 0; i < N; i++) if (Math.abs(c[i]) < Math.abs(c[start])) start = i;
     const at = (j) => c[(start + j) % N];
@@ -1909,7 +1956,9 @@ SOFTWARE.*/
         if (p && a - p[1] < samples(0.3, fs)) p[1] = b; else merged.push([a, b]);
       }
       const c = merged.find(([a, b]) => b - a >= samples(0.2, fs) && d[a] < ap + 30 && d[b - 1] > ap - 30);
-      if (c && d[c[0]] >= ap - 150 && (turn.heldFrom === null || d[c[0]] > turn.heldFrom)) out.turn_in_m = norm(d[c[0]]);
+      /* its own turn-in, not steering held since the corner before: within 150 m of the apex, or, as the tightest point of a
+       * long corner can be further on than that, from 50 m before the window */
+      if (c && d[c[0]] >= Math.min(ap - 150, win[0] - 50) && (turn.heldFrom === null || d[c[0]] > turn.heldFrom)) out.turn_in_m = norm(d[c[0]]);
     }
     /* throttle pickup and full throttle, searched up to the next corner's braking */
     const search = (x) => { let lo = v0, hi = v1; while (lo < hi) { const m = (lo + hi) >> 1; if (d[m] < x) lo = m + 1; else hi = m; } return lo; };
@@ -2069,7 +2118,7 @@ SOFTWARE.*/
   /* wet: whether the laps' group is a wet one. A lap in the other condition is flagged as such, and is neither the best nor slow */
   function flagLaps(laps, withIncidents, wet) {
     const other = (l) => typeof wet === 'boolean' && isWetLap(l) !== wet;
-    const hard = (l) => l.flags.pit || l.flags.stop || l.flags.reset;
+    const hard = (l) => l.flags.pit || l.flags.stop || l.flags.reset || l.flags.invalid;
     let best = Infinity;
     for (const l of laps) if (!hard(l) && !other(l)) best = Math.min(best, l.official);
     return laps.map((l) => {
@@ -2077,6 +2126,7 @@ SOFTWARE.*/
       if (l.flags.pit) f.push('pit');
       if (l.flags.stop) f.push('stop');
       if (l.flags.reset) f.push('reset');
+      if (l.flags.invalid) f.push('invalid');
       if (l.incidents.length) f.push('incident');
       if (other(l)) f.push(wet ? 'dry' : 'wet');
       else if (l.official > best * PACE_SLOW) f.push('slow');
@@ -2096,7 +2146,7 @@ SOFTWARE.*/
       turns = turnInfo(profile.turns, ref.prep);
       segments = profile.segments.map((s) => Object.assign({}, s));
     } else {
-      const det = detectCorners(ref.prep, ref.gps);
+      const det = detectCorners(ref.prep, ref.gps, usualBends(laps));
       turns = turnInfo(det.corners, ref.prep, det.curv).map((t, i) => Object.assign(t, { name: det.corners[i].name }));
       segments = buildSegments(laps.map((l) => l.prep), det.corners, L);
     }
@@ -2135,10 +2185,11 @@ SOFTWARE.*/
       }
       return { id: b.id, time: b.time, gain: refSeg[i].time - b.time, cleanId: clean && clean.id, cleanTime: clean && clean.time };
     });
+    /* the segments add up to the time between crossings, so that is what they are compared with */
     const total = bests.reduce((a, b) => a + b.time, 0);
     return {
       refId: ref.id, detected, turns, segments, perLap, bests,
-      theoretical: { time: total, fastestId: byTime[0].id, gain: byTime[0].time - total, gainVsRef: ref.time - total }
+      theoretical: { time: total, fastestId: byTime[0].id, gain: byTime[0].prep.lap.computed - total, gainVsRef: ref.prep.lap.computed - total }
     };
   }
 
@@ -2510,7 +2561,7 @@ SOFTWARE.*/
   }
   /* the laps of one session, in order */
   function stints(laps) {
-    const clean = (l) => !offTrack(l) && !l.incidents.length;
+    const clean = (l) => !offTrack(l) && !l.flags.invalid && !l.incidents.length;
     const limit = Math.min(...laps.filter(clean).map((l) => l.official)) * PACE_SLOW;
     const groups = [];
     let cur = null, prev = null;
@@ -2970,6 +3021,7 @@ SOFTWARE.*/
     if (!s.partials) out.push('incomplete laps');
     /* null: the file never had it */
     if (laps.length && !laps.some((l) => l.cond.wetness !== undefined)) out.push('wet or dry track');
+    if (s.laps.length && !s.laps.some((l) => l.flags.invalid !== undefined)) out.push('laps iRacing did not accept');
     /* before the G-forces: at the end of the list, its own "and" would run into the sentence's */
     if (laps.length && !laps.some((l) => l.s.wheels && l.s.vx)) out.push('locks and slides');
     if (laps.length && !laps.some((l) => l.s.gLat)) out.push(...(laps.some((l) => l.s.gear) ? ['G-forces', 'downshift checks'] : ['G-forces']));
@@ -5161,7 +5213,7 @@ SOFTWARE.*/
     const laps = model.laps.filter((l) => l.session === s);
     const stints = A.stints(s.laps), use = A.fuelUse(s.laps);
     const pace = new Set(stints.flatMap((t) => t.pace));
-    const times = (pace.size ? [...pace] : s.laps.filter((l) => !l.flags.pit && !l.flags.stop && !l.flags.reset)).map((l) => l.official);
+    const times = (pace.size ? [...pace] : s.laps.filter((l) => !l.flags.pit && !l.flags.stop && !l.flags.reset && !l.flags.invalid)).map((l) => l.official);
     fuel = { s, laps, stints, use, pace, lapTime: A.median(times) };
     $('fuel-none').hidden = !!use;
     const keys = (g) => ranges(g.map((l) => l.num));
@@ -5277,12 +5329,13 @@ SOFTWARE.*/
     $('def-conditions').textContent = used.map((s) => model.names.get(s.id) + ': ' + (condText(sessionCond(s, model.selected), false, s.rubber ? 'rubber ' + s.rubber : '') || 'conditions not recorded') + '.').join(' ');
     const inc = model.selected.filter((l) => l.incidents.length).map((l) => l.name + ' has an incident at ' + l.incidents.map((x) => Math.round(x.d) + ' m').join(', ') + '.');
     const notes = [];
-    if (used.some((s) => s.laps.some((l) => l.timeSource === 'crossing'))) notes.push('A lap time marked ~ was measured from the line crossings because the sim did not record one.');
+    if (used.some((s) => s.laps.some((l) => l.timeSource === 'crossing'))) notes.push('A lap time marked ~ was measured from the line crossings because the sim recorded no time for it.');
+    if (used.some((s) => s.laps.some((l) => l.flags.invalid))) notes.push('For a lap flagged invalid, iRacing gave no time because it did not accept the lap.');
     notes.push(...inc);
     $('def-laps').textContent = notes.join(' ');
     $('def-corners').textContent = model.bare ? '' : model.profile
       ? 'Turn numbers and segments come from the built-in ' + model.profile + ' table, placed by distance round the lap.'
-      : 'Corners were detected from the reference lap’s yaw rate and speed. Their numbers are this app’s, not the circuit’s official ones. Segment boundaries sit on flat-out, off-brake stretches before braking zones.';
+      : 'Corners were detected from the ticked laps’ yaw rate and speed, taking the middle value at each metre, so the reference lap doesn’t change them but ticking other laps can. Their numbers are this app’s, not the circuit’s official ones. Segment boundaries sit on flat-out, off-brake stretches before braking zones.';
   }
 
   /* ---------- import ---------- */

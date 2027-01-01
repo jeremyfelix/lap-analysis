@@ -18,7 +18,7 @@ test('g-forces come from the car’s readings, in g, left and speeding up positi
   assert.ok(Math.max(...s.gLat) > 0.5 && Math.min(...s.gLon) < -1 && Math.max(...s.gLon) > 0.5);
   const g = A.gForces(lap);
   near(Math.max(...g.lat), Math.max(...s.gLat), 0.02);
-  assert.equal(DATA_VERSION, 4);
+  assert.equal(DATA_VERSION, 5);
 });
 
 test('without the readings there is nothing: no stand-in', async () => {

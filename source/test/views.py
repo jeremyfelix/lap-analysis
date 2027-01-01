@@ -3,6 +3,7 @@
 usage: python3 test/views.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, re, json, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
+from common import settle
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -76,7 +77,7 @@ with sync_playwright() as p:
     ctx.on('request', lambda r: requests.append(r.url))
 
     def load():
-        pg.goto(PAGE); pg.wait_for_selector('body[data-ready]')
+        settle(pg); pg.goto(PAGE); pg.wait_for_selector('body[data-ready]')
     def add(*names):
         pg.evaluate("() => document.getElementById('jobs').replaceChildren()")
         pg.set_input_files('#file', [str(work / f'{n}.ibt') for n in names])

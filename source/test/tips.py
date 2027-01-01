@@ -3,6 +3,7 @@
 usage: python3 test/tips.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
+from common import settle
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -75,7 +76,7 @@ with sync_playwright() as p:
         pg.evaluate("() => document.querySelectorAll('button.term').forEach(b => { const s = document.createElement('span'); s.className = b.className.replace('term', ''); s.append(...b.childNodes); b.replaceWith(s); })")
         after = (heights(), widths())
         check(all(abs(a - b) <= 2 for x, y in zip(before, after) for a, b in zip(x, y)), f'terms take no room {[round(a - b) for x, y in zip(before, after) for a, b in zip(x, y) if a != b]}')
-        pg.reload(); pg.wait_for_selector('body[data-ready]'); wait(400)
+        settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]'); wait(400)
         check(pg.evaluate('document.documentElement.scrollWidth - innerWidth') <= (0 if size[0] > 320 else 31), 'no new horizontal overflow')
 
         # open, read, More, close
@@ -275,7 +276,7 @@ with sync_playwright() as p:
         pg.select_option('#zoom', 'all'); wait(150); plot.focus(); pg.keyboard.press('ArrowRight'); pg.keyboard.press('l'); check(locked(), 'locked')
         pg.select_option('#group', next(v for v, t in group if 'Other Car' in t)); wait(200)
         check(not locked(), 'another car unlocks')
-        pg.reload(); pg.wait_for_selector('body[data-ready]'); wait(300)
+        settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]'); wait(300)
         check(not locked(), 'not kept over a reload')
         ctx.close()
     check(not errors, f'no console errors or warnings {errors}')
