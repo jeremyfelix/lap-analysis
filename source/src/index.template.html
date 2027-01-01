@@ -13,8 +13,28 @@
 <body>
 <main>
   <header>
-    <h1 id="title">Lap analysis</h1>
+    <div class="head-row">
+      <h1 id="title">Lap analysis</h1>
+      <div class="head-actions" id="head-actions" hidden>
+        <button type="button" class="import primary">Import</button>
+        <button type="button" id="settings-button" aria-haspopup="dialog" aria-expanded="false" aria-controls="settings">Settings</button>
+        <div class="card settings" id="settings" role="dialog" aria-label="Settings" tabindex="-1" hidden>
+          <fieldset class="nav-by units"><legend>Speed unit</legend>
+            <label><input type="radio" name="unit" id="unit-kmh"> km/h</label>
+            <label><input type="radio" name="unit" id="unit-mph"> mph</label>
+          </fieldset>
+          <fieldset class="nav-by"><legend>Group sessions by</legend>
+            <label><input type="radio" name="nav-by" id="nav-by-track"> Track</label>
+            <label><input type="radio" name="nav-by" id="nav-by-car"> Car</label>
+          </fieldset>
+          <label class="option"><input type="checkbox" id="incidents"> <span>Include laps with incidents <span class="muted small">(every track)</span></span></label>
+          <div class="control" id="ref-wrap"><span><button type="button" class="term" data-def="reference" aria-expanded="false">Reference lap</button> for this track and car</span><select id="ref" aria-label="Reference lap for this track and car"></select></div>
+          <div class="sessions-foot"><button type="button" id="remove-all">Remove all sessions</button></div>
+        </div>
+      </div>
+    </div>
     <p class="lead" id="lead"></p>
+    <p class="usage" id="usage" hidden><span id="usage-text"></span> <button type="button" id="usage-incidents"></button></p>
     <p class="note" id="subnote"></p>
   </header>
   <noscript><p>This page needs JavaScript.</p></noscript>
@@ -33,6 +53,7 @@
   </section>
 
   <section class="card" id="jobs-card" aria-live="polite" hidden>
+    <div class="batch" id="batch" role="status" hidden><span id="batch-text"></span> <button type="button" id="batch-dismiss">Dismiss</button> <span class="batch-groups" id="batch-groups"></span></div>
     <div id="jobs"></div>
     <div class="sessions-foot"><button type="button" id="clear-jobs">Dismiss finished</button></div>
   </section>
@@ -40,41 +61,49 @@
   <div id="loaded" hidden>
     <details class="card" id="nav">
       <summary><h2>Imported sessions</h2> <span class="when-closed" id="nav-stale"></span></summary>
-      <fieldset class="nav-by"><legend>Group by</legend>
-        <label><input type="radio" name="nav-by" id="nav-by-track"> Track</label>
-        <label><input type="radio" name="nav-by" id="nav-by-car"> Car</label>
-      </fieldset>
       <div id="nav-tree"></div>
-      <div class="sessions-foot"><button type="button" id="remove-all">Remove all</button></div>
     </details>
 
     <div class="content">
-      <div class="toolbar">
-        <button type="button" class="import primary">Import telemetry (.ibt, or zipped)</button>
-        <label class="control" id="group-wrap"><span>Track and car</span><select id="group"></select></label>
-        <label class="control" id="ref-wrap"><span>Reference lap</span><select id="ref"></select></label>
-        <fieldset class="units"><legend>Speed unit</legend>
-          <label><input type="radio" name="unit" id="unit-kmh"> km/h</label>
-          <label><input type="radio" name="unit" id="unit-mph"> mph</label>
-        </fieldset>
+      <div class="bar" id="bar">
+        <div class="tabs" role="tablist" aria-label="Views">
+          <button type="button" role="tab" id="tab-laps" aria-controls="panel-laps">Laps</button>
+          <button type="button" role="tab" id="tab-compare" aria-controls="panel-compare">Compare</button>
+          <button type="button" role="tab" id="tab-corners" aria-controls="panel-corners">Corners</button>
+          <button type="button" role="tab" id="tab-consistency" aria-controls="panel-consistency">Consistency</button>
+          <button type="button" role="tab" id="tab-fuel" aria-controls="panel-fuel">Fuel</button>
+        </div>
+        <div class="picks">
+          <label class="pick" id="group-wrap"><span class="pick-long">Track and car</span><select id="group"></select></label>
+          <label class="pick" id="lapA-wrap"><span><span class="key key0"></span><span class="pick-long">Lap </span>A</span><select id="lapA"></select></label>
+          <label class="pick" id="lapB-wrap"><span><span class="key key1"></span><span class="pick-long">Lap </span>B</span><select id="lapB"></select></label>
+        </div>
       </div>
 
-      <details class="card" id="sessions-card" open>
-        <summary><h2>Sessions and laps</h2></summary>
-        <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset, invalid, incident or slow (over 107% of the best) start unticked, as does a lap flagged wet or dry: one driven in the other condition from the rest of its group. With the box below ticked, incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way.</p>
-        <label class="option"><input type="checkbox" id="incidents"> Include laps with incidents</label>
+      <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps, on the Laps tab. Laps with incidents start unticked.</p>
+
+      <p class="card" id="bare" hidden>No complete laps for this track and car yet. The traces on the Compare tab can compare the incomplete ones; import a recording with a complete lap to get corners, segments and best times.</p>
+
+      <div class="panel" role="tabpanel" id="panel-laps" aria-labelledby="tab-laps">
+      <details class="card" id="sessions-card">
+        <summary><h2>Sessions and laps</h2> <span class="muted small" id="sessions-count"></span></summary>
+        <p class="note">Ticked laps are compared. <button type="button" class="term" data-def="chosen" aria-expanded="false">How laps are chosen</button></p>
         <div id="sessions"></div>
       </details>
 
-      <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps. Laps with incidents start unticked.</p>
+      <section class="card" id="segments-card">
+        <h2>Where the time is</h2>
+        <p class="note" id="segments-detected">Segments and corner numbers are detected from your laps.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Segment times"><table class="data" id="segments-table"></table></div>
+        <p class="note" id="segments-note"></p>
+        <details class="rename" id="rename-segments"><summary>Rename segments</summary><div class="rename-grid" id="rename-segments-body"></div></details>
+      </section>
+      </div>
 
-      <p class="card" id="bare" hidden>No complete laps for this track and car yet. The traces can compare the incomplete ones; import a recording with a complete lap to get corners, segments and best times.</p>
-
+      <div class="panel" role="tabpanel" id="panel-compare" aria-labelledby="tab-compare" hidden>
       <section class="card" id="traces-card">
         <h2>Lap traces</h2>
         <div class="controls">
-          <label class="control"><span><span class="key key0"></span>Lap A</span><select id="lapA"></select></label>
-          <label class="control"><span><span class="key key1"></span>Lap B</span><select id="lapB"></select></label>
           <label class="control"><span>Corner or segment</span><select id="zoom"></select></label>
           <div class="control"><span><button type="button" class="term" data-def="map-colour" aria-expanded="false">Map colour</button></span><select id="mapColor" aria-label="Map colour">
             <option value="plain">Plain</option><option value="time">Time, B against A</option>
@@ -85,7 +114,7 @@
         </div>
         <div class="extras">
           <div class="control"><span><button type="button" class="term" data-def="multi" aria-expanded="false">Add lap</button></span><select id="add-lap" aria-label="Add lap"></select></div>
-          <button type="button" id="quickest" title="Adds the three quickest ticked laps that aren’t A or B">Quickest 5</button>
+          <button type="button" id="quickest" title="Adds the quickest ticked laps not already on the traces, up to three">Add 3 quickest</button>
           <button type="button" id="clear-laps">Clear</button>
           <ul id="lap-chips" aria-label="Laps added to the traces"></ul>
         </div>
@@ -97,6 +126,26 @@
           <label><input type="checkbox" id="show-line"> Line</label>
           <label><input type="checkbox" id="show-slip"> Locks and slides</label>
         </fieldset>
+        <div id="section-strip" hidden>
+          <div class="strip">
+            <div class="strip-marks" id="strip-marks" aria-hidden="true"></div>
+            <div class="strip-bar" id="strip-bar">
+              <div class="strip-fill" id="strip-fill"></div>
+              <div class="strip-handle start" id="strip-start" role="slider" tabindex="0" aria-label="Start of section"></div>
+              <div class="strip-handle end" id="strip-end" role="slider" tabindex="0" aria-label="End of section"></div>
+            </div>
+          </div>
+          <p class="strip-text"><button type="button" class="term" data-def="section" aria-expanded="false">Custom section</button> <span id="section-text"></span></p>
+          <div class="strip-steps">
+            <span role="group" aria-label="Start of section">Start <button type="button" data-step="start" data-by="-5" aria-label="Start 5 m earlier">−5 m</button><button type="button" data-step="start" data-by="5" aria-label="Start 5 m later">+5 m</button></span>
+            <span role="group" aria-label="End of section">End <button type="button" data-step="end" data-by="-5" aria-label="End 5 m earlier">−5 m</button><button type="button" data-step="end" data-by="5" aria-label="End 5 m later">+5 m</button></span>
+          </div>
+        </div>
+        <details class="more" id="through" hidden><summary id="through-title"></summary>
+          <div class="scroll" tabindex="0" role="region" aria-label="Quickest through the stretch"><table class="data through" id="through-table"></table></div>
+          <div class="table-tools"><button type="button" class="more-cols">More columns</button></div>
+          <p class="note"><button type="button" class="term" data-def="through" aria-expanded="false">How the list is made</button> <span id="through-note"></span></p>
+        </details>
         <p class="note stale-why" id="stale-note" hidden></p>
         <div class="traces" id="traces"></div>
         <p class="note" id="slip-why"></p>
@@ -104,40 +153,41 @@
         <p class="note" id="g-note"></p>
         <div id="gg-wrap" hidden><h3><button type="button" class="term" data-def="g" aria-expanded="false">G-G</button>: lateral against longitudinal g</h3><div id="gg"></div></div>
         <details class="how" id="how"><summary>How to read this</summary>
-          <p class="note">Touch or point at a trace to read the laps. Drag across a trace with a mouse to zoom; double-click resets. To hold a reading while you scroll, press Lock on a phone or click the trace with a mouse (L or Enter from the keyboard); Esc lets go. Underlined words explain themselves when tapped or pointed at. Distance is from the start/finish line.</p>
+          <p class="note">Gear is shown with the delta, speed, throttle and brake; tick Steering, G-forces, Grip, Line or Locks and slides under Show to add them. Touch or point at a trace to read the laps. Drag across a trace with a mouse to zoom; double-click resets. A turn number above the traces, or a corner or segment name in the tables, zooms to it. Custom section, in the list of corners and segments, picks any other stretch. While zoomed to any of these, the five quickest laps through it are listed above the traces. To hold a reading while you scroll, press Lock on a phone or click the trace with a mouse (L or Enter from the keyboard); Esc lets go. Underlined words explain themselves when tapped or pointed at. Distance is from the start/finish line.</p>
           <p class="note" id="how-map"></p>
           <p class="note" id="how-g"></p>
         </details>
         <div id="pair-segments-wrap">
-        <h3>Segment times, lap A against lap B</h3>
+        <h3 id="pair-title">Segment times, lap A against lap B</h3>
         <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
         </div>
         <div id="pair-corners-wrap">
           <h3>Corner by corner, lap A against lap B</h3>
           <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics of laps A and B"><table class="data pair" id="pair-corners"></table></div>
+          <div class="table-tools"><button type="button" class="more-cols">More columns</button></div>
         </div>
       </section>
+      </div>
 
-      <section class="card" id="segments-card">
-        <h2>Where the time is</h2>
-        <p class="note" id="segments-detected">Segments and corner numbers are detected from your laps.</p>
-        <div class="scroll" tabindex="0" role="region" aria-label="Segment times"><table class="data" id="segments-table"></table></div>
-        <p class="note" id="segments-note"></p>
-        <details class="rename" id="rename-segments"><summary>Rename segments</summary><div class="rename-grid" id="rename-segments-body"></div></details>
-      </section>
-
+      <div class="panel" role="tabpanel" id="panel-corners" aria-labelledby="tab-corners" hidden>
       <section class="card" id="corners-card">
-        <h2>Corner by corner</h2>
-        <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
+        <h2 id="corners-title">Corner by corner</h2>
+        <div class="turn-row">
+          <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
+          <button type="button" id="turn-show">Show on traces</button>
+        </div>
         <p class="note" id="corners-detected">Corner numbers are detected by this app, not the circuit’s official ones.</p>
         <p class="note" id="nocorners" hidden>No corners were detected on the ticked laps.</p>
         <p id="corner-best"></p>
+        <p id="corner-unticked"></p>
+        <p id="corner-typical"></p>
         <p id="corner-grip"></p>
         <fieldset class="nav-by sort" id="corner-sort"><legend>Sort by</legend>
-          <label><input type="radio" name="corner-sort" id="sort-corner"> Corner time</label>
+          <label><input type="radio" name="corner-sort" id="sort-corner"> <span id="sort-corner-text">Corner time</span></label>
           <label><input type="radio" name="corner-sort" id="sort-lap"> Lap time</label>
         </fieldset>
         <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics"><table class="data" id="corners-table"></table></div>
+        <div class="table-tools" id="corner-tools"><button type="button" id="corner-rows"></button><button type="button" class="more-cols">More columns</button></div>
         <p class="note" id="corners-note"></p>
         <div id="slips">
           <h3><button type="button" class="term" data-def="events" aria-expanded="false">Locks and slides</button></h3>
@@ -145,19 +195,26 @@
           <p id="under-lead"></p>
           <p class="note" id="slip-summary"></p>
           <div class="scroll" id="slip-over-scroll" tabindex="0" role="region" aria-label="Locks and slides by corner"><table class="data slip-table" id="slip-over"></table></div>
-          <h3 id="slip-title"></h3>
-          <div class="scroll" id="slip-laps-scroll" tabindex="0" role="region" aria-label="Locks and slides on each lap"><table class="data slip-table" id="slip-laps"></table></div>
+          <details class="more" id="slip-details"><summary id="slip-title"></summary>
+            <div class="scroll" id="slip-laps-scroll" tabindex="0" role="region" aria-label="Locks and slides on each lap"><table class="data slip-table" id="slip-laps"></table></div>
+            <p class="note" id="slip-none"></p>
+          </details>
         </div>
         <div id="shifts">
           <h3 id="shift-title">Downshifts</h3>
           <p id="shift-summary"></p>
-          <label class="option"><input type="checkbox" id="all-shifts"> Show every downshift</label>
-          <div class="scroll" id="shift-scroll" tabindex="0" role="region" aria-label="Downshifts"><table class="data" id="shift-table"></table></div>
-          <p class="note" id="shift-note"></p>
+          <details class="more" id="shift-details"><summary>Each lap’s downshift</summary>
+            <label class="option"><input type="checkbox" id="all-shifts"> Show every downshift</label>
+            <div class="scroll" id="shift-scroll" tabindex="0" role="region" aria-label="Downshifts"><table class="data" id="shift-table"></table></div>
+            <div class="table-tools"><button type="button" class="more-cols">More columns</button></div>
+            <p class="note" id="shift-note"></p>
+          </details>
         </div>
         <details class="rename" id="rename-corners"><summary>Rename corners</summary><div class="rename-grid" id="rename-corners-body"></div></details>
       </section>
+      </div>
 
+      <div class="panel" role="tabpanel" id="panel-consistency" aria-labelledby="tab-consistency" hidden>
       <section class="card" id="consistency-card">
         <h2>Consistency</h2>
         <label class="control turn"><span>Laps</span><select id="consist-laps"></select></label>
@@ -168,11 +225,14 @@
           <div id="consist-corners-wrap">
             <h3><button type="button" class="term" data-def="spread" aria-expanded="false">Spread</button> at each corner</h3>
             <div class="scroll" tabindex="0" role="region" aria-label="Consistency by corner"><table class="data" id="consist-corners"></table></div>
+            <div class="table-tools"><button type="button" class="more-cols">More columns</button></div>
             <p class="note">* means the value was found on fewer laps than were measured. — means fewer than three.</p>
           </div>
         </div>
       </section>
+      </div>
 
+      <div class="panel" role="tabpanel" id="panel-fuel" aria-labelledby="tab-fuel" hidden>
       <section class="card" id="fuel-card">
         <h2>Fuel and stints</h2>
         <label class="control turn"><span>Session</span><select id="fuel-session"></select></label>
@@ -187,10 +247,15 @@
         </div>
         <p id="race-out" aria-live="polite"></p>
       </section>
+      </div>
 
       <details class="card" id="definitions">
         <summary>Definitions and caveats</summary>
         <dl>
+          <dt id="d-chosen">How laps are chosen</dt><dd id="dd-chosen"><span class="short">Ticked laps are compared. Laps flagged pit, stop, reset, invalid, incident or slow (over 107% of the best) start unticked, as does a lap flagged wet or dry.</span> A wet or dry lap is one driven in the other condition from the rest of its group. With Include laps with incidents on (in Settings, or the button at the top), incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way.</dd>
+          <dt id="d-reference">Reference lap</dt><dd id="dd-reference"><span class="short">The lap the others are measured against. It is lap A, unless another is chosen in Settings.</span> While lap A is incomplete, or an unticked lap from a list of the quickest through a stretch, it is the quickest ticked lap with no flag. A lap chosen in Settings stays the reference whatever lap A is, until Same as lap A is chosen again; while it is unticked, the reference is lap A.</dd>
+          <dt id="d-section">Custom section</dt><dd id="dd-section"><span class="short">Any stretch of the lap of 30 m or more, picked on the traces; it can’t run across the start/finish line.</span> Drag across a trace with a mouse, or choose Custom section and move the ends of the strip (with the keyboard: arrows move 1 m, Shift or Page Up and Down 25 m; on a touch screen, buttons move each end 5 m). Section time is the time from its start to its end. Entry speed is the speed at the start and exit speed at the end. Brake point, peak brake and release belong to the heaviest braking, by pressure over time, among those starting in the section. A lap has figures only if it covers all of it.</dd>
+          <dt id="d-through">Quickest through a stretch</dt><dd id="dd-through"><span class="short">While zoomed to a corner, segment or custom section, the five quickest laps through it, including unticked laps that were clean there.</span> A corner is timed between the two places under Corner time and gates. Every complete lap of the group can be listed: a ticked one always, an unticked one only if iRacing accepted it, no incident was within 50 m either side of the stretch, and it never went under 20 km/h in it. A lap with a pit visit or reset is listed only where its samples show that happened outside the stretch. Wet and dry laps are never mixed. The place after a lap time is among all those laps. An unticked lap used from the list stays on the traces, marked unticked, until it is taken off; it is not ticked, and changes no reference lap, segment, best or typical figure.</dd>
           <dt id="d-corner-time">Corner time and gates</dt><dd id="dd-corner-time"><span class="short">The time between two places that are the same for every lap: from before the braking to the corner’s exit.</span> The start is the earlier of where the corner’s window begins and 20 m before the reference lap first braked for it, but never before the previous corner’s exit, so no ground is counted twice. The end is the corner’s exit: the point where exit speed is read. The note under the table gives both in metres. A lap can be quickest through a corner and still lose the time on the straight after it with a slow exit, so read it with exit speed. An incomplete lap has a corner time only if it covers both places.</dd>
           <dt id="d-entry">Entry speed</dt><dd id="dd-entry">Speed where the bend begins on the reference lap, the same place for every lap.</dd>
           <dt id="d-brake-point">Brake point</dt><dd id="dd-brake-point">Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
@@ -211,13 +276,13 @@
           <dt id="d-race">Race fuel</dt><dd id="dd-race">Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
           <dt id="d-compressed">Compressed files</dt><dd id="dd-compressed">.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
           <dt id="d-import">Import again</dt><dd id="dd-import">The app keeps what it read from a file, not the file. A session imported by an older version lacks whatever later versions began to read, and is marked “Import again” until its file is imported once more. Ticked laps, names, the reference lap and laps A and B stay as they are. A file that holds less of the recording than the stored copy doesn’t replace it. A session that is up to date but has no such data came from a file without it.</dd>
-          <dt id="d-incomplete">Incomplete lap</dt><dd id="dd-incomplete"><span class="short">An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow. It can be lap A or B only and has no lap time.</span> It covers at least a tenth of the track, with pit road and standing still trimmed from its ends. A segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
+          <dt id="d-incomplete">Incomplete lap</dt><dd id="dd-incomplete"><span class="short">An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow. It can be lap A or B only and has no lap time.</span> It covers at least a tenth of the track, with pit road and standing still trimmed from its ends. A segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared on the Compare tab, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
           <dt id="d-slide-detect">Corner detection through a slide</dt><dd id="dd-slide-detect">Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
           <dt id="d-downshift">Downshift</dt><dd id="dd-downshift">A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
           <dt id="d-shift-g">Cornering at a downshift</dt><dd id="dd-shift-g">The lateral g the car measured at the moment of the shift, either way. A lap without G-force readings shows none and is never flagged or counted as clean.</dd>
           <dt id="d-shift-risk">Turning and braking downshift</dt><dd id="dd-shift-risk"><span class="short">A downshift with the brake over 5% while cornering at half or more of what these laps reach in bends. It is a sign of risk, not proof of what caused a spin.</span> Turning means the lateral g at the shift is at least 50% of the 95th percentile reached in bends on the complete laps of this track and car.</dd>
           <dt id="d-shift-incident">Incident after a downshift</dt><dd id="dd-shift-incident">Yes means an incident was recorded between the shift and 150 m past the corner exit.</dd>
-          <dt id="d-multi">More than two laps</dt><dd id="dd-multi"><span class="short">Up to three more laps can be added to the traces as C, D and E, dashed, each keeping its letter while it stays.</span> Deltas and line offsets are then each lap against A. Quickest 5 adds the three quickest ticked laps that aren’t A or B. The coloured map, the tables, the brake ticks and the G-G figures stay with A and B.</dd>
+          <dt id="d-multi">More than two laps</dt><dd id="dd-multi"><span class="short">Up to three more laps can be added to the traces as C, D and E, dashed, each keeping its letter while it stays.</span> Deltas and line offsets are then each lap against A. Add 3 quickest puts the quickest ticked laps not already on the traces into the free places, and says how many it would add when that is fewer; while zoomed to a stretch it reads Add 3 quickest here and takes them from the list of the quickest through it. The coloured map, the tables, the brake ticks and the G-G figures stay with A and B.</dd>
           <dt id="d-g">G-forces</dt><dd id="dd-g"><span class="short">The car’s own accelerometer readings: lateral (+ to the left) and longitudinal (+ speeding up).</span> They are smoothed by a centred 0.15 s average. Gravity is in them, so slopes and banking count. They are never estimated: a lap without them shows nothing.</dd>
           <dt id="d-grip-limit">Grip limit</dt><dd id="dd-grip-limit"><span class="short">Not the tyre’s true limit, only what this car has shown on this track, speed by speed.</span> It is the 98th percentile of lateral g and of braking g over all complete laps, ticked or not, leaving out kerbs, running off, slides, the pits, incidents and speeds under 40 km/h. It never falls as speed rises, because a speed with few quick corners shows only what was asked for. Braking includes aerodynamic drag.</dd>
           <dt id="d-grip-used">Grip used</dt><dd id="dd-grip-used"><span class="short">Cornering and braking g as a share of what this car has shown at that speed. Over 100% happens and isn’t a slide by itself.</span> Lateral and braking g are each taken as shares of the limit and combined as the root of the sum of squares. Off the brakes only the lateral share counts, as the engine limits how hard the car can speed up. The trace and averages count only braking (over 5%) or cornering at 30% of the limit or more. In the corner tables it is the average from the brake onset (or turn-in) to throttle pickup (or minimum speed). Over 100% happens because the limit is a high percentile, not the maximum: it means more G than this car has usually shown at that speed, and locks, wheelspin and slides are found separately, from the wheel speeds. More grip used doesn’t always mean a quicker corner.</dd>
@@ -239,6 +304,7 @@
     </div>
   </div>
 </main>
+<div class="toast" id="toast" role="status"><div class="toast-box" id="toast-box" hidden><span id="toast-text"></span> <button type="button" id="undo">Undo</button> <button type="button" id="toast-dismiss">Dismiss</button></div></div>
 <div class="drop" id="drop" hidden>Drop .ibt or zipped files to import them</div>
 <dialog id="mapview" aria-label="Racing lines, enlarged">
   <div class="mv-top">

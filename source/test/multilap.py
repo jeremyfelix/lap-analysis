@@ -3,7 +3,7 @@
 usage: python3 test/multilap.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show, pick_group, show_panels
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -45,6 +45,9 @@ with sync_playwright() as p:
         chips = lambda: pg.locator('#lap-chips .chip').all_inner_texts()
         lines = lambda cls: pg.eval_on_selector_all(cls, 'e => [...new Set(e.map(x => x.dataset.lap))].sort().join("")')
         load(); add('d', 'b', 'c', 'a')
+        # the newest recording of the batch, of another track, is the one shown: go to the one under test
+        pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => !o.text.includes('bare')).value"))
+        show_panels(pg, 'g', 'grip', 'line')
         titles = lambda: pg.locator('.sf-plot .sf-ptitle').all_text_contents()
         check(not chips() and 'Delta B − A (s), up = B losing' in titles()[0] and pg.locator('.series.extra').count() == 0, 'two laps as before')
         pg.locator('.sf-plot').focus(); pg.keyboard.press('ArrowRight'); pg.keyboard.press('Shift+ArrowRight')
@@ -100,7 +103,8 @@ with sync_playwright() as p:
             pg.evaluate("() => { const s = document.querySelector('.sf-plot'); window.scrollTo(0, s.getBoundingClientRect().top + scrollY + 150); }"); pg.wait_for_timeout(150)
             pg.touchscreen.tap(200, 500); pg.wait_for_timeout(100)
             b = strip.bounding_box()
-            check(abs(b['y']) < 1 and abs(b['height'] - h0) < 1 and b['height'] < 150, f'the strip stays at the top at one height {b}')
+            bar = pg.locator('#bar').bounding_box()
+            check(abs(bar['y']) < 1 and abs(b['y'] - bar['y'] - bar['height']) < 1 and abs(b['height'] - h0) < 1 and b['height'] < 150, f'the strip stays at the top, under the bar, at one height {b} {bar}')
             check(strip.locator('tr').count() == 6 and all(k in strip.inner_text() for k in ('A', 'B', 'C', 'D', 'E', 'Grip', 'Line', 'Δ s')), 'a row per lap')
             fits = strip.evaluate('e => [e.scrollWidth - e.clientWidth, e.scrollHeight - e.clientHeight]')
             check(fits[0] <= 0 and fits[1] <= 0, f'everything fits in it {fits}')
@@ -108,10 +112,11 @@ with sync_playwright() as p:
         else:
             pg.evaluate("() => document.querySelector('.sf-plot').scrollIntoView({ block: 'start' })")
             bb = plot.bounding_box()
-            for x, y in ((bb['x'] + bb['width'] - 10, 880), (bb['x'] + 50, 5)):
+            for x, y in ((bb['x'] + bb['width'] - 10, 880), (bb['x'] + 50, bb['y'] + 5)):
                 pg.mouse.move(x, y); pg.wait_for_timeout(80)
                 t = pg.locator('.sf-tip').bounding_box()
-                check(t['x'] >= 0 and t['x'] + t['width'] <= 1200 and t['y'] >= -1 and t['y'] + t['height'] <= 901, f'the box stays in the window {t}')
+                bar = pg.locator('#bar').bounding_box()
+                check(t['x'] >= 0 and t['x'] + t['width'] <= 1200 and t['y'] >= bar['y'] + bar['height'] - 1 and t['y'] + t['height'] <= 901, f'the box stays in the window {t}')
         check(pg.evaluate("() => !document.getElementById('how').open") and pg.locator('#how-map').is_hidden(), 'explanations closed to start with')
         check(pg.evaluate("() => { const at = (s) => document.querySelector(s); return !!(at('#gg').compareDocumentPosition(at('#how')) & 4); }"), 'and after the G-G diagram and its table')
         check(all(pg.evaluate("s => { const e = document.querySelector(s); return e.textContent.trim() !== '' || e.getBoundingClientRect().height === 0; }", s) for s in ('#line-note', '#g-note')), 'no empty notes taking room')
@@ -136,12 +141,13 @@ with sync_playwright() as p:
         kept = chips()
         pg.wait_for_timeout(300); load()
         check(len(chips()) >= 2 and lines('.series.extra'), f'still there after a reload {chips()}')
-        pg.locator('.session', has_text='c.ibt').locator('.remove').click(); pg.wait_for_timeout(200)
+        show(pg, 'sessions'); pg.locator('.session', has_text='c.ibt').locator('.remove').click(); pg.wait_for_timeout(200)
+        show(pg, 'traces')
         check(len(chips()) == 2 and pg.locator('#add-lap').is_enabled(), f'the removed session’s lap is gone {chips()}')
         pg.click('#clear-laps')
         check(not chips() and titles()[0].startswith('Delta B − A'), 'clear')
         # only incomplete laps anywhere
-        pg.select_option('#group', index=[i for i, t in enumerate(pg.locator('#group option').all_inner_texts()) if 'bare' in t][0])
+        pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => o.text.includes('bare')).value"))
         check(pg.locator('#quickest').is_disabled() and pg.locator('#bare').is_visible(), 'no complete laps: no quickest')
         check(overflow() <= 0, 'no horizontal overflow')
         ctx.close()

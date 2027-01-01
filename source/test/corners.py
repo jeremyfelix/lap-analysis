@@ -3,7 +3,7 @@
 usage: python3 test/corners.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -36,6 +36,7 @@ with sync_playwright() as p:
     load()
     pg.set_input_files('#file', str(work / 'laps.ibt'))
     expect(pg.locator('.job.done')).to_have_count(1, timeout=30000)
+    show(pg, 'corners')
     h = heads('#corners-table')
     check(h[:4] == ['Lap', 'Corner time (s)', 'Gap to best (s)', 'Lap time (s)'], f'first columns {h[:4]}')
     check(h.index('Entry speed (km/h)') == h.index('Min speed (km/h)') - 1, 'entry speed before min speed')
@@ -63,6 +64,8 @@ with sync_playwright() as p:
     check('Corner time and gates' in pg.eval_on_selector('#definitions', 'e => e.textContent'), 'defined')
 
     pg.set_viewport_size(dict(width=390, height=844)); pg.emulate_media(color_scheme='dark'); load()
+    show(pg, 'corners')
+    pg.locator('#corner-tools .more-cols').click()
     wrap = pg.locator('#corners-table').locator('xpath=..')
     wrap.scroll_into_view_if_needed()
     edge = wrap.bounding_box()

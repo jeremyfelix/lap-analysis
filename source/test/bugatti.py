@@ -3,6 +3,7 @@
 usage: python3 test/bugatti.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
+from common import show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -32,10 +33,11 @@ with sync_playwright() as p:
         pg.set_input_files('#file', [str(work / 'bugatti.ibt')])
         expect(pg.locator('.job.done')).to_have_count(1, timeout=30000)
         official = [f'T{i}' for i in range(1, 15)]
+        show(pg, 'corners')
         turns = pg.locator('#zoom optgroup[label="Corners"] option').all_inner_texts()
         check(turns == official, f'the official numbers {turns}')
-        # the corner selector lists the braked ones first
-        check(sorted(pg.locator('#turn option').all_inner_texts()) == sorted(official), 'and in the corner selector')
+        check(pg.locator('#turn optgroup[label="Corners"] option').all_inner_texts() == official, 'and in the corner selector')
+        check(pg.locator('#turn optgroup[label="Segments"] option').all_inner_texts() == pg.locator('#zoom optgroup[label="Segments"] option').all_inner_texts(), 'which lists the segments too')
         check(pg.locator('#corners-detected').is_hidden() and pg.locator('#segments-detected').is_hidden(), 'nothing called detected')
         check('built-in Circuit Bugatti table' in pg.locator('#def-corners').text_content(), 'the definitions name the circuit')
         check(pg.evaluate('document.documentElement.scrollWidth - window.innerWidth') <= 0, 'no horizontal overflow')

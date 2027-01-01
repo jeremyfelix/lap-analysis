@@ -14,7 +14,7 @@
   };
 
   const sessions = new Map();
-  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {}, mapColor: 'time', cornerSort: 'corner', raceLength: '', raceUnit: 'laps', spareLaps: '1', allShifts: false };
+  let prefs = { unit: 'kmh', group: null, overrides: {}, refs: {}, names: {}, incidents: false, navBy: 'track', navClosed: {}, allRows: false, moreCols: false, slipOpen: false, shiftOpen: false, mapColor: 'time', cornerSort: 'corner', raceLength: '', raceUnit: 'laps', spareLaps: '1', allShifts: false, tab: 'laps', lapsOpen: false, views: {}, guests: {}, throughOpen: true };
   let store = null;
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null, consist: null, fuel: null };
   const preps = new WeakMap(), cache = {};
@@ -33,7 +33,15 @@
     sel.append('line').attr('class', 'term-rule').attr('x1', x).attr('x2', x + w).attr('y1', y + 3).attr('y2', y + 3);
     return g;
   }
-  const inTerm = (ev) => !!(ev.target.closest && ev.target.closest('[data-def]'));
+  /* something on a chart that is pressed for itself: a term, or a turn number that zooms */
+  const inTerm = (ev) => !!(ev.target.closest && ev.target.closest('[data-def], [data-go]'));
+  /* a name in a table that leads somewhere. A redraw of the table gives it back the focus */
+  const goButton = (go, text, act) => h('button', { type: 'button', class: 'go', 'data-go': go, text, onclick: act });
+  function keepGo(box, fill) {
+    const go = box.contains(document.activeElement) && document.activeElement.getAttribute('data-go');
+    fill();
+    if (go) { const again = [...box.querySelectorAll('[data-go]')].find((e) => e.getAttribute('data-go') === go); if (again) again.focus({ preventScroll: true }); }
+  }
 
   /* ---------- formatting ---------- */
   const lapTime = (s) => { const ms = Math.round(s * 1000); return Math.floor(ms / 60000) + ':' + ((ms % 60000) / 1000).toFixed(3).padStart(6, '0'); };
@@ -109,7 +117,7 @@
   function showStale() {
     const old = [...sessions.values()].filter(stale);
     if (!old.length) return;
-    for (const s of old) delete prefs.navClosed[closedKey(s)];
+    for (const s of old) peek.add(closedKey(s));
     $('nav').open = true;
     const first = old.find((s) => groupKey(s) === prefs.group) || old[0];
     showGroup(first);
@@ -131,17 +139,22 @@
     }).join(' ');
   }
 
-  /* every change of the current group goes through here: it opens that group's place in the navigator */
-  function setGroup(s, keepView) {
+  /* every change of the current group goes through here: it opens that group's place in the navigator and brings back what was chosen in it */
+  function setGroup(s) {
     const key = groupKey(s);
     if (key === prefs.group) return false;
     prefs.group = key;
     view.consist = view.fuel = null;
-    delete prefs.navClosed[closedKey(s)];
-    if (!keepView) resetView();
+    reopen(s);
+    restoreView();
     return true;
   }
-  function showGroup(s) { if (setGroup(s)) { savePrefs(); render(); } }
+  function showGroup(s) {
+    if (batch) batch.moved = true;
+    if (setGroup(s)) { savePrefs(); render(); }
+  }
+  /* an entry of the side panel that was closed by hand opens again when its track and car is gone to */
+  function reopen(s) { if (prefs.navClosed[closedKey(s)]) delete prefs.navClosed[closedKey(s)]; }
 
   /* the laps of one track and car, with their flags and ticks; does not prepare the samples */
   function lapList(list, names) {
@@ -169,14 +182,27 @@
   /* lap A or B by id, with its samples prepared */
   function lapById(id) {
     const l = model.pool.find((x) => x.id === id);
-    if (l && !l.prep) {
+    if (l) prepOf(l);
+    return l;
+  }
+  /* a guest is an unticked lap on the traces: the analysis is made without it, and it is measured against the result */
+  const guestCache = new WeakMap();
+  function guestMetrics(l) {
+    let c = guestCache.get(model.result);
+    if (!c) guestCache.set(model.result, (c = new Map()));
+    if (!c.has(l.prep)) c.set(l.prep, A.guestMetrics(model.result, l.prep, model.first.fs));
+    return c.get(l.prep);
+  }
+  const metricsOf = (l) => (l.partial ? A.partialMetrics(model.result, l.prep, model.first.fs) : model.result.perLap[l.id] || guestMetrics(l));
+  /* a lap with its samples prepared */
+  function prepOf(l) {
+    if (!l.prep) {
       let p = preps.get(l.lap);
       if (!p || p.L !== model.L) preps.set(l.lap, (p = A.prepare(l.lap, model.L)));
       l.prep = p;
     }
-    return l;
+    return l.prep;
   }
-  const metricsOf = (l) => (l.partial ? A.partialMetrics(model.result, l.prep, model.first.fs) : model.result.perLap[l.id]);
 
   /* g-forces and grip, from measured readings only. The limit comes from every complete lap of the group, in its condition, that has them */
   let gripKey = '', gripLimit = null;
@@ -199,7 +225,8 @@
     return c.turns.get(t);
   }
   const SHOW = ['gear', 'steer', 'g', 'grip', 'line', 'slip'];
-  const showing = (key) => !(prefs.show && prefs.show[key] === false);
+  /* only the gear trace is on until asked for; a choice made before is kept */
+  const showing = (key) => { const set = prefs.show && prefs.show[key]; return set === undefined ? key === 'gear' : !!set; };
   /* why a lap has no g-forces */
   const noG = (l) => (stale(l.session) ? 'import this session again to see G-forces.' : 'this recording has no G-force data.');
 
@@ -255,7 +282,7 @@
   function compute() {
     const all = groups();
     if (!all.size) { model = null; return; }
-    if (!all.has(prefs.group)) setGroup([...all.values()][all.size - 1][0], true);
+    if (!all.has(prefs.group)) setGroup([...all.values()][all.size - 1][0]);
     const list = all.get(prefs.group), names = sessionNames(list), first = list[0];
     const L = list[list.length - 1].track.lengthM;
     const laps = lapList(list, names), wet = A.isWetSession(first);
@@ -273,11 +300,22 @@
     const cornerName = (c) => { const m = saved.corners.find((x) => near(x.at, c.apexLap) < 40); return m ? m.name : c.name; };
     const profile = A.trackProfile(first.track, L);
     const fs = first.fs;
-    const result = selected.length ? A.analyze({ laps: selected, refId: prefs.refs[prefs.group], L, fs, profile, names: { corner: cornerName }, cache: (cache[prefs.group] = cache[prefs.group] || {}) }) : null;
     const partials = partialList(list, names);
+    const guests = keptGuests(laps, wet);
+    for (const l of guests) l.guest = true;
+    /* what can be on the traces */
+    const pool = laps.filter((l) => l.selected || l.guest).concat(partials);
+    const byTime = selected.slice().sort((a, b) => a.time - b.time);
+    /* lap A is settled before the analysis, which measures against it. A lap pinned in Settings takes its place as the reference */
+    const pinned = selected.find((l) => l.id === prefs.refs[prefs.group]);
+    if (selected.length && (!view.pickedA || !pool.some((l) => l.id === view.a))) { view.a = (byTime.find((l) => !l.flags.length) || byTime[0]).id; view.pickedA = false; }
+    const refId = pinned ? pinned.id : selected.some((l) => l.id === view.a) ? view.a : undefined;
+    const result = selected.length ? A.analyze({ laps: selected, refId, L, fs, profile, names: { corner: cornerName }, cache: (cache[prefs.group] = cache[prefs.group] || {}) }) : null;
     /* no session of this track and car has a complete lap: the traces compare incomplete ones, with no reference lap */
     const bare = !laps.length && partials.length > 0;
-    model = { groups: all, list, names, first, L, wet, laps, own, selected, partials, pool: selected.concat(partials), result, bare, profile: profile ? profile.name : '', trackKey: tk, cornerName };
+    /* a section picked before has to lie within the lap */
+    if (view.zoom === 'range' && !(view.range && view.range[0] >= 0 && view.range[1] <= L && view.range[1] - view.range[0] >= MIN_SECTION)) { view.zoom = 'all'; view.range = null; }
+    model = { groups: all, list, names, first, L, wet, laps, own, selected, pinned, partials, guests, pool, result, bare, profile: profile ? profile.name : '', trackKey: tk, cornerName };
     pruneSlots();
     const has = (id) => model.pool.some((l) => l.id === id);
     if (bare) {
@@ -291,10 +329,8 @@
     result.turns.forEach((t) => { t.label = cornerName(t); });
     result.segments.forEach((s) => { const m = saved.segments.find((x) => Math.abs(x.at - s.start) < 60); s.shown = m ? m.name : s.label; });
     model.ref = selected.find((l) => l.id === result.refId);
-    const byTime = selected.slice().sort((a, b) => a.time - b.time);
     model.byTime = byTime;
     /* until the user picks a lap, the defaults follow what has been imported */
-    if (!view.pickedA || !has(view.a)) { view.a = model.ref.id; view.pickedA = false; }
     if (!view.pickedB || !has(view.b)) {
       view.pickedB = false;
       const a = model.pool.find((l) => l.id === view.a);
@@ -308,6 +344,22 @@
       const braked = result.turns.filter((t) => t.bw).sort((a, b) => a.refMin - b.refMin);
       view.turn = result.turns.length ? (braked[0] || result.turns[0]).name : null;
     }
+  }
+
+  /* ---------- guests ---------- */
+  /* an unticked lap admitted to the traces stays only while it is on them and unticked */
+  function keptGuests(laps, wet) {
+    const had = (prefs.guests || {})[prefs.group] || [];
+    if (!had.length) return [];
+    const on = new Set([view.pickedA && view.a, view.pickedB && view.b, ...slots()]);
+    const kept = laps.filter((l) => had.includes(l.id) && on.has(l.id) && !l.selected && A.isWetLap(l.lap) === wet);
+    if (kept.length !== had.length) { setGuests(kept.map((l) => l.id)); savePrefs(); }
+    return kept;
+  }
+  const setGuests = (ids) => { prefs.guests = Object.assign({}, prefs.guests, { [prefs.group]: ids }); };
+  function admit(l) {
+    const ids = (prefs.guests || {})[prefs.group] || [];
+    if (!l.selected && !ids.includes(l.id)) setGuests(ids.concat(l.id));
   }
 
   /* ---------- conditions ---------- */
@@ -356,7 +408,61 @@
     sel.disabled = !items.length;
     if (value !== null && value !== undefined) sel.value = value;
   }
-  const lapOption = (l) => [l.id, l.name + ' · ' + lapTime(l.time), model.names.get(l.session.id) + ' · ' + l.session.type];
+  /* the lap and its time come first, as a narrow box cuts off the end; the session is named only where there are several */
+  const lapLabel = (l) => l.short + ' · ' + (l.partial ? coverage(l) : lapTime(l.time)) + (model.list.length > 1 ? ' · ' + model.names.get(l.session.id) : '') + (l.guest ? ' · unticked' : '');
+  const lapOption = (l) => [l.id, lapLabel(l), model.names.get(l.session.id) + ' · ' + l.session.type];
+  const partialOption = (l) => [l.id, lapLabel(l), model.names.get(l.session.id) + ' · Incomplete laps', metres(l)];
+
+  /* ---------- tabs ---------- */
+  const TABS = ['laps', 'compare', 'corners', 'consistency', 'fuel'];
+  /* the tab on show: the one last chosen, or Laps while that one has nothing to show */
+  let tab = 'laps', stick = 0;
+  const CARD = { compare: 'traces-card', corners: 'corners-card', consistency: 'consistency-card', fuel: 'fuel-card' };
+  const offered = () => TABS.filter((t) => !CARD[t] || !$(CARD[t]).hidden);
+  function applyTabs() {
+    const open = offered();
+    tab = open.includes(prefs.tab) ? prefs.tab : 'laps';
+    /* a held reading belongs to the traces: leaving them lets go */
+    if (tab !== 'compare' && view.locked) { if (dropHeld) dropHeld(); view.locked = false; }
+    for (const t of TABS) {
+      const button = $('tab-' + t);
+      button.hidden = !open.includes(t);
+      button.setAttribute('aria-selected', String(t === tab));
+      button.tabIndex = t === tab ? 0 : -1;
+      $('panel-' + t).hidden = t !== tab;
+    }
+    $('loaded').dataset.tab = tab;
+  }
+  function chooseTab(name) {
+    if (batch) batch.moved = true;
+    /* has the page been scrolled past where the bar belongs? */
+    const past = document.querySelector('.content').getBoundingClientRect().top < 0;
+    if (prefs.tab !== name) { prefs.tab = name; savePrefs(); }
+    applyTabs();
+    setStick();
+    /* charts can't be measured while hidden, so they are drawn when shown, if anything changed meanwhile */
+    if (tab === 'compare' && tracesDirty) drawTraces();
+    if (tab === 'fuel' && fuelDirty) drawFuel();
+    if (tab === 'corners' && model && model.result) renderQuicker();
+    if (past) window.scrollBy(0, ['nolaps', 'bare', 'panel-' + tab].map($).find((e) => !e.hidden).getBoundingClientRect().top - stick - 8);
+  }
+  /* how much of the top of the window the bar takes while the page scrolls under it */
+  function setStick() {
+    const bar = $('bar'), st = getComputedStyle(bar);
+    stick = st.position === 'sticky' && bar.offsetHeight ? bar.offsetHeight + (parseFloat(st.top) || 0) : 0;
+    document.documentElement.style.setProperty('--stick', stick + 'px');
+  }
+  /* to a tab, zoomed to a segment or corner named in a table */
+  function goTo(name, zoom, range) {
+    setZoom(zoom, range);
+    chooseTab(name);
+    $('tab-' + name).focus({ preventScroll: true });
+  }
+  /* to the traces from the tables under them */
+  function toTraces(zoom) {
+    setZoom(zoom);
+    $('traces').scrollIntoView({ block: 'start', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  }
 
   function render() {
     renderStale();
@@ -364,7 +470,9 @@
     const has = !!model, ok = has && !!model.result, traces = ok || (has && model.bare);
     $('empty').hidden = has;
     $('loaded').hidden = !has;
-    if (!has) { document.title = 'Lap analysis'; $('title').textContent = 'Lap analysis'; $('lead').textContent = ''; $('subnote').textContent = ''; return; }
+    $('head-actions').hidden = !has;
+    renderBatch();
+    if (!has) { openSettings(false); document.title = 'Lap analysis'; $('title').textContent = 'Lap analysis'; $('lead').textContent = ''; $('subnote').textContent = ''; $('usage').hidden = true; listFor = null; return; }
     const f = model.first;
     const title = (f.track.short || f.track.display) + ' ' + f.car.name + (model.wet ? ' wet' : '') + ' lap analysis';
     $('title').textContent = title;
@@ -378,16 +486,22 @@
     renderNav();
     for (const id of ['traces-card', 'definitions']) $(id).hidden = !traces;
     for (const id of ['segments-card', 'corners-card', 'consistency-card', 'pair-segments-wrap', 'pair-corners-wrap', 'ref-wrap']) $(id).hidden = !ok;
+    showColumns();
     $('nolaps').hidden = traces;
     $('bare').hidden = !model.bare;
+    $('fuel-card').hidden = !model.list.some((s) => s.laps.length);
+    $('lapA-wrap').hidden = $('lapB-wrap').hidden = !traces;
+    applyTabs();
+    setStick();
     renderHeader();
+    renderUsage();
     renderFuel();
     if (!traces) return;
     renderTraceControls();
     renderDefinitions();
     drawTraces();
-    if (!ok) return;
-    fillSelect($('ref'), model.selected.map(lapOption), model.result.refId);
+    if (!ok) { renderPair(); return; }
+    fillSelect($('ref'), [['', 'Same as lap A'], ...model.selected.map(lapOption)], model.pinned ? model.pinned.id : '');
     renderSegments();
     renderCorners();
     renderConsistency();
@@ -395,26 +509,70 @@
   }
 
   function renderHeader() {
-    const lead = $('lead'), f = model.first;
+    const lead = $('lead');
     lead.replaceChildren();
     if (model.result) {
       const best = model.byTime[0], t = model.result.theoretical;
       lead.append('Best was ', h('b', { text: best.name }), ' at ', h('b', { text: lapTime(best.time) }),
         '. The best segments add up to ', h('b', { text: t.time.toFixed(2) }), ' s, ', h('b', { text: Math.max(0, t.gain).toFixed(2) }), ' s quicker: a ceiling, not a target.');
     }
-    const parts = model.list.map((s) => {
-      const laps = model.bare ? model.partials.filter((l) => l.session === s) : model.selected.filter((l) => l.session === s);
-      if (!laps.length) return null;
-      const n = laps.map((l) => Number(l.lap.key));
-      return (s.type || 'Session') + ' at ' + model.names.get(s.id) + ', ' + (model.bare ? 'incomplete ' : '') + (n.length > 1 ? 'laps ' : 'lap ') + ranges(n);
-    }).filter(Boolean);
-    let text = 'iRacing ' + f.car.name + ' at ' + f.track.display + (f.track.config ? ' (' + f.track.config + ')' : '') + (model.wet ? ', wet' : '') + '. ';
-    if (parts.length) text += parts.join('; ') + '.';
-    if (model.result && conditionsDiffer()) text += ' Conditions differed between sessions.';
-    $('subnote').textContent = text;
+    renderAvailable();
+  }
+
+  /* where there is most to gain, as a way there */
+  function renderAvailable() {
+    const box = $('subnote'), r = model.result, parts = [];
+    if (model.bare) parts.push('No complete lap yet: these are incomplete laps.');
+    if (r) {
+      let i = 0;
+      r.bests.forEach((b, j) => { if (b.gain > r.bests[i].gain) i = j; });
+      if (model.selected.length > 1 && r.bests[i].gain >= 0.005) parts.push('Most time available: ', goButton('seg:' + i, r.segments[i].shown, () => goTo('compare', 'seg:' + i)), ', ' + r.bests[i].gain.toFixed(2) + ' s.');
+      if (conditionsDiffer()) parts.push((parts.length ? ' ' : '') + 'Conditions differed between sessions.');
+    }
+    keepGo(box, () => box.replaceChildren(...parts));
+  }
+
+  /* how much of what was driven is being compared, and the incident laps that could join or leave */
+  function renderUsage() {
+    $('usage').hidden = !model.laps.length;
+    if ($('usage').hidden) return;
+    const flat = model.laps.map((l) => l.lap);
+    const on = A.flagLaps(flat, true, model.wet), off = A.flagLaps(flat, false, model.wet);
+    const byHand = (l) => (prefs.overrides[l.session.id] || {})[l.lap.key] !== undefined;
+    const n = model.laps.filter((l, i) => !byHand(l) && (prefs.incidents ? l.selected && !off[i].defaultSelected : !l.selected && on[i].defaultSelected)).length;
+    let text = model.selected.length + ' of ' + model.laps.length + (model.laps.length === 1 ? ' lap used' : ' laps used');
+    if (n) text += prefs.incidents ? ', ' + n + ' with incidents.' : ' · ' + n + ' more with incidents ' + (n === 1 ? 'is' : 'are') + ' within 3% of your best.';
+    $('usage-text').textContent = text;
+    $('usage-incidents').hidden = !n;
+    $('usage-incidents').textContent = (prefs.incidents ? 'Leave ' : 'Include ') + (n === 1 ? 'it' : 'them') + (prefs.incidents ? ' out' : '');
+  }
+
+  /* the list of laps starts closed. It opens by itself for a track and car with no lap ticked, and closes only by hand */
+  let listFor = null, listNone = false;
+  function openList() {
+    const none = !model.selected.length;
+    if (listFor !== prefs.group) $('sessions-card').open = !!prefs.lapsOpen || none;
+    else if (none && !listNone) $('sessions-card').open = true;
+    listFor = prefs.group; listNone = none;
+    const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
+    $('sessions-count').textContent = count(model.list.length, 'session') + ', ' + (model.laps.length ? count(model.laps.length, 'lap') : count(model.partials.length, 'incomplete lap'));
+  }
+
+  /* a lap shows its weightiest flag, and the others on request */
+  const FLAG_ORDER = ['reset', 'pit', 'stop', 'invalid', 'incident', 'wet', 'dry', 'slow'], allFlags = new Set();
+  function lapFlags(l) {
+    const chip = (x) => h('span', { class: 'flag flag-' + x, text: x });
+    const flags = FLAG_ORDER.filter((x) => l.flags.includes(x)), rest = flags.slice(1);
+    if (!rest.length) return flags.map(chip);
+    const open = allFlags.has(l.id);
+    return [...(open ? flags : flags.slice(0, 1)).map(chip), h('button', { type: 'button', class: 'more-flags', 'data-more': l.id, 'aria-expanded': String(open),
+      'aria-label': open ? 'Show only the ' + flags[0] + ' flag' : rest.length + ' more flag' + (rest.length === 1 ? '' : 's') + ': ' + rest.join(', '), text: open ? '−' : '+' + rest.length,
+      /* inside the lap's label, whose tick it must leave alone */
+      onclick: (e) => { e.preventDefault(); if (open) allFlags.delete(l.id); else allFlags.add(l.id); renderSessions(); } })];
   }
 
   function renderSessions() {
+    openList();
     const box = $('sessions');
     const nodes = model.list.map((s) => {
       const head = h('div', { class: 'session-head' },
@@ -422,7 +580,7 @@
           h('b', { text: (s.type || 'Session') + ' · ' + (s.start ? day(s.start) + ' ' + clock(s.start) : 'time unknown') }),
           h('span', { class: 'muted', text: s.fileName }), A.isWetSession(s) ? h('button', { type: 'button', class: 'term wet-badge', 'data-def': 'wet', 'aria-expanded': 'false', text: 'Wet' }) : null,
           stale(s) ? staleBadge() : null),
-        h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + model.names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: () => removeSession(s.id) }));
+        h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + model.names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: (e) => removeSession(s.id, e.detail === 0) }));
       const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
       return h('div', { class: 'session', 'data-session': s.id, tabindex: '-1' }, head,
         stale(s) ? h('div', { class: 'small stale-why', text: staleWhy(s) }) : null,
@@ -432,19 +590,19 @@
           box.checked = l.selected;
           return h('label', { class: 'lap' + (l.selected ? ' on' : '') }, box,
             h('span', { text: l.short.toLowerCase() }), h('span', { class: 'lap-time', text: lapTime(l.time) + (l.lap.timeSource === 'crossing' ? ' ~' : '') }),
-            ...l.flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })));
+            ...lapFlags(l));
         })),
         incompleteNote(s));
     });
-    const focused = document.activeElement && document.activeElement.getAttribute('data-lap');
+    const at = document.activeElement, key = at && ['data-lap', 'data-more'].find((k) => at.hasAttribute(k)), focused = key && at.getAttribute(key);
     box.replaceChildren(...nodes);
-    if (focused) { const again = [...box.querySelectorAll('[data-lap]')].find((e) => e.getAttribute('data-lap') === focused); if (again) again.focus(); }
+    if (focused) { const again = [...box.querySelectorAll('[' + key + ']')].find((e) => e.getAttribute(key) === focused); if (again) again.focus({ preventScroll: true }); }
   }
 
   function incompleteNote(s) {
     const list = model.partials.filter((l) => l.session === s);
     if (!list.length) return null;
-    return h('div', { class: 'muted small partials' }, term('incomplete', 'Incomplete laps'), ': ' + list.map((l) => 'lap ' + l.lap.key + ' (' + coverage(l) + ')').join(', ') + '. Choose them as lap A or B under Lap traces.');
+    return h('div', { class: 'muted small partials' }, term('incomplete', 'Incomplete laps'), ': ' + list.map((l) => 'lap ' + l.lap.key + ' (' + coverage(l) + ')').join(', ') + '. Choose them as lap A or B at the top, to compare them.');
   }
 
   /* ---------- navigator: every imported session, by track then car or the other way round ---------- */
@@ -460,31 +618,44 @@
       outer.get(k).inner.push({ key, list, name: byCar ? trackName(s) : s.car.name, wet: A.isWetSession(s) });
     }
     const count = (n, word) => n + ' ' + word + (n === 1 ? '' : 's');
-    const nodes = [...outer.values()].sort(byName).map((o) => {
-      const closed = closedKey(o.first);
+    const sessionsOf = (g) => {
+      const laps = lapList(g.list, sessionNames(g.list));
+      return [...g.list].reverse().map((s) => {
+        const times = laps.filter((l) => l.session === s && l.selected).map((l) => l.time);
+        const about = s.laps.length ? count(s.laps.length, 'lap') + ' · ' + (times.length ? 'best ' + lapTime(Math.min(...times)) : 'no laps ticked')
+          : 'no complete laps · ' + (s.partials || []).length + ' incomplete';
+        return h('button', { type: 'button', class: 'nav-session', 'data-session': s.id, 'data-nav': 'session:' + s.id, title: s.fileName, onclick: () => revealSession(s) },
+          h('span', { text: (s.type || 'Session') + ' · ' + when(s.start) }), h('span', { class: 'muted small', text: about }),
+          stale(s) ? h('span', {}, staleBadge()) : null, stale(s) ? h('span', { class: 'muted small', text: 'File: ' + s.fileName }) : null);
+      });
+    };
+    const groupButton = (g, ...kids) => h('button', { type: 'button', class: 'nav-group', 'aria-current': g.key === prefs.group ? 'true' : null, 'data-nav': 'group:' + g.key, onclick: () => showGroup(g.list[0]) }, ...kids);
+    const nodes = [...outer.values()].sort(byName).map((o, i) => {
+      const closed = closedKey(o.first), byHand = prefs.navClosed[closed];
+      /* only the entry on show is open, unless the user has said otherwise */
+      const open = peek.has(closed) || (byHand === undefined ? o.inner.some((g) => g.key === prefs.group) : !byHand);
       const old = o.inner.reduce((n, g) => n + g.list.filter(stale).length, 0);
+      const badge = old ? h('span', { class: 'when-closed' }, staleBadge(old + ' to import again')) : null;
+      const total = count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session');
+      const toggle = (to) => { peek.delete(closed); prefs.navClosed[closed] = to; savePrefs(); };
+      /* one group inside is one entry, not two levels: the name is the button that shows it */
+      if (o.inner.length === 1) {
+        const g = o.inner[0], other = g.name + (g.wet ? ', wet' : '');
+        return h('div', { class: 'nav-outer single' + (open ? ' open' : '') },
+          h('div', { class: 'nav-head' },
+            h('button', { type: 'button', class: 'nav-toggle', 'aria-expanded': String(open), 'aria-controls': 'nav-list-' + i, 'aria-label': 'Sessions of ' + o.name + ', ' + other,
+              'data-nav': 'outer:' + outerKey(o.first), text: open ? '▾' : '▸', onclick: () => { toggle(open); renderNav(); } }),
+            groupButton(g, h('span', { text: o.name }), h('span', { class: 'muted small', text: other + ' · ' + total }))),
+          badge,
+          h('div', { class: 'nav-inner', id: 'nav-list-' + i, hidden: !open }, ...sessionsOf(g)));
+      }
       const summary = h('summary', { 'data-nav': 'outer:' + outerKey(o.first) }, h('span', { text: o.name }), ' ',
-        h('span', { class: 'muted small', text: count(o.inner.reduce((n, g) => n + g.list.length, 0), 'session') }),
-        old ? ' ' : null, old ? h('span', { class: 'when-closed' }, staleBadge(old + ' to import again')) : null);
-      const node = h('details', { class: 'nav-outer', open: !prefs.navClosed[closed] }, summary,
-        ...o.inner.sort((a, b) => byName(a, b) || a.wet - b.wet).map((g) => {
-          const laps = lapList(g.list, sessionNames(g.list));
-          return h('div', { class: 'nav-inner' },
-            h('button', { type: 'button', class: 'nav-group', 'aria-current': g.key === prefs.group ? 'true' : null, 'data-nav': 'group:' + g.key, text: g.name + (g.wet ? ', wet' : ''), onclick: () => showGroup(g.list[0]) }),
-            ...[...g.list].reverse().map((s) => {
-              const times = laps.filter((l) => l.session === s && l.selected).map((l) => l.time);
-              const about = s.laps.length ? count(s.laps.length, 'lap') + ' · ' + (times.length ? 'best ' + lapTime(Math.min(...times)) : 'no laps ticked')
-                : 'no complete laps · ' + (s.partials || []).length + ' incomplete';
-              return h('button', { type: 'button', class: 'nav-session', 'data-session': s.id, 'data-nav': 'session:' + s.id, title: s.fileName, onclick: () => revealSession(s) },
-                h('span', { text: (s.type || 'Session') + ' · ' + when(s.start) }), h('span', { class: 'muted small', text: about }),
-                stale(s) ? h('span', {}, staleBadge()) : null, stale(s) ? h('span', { class: 'muted small', text: 'File: ' + s.fileName }) : null);
-            }));
-        }));
+        h('span', { class: 'muted small', text: total }), badge ? ' ' : null, badge);
+      const node = h('details', { class: 'nav-outer', open }, summary,
+        ...o.inner.sort((a, b) => byName(a, b) || a.wet - b.wet).map((g) => h('div', { class: 'nav-inner' },
+          groupButton(g, g.name + (g.wet ? ', wet' : '')), ...sessionsOf(g))));
       /* remembered on the user's click only: the toggle event also fires when the page opens a node */
-      summary.onclick = () => {
-        if (node.open) prefs.navClosed[closed] = true; else delete prefs.navClosed[closed];
-        savePrefs();
-      };
+      summary.onclick = () => toggle(node.open);
       return node;
     });
     const old = [...sessions.values()].filter(stale).length;
@@ -496,7 +667,17 @@
     $('nav').scrollTop = scroll;
   }
 
+  /* entries opened to show what needs importing again: not remembered */
+  const peek = new Set();
+  /* beside the page where there is room for it, else at the top of the Laps tab */
+  const wideNav = matchMedia('(min-width: 1120px)');
+  function placeNav() {
+    const home = $(wideNav.matches ? 'loaded' : 'panel-laps');
+    if ($('nav').parentNode !== home) home.prepend($('nav'));
+  }
+
   function revealSession(s) {
+    chooseTab('laps');
     showGroup(s);
     $('sessions-card').open = true;
     const node = [...$('sessions').children].find((e) => e.getAttribute('data-session') === s.id);
@@ -507,38 +688,127 @@
   }
 
   function resetView() { view.locked = false; view.a = view.b = view.turn = view.at = view.range = view.consist = view.fuel = null; view.pickedA = view.pickedB = view.pickedTurn = false; view.zoom = 'all'; }
+  /* What was chosen for each track and car, for the next visit to it. Written only when the user chooses, never from the defaults
+   * compute() falls back on, and what no longer exists is passed over when it is read */
+  function saveView() {
+    const v = { zoom: view.zoom };
+    if (view.zoom === 'range') v.range = view.range;
+    if (view.pickedA) v.a = view.a;
+    if (view.pickedB) v.b = view.b;
+    if (view.pickedTurn) v.turn = view.turn;
+    prefs.views = Object.assign({}, prefs.views, { [prefs.group]: v });
+    savePrefs();
+  }
+  function restoreView() {
+    resetView();
+    const v = (prefs.views || {})[prefs.group];
+    if (!v) return;
+    if (v.a) { view.a = v.a; view.pickedA = true; }
+    if (v.b) { view.b = v.b; view.pickedB = true; }
+    if (v.turn) { view.turn = v.turn; view.pickedTurn = true; }
+    if (v.zoom) view.zoom = v.zoom;
+    view.range = Array.isArray(v.range) ? v.range : null;
+  }
+
   function tickLap(l, on) {
     const o = prefs.overrides[l.session.id] || (prefs.overrides[l.session.id] = {});
     o[l.lap.key] = on;
     savePrefs();
     render();
   }
-  async function removeSession(id) {
+  async function removeSession(id, byKey) {
+    const s = sessions.get(id);
+    if (!s) return;
+    const g = groupKey(s);
+    const snap = { s, overrides: prefs.overrides[id], ref: prefs.refs[g], extras: (prefs.extras || {})[g], saved: (prefs.views || {})[g],
+      guests: (prefs.guests || {})[g], group: prefs.group, view: Object.assign({}, view), open: $('sessions-card').open };
+    if (snap.guests) prefs.guests = Object.assign({}, prefs.guests, { [g]: snap.guests.filter((x) => !x.startsWith(id + '#')) });
     sessions.delete(id);
     dataRev++;
     delete prefs.overrides[id];
     await store.removeSession(id);
     render();
     savePrefs();
+    offerUndo(snap);
+    if (byKey) $('undo').focus({ preventScroll: true });
+  }
+
+  /* something that goes by itself after a while, which stands still while the pointer or the focus is on it */
+  function lingering(box, gone) {
+    const on = new Set();
+    let timer = 0, left = 0, since = 0;
+    const run = () => {
+      clearTimeout(timer); timer = 0;
+      if (left && !on.size) { since = Date.now(); timer = setTimeout(gone, left); }
+    };
+    const hold = (why, held) => {
+      if (held && timer) left -= Date.now() - since;
+      if (held) on.add(why); else on.delete(why);
+      run();
+    };
+    box.addEventListener('pointerenter', (e) => { if (e.pointerType === 'mouse') hold('pointer', true); });
+    box.addEventListener('pointerleave', (e) => { if (e.pointerType === 'mouse') hold('pointer', false); });
+    box.addEventListener('focusin', () => hold('focus', true));
+    box.addEventListener('focusout', (e) => { if (!box.contains(e.relatedTarget)) hold('focus', false); });
+    return { start(ms) { left = ms; run(); }, stop() { left = 0; on.clear(); run(); } };
+  }
+
+  /* the last removal can be taken back for a while */
+  const UNDO_MS = 20000, SUMMARY_MS = 10000;
+  let removed = null, toastTimer = null, summaryTimer = null;
+  function offerUndo(snap) {
+    removed = snap;
+    $('toast-box').hidden = false;
+    $('toast-text').textContent = 'Removed ' + (snap.s.type || 'Session') + ', ' + when(snap.s.start) + '.';
+    toastTimer.start(UNDO_MS);
+  }
+  function clearUndo() {
+    removed = null; toastTimer.stop();
+    $('toast-box').hidden = true;
+    $('toast-text').textContent = '';
+  }
+  async function undoRemove() {
+    const u = removed;
+    clearUndo();
+    /* imported again meanwhile: the new copy stays */
+    if (!u || sessions.has(u.s.id)) return;
+    const id = u.s.id, g = groupKey(u.s);
+    const put = (o, k, v) => { if (v === undefined) delete o[k]; else o[k] = v; };
+    sessions.set(id, u.s);
+    dataRev++;
+    put(prefs.overrides, id, u.overrides);
+    put(prefs.refs, g, u.ref);
+    prefs.extras = Object.assign({}, prefs.extras); put(prefs.extras, g, u.extras);
+    prefs.views = Object.assign({}, prefs.views); put(prefs.views, g, u.saved);
+    prefs.guests = Object.assign({}, prefs.guests); put(prefs.guests, g, u.guests);
+    prefs.group = u.group;
+    Object.assign(view, u.view, { locked: false, at: null });
+    reopen(u.s);
+    await store.putSession(u.s);
+    await savePrefs();
+    render();
+    $('sessions-card').open = u.open;
+    const node = [...$('sessions').children].find((e) => e.getAttribute('data-session') === id);
+    if (node) node.focus({ preventScroll: true });
   }
 
   function renderTraceControls() {
     for (const key of SHOW) $('show-' + key).checked = showing(key);
-    const options = model.selected.map(lapOption).concat(model.partials.map((l) => [l.id, l.name + ' · ' + coverage(l), model.names.get(l.session.id) + ' · Incomplete laps', metres(l)]));
+    const options = model.pool.map((l) => (l.partial ? partialOption : lapOption)(l));
     for (const [id, value] of [['lapA', view.a], ['lapB', view.b]]) {
       fillSelect($(id), options, value);
       const l = model.pool.find((x) => x.id === value);
       $(id).title = l && l.partial ? metres(l) : '';
     }
     const r = model.result;
-    const items = [['all', 'Whole lap']];
-    if (view.zoom === 'range') items.push(['range', 'Dragged range']);
+    const items = [['all', 'Whole lap'], section() ? ['range', 'Section ' + stretch(view.range)] : ['custom', 'Custom section…']];
     if (r) r.segments.forEach((s, i) => items.push(['seg:' + i, s.shown, 'Segments']));
     if (r) r.turns.forEach((t) => items.push(['turn:' + t.name, t.label, model.profile ? 'Corners' : 'Detected corners']));
     if (!items.some((x) => x[0] === view.zoom)) view.zoom = 'all';
     fillSelect($('zoom'), items, view.zoom);
     $('mapColor').value = prefs.mapColor;
     $('reset-zoom').disabled = view.zoom === 'all';
+    renderStrip();
   }
 
   function zoomRange() {
@@ -548,22 +818,269 @@
     if (kind === 'seg' && r) { const s = r.segments[+key]; if (s) return [s.start, s.end]; }
     if (kind === 'turn' && r) {
       const t = r.turns.find((x) => x.name === key);
-      if (t) return [Math.max(0, Math.min(t.bw ? t.bw[0] : t.win[0], t.win[0])), Math.min(L, Math.max(t.exit, t.win[1]))];
+      if (t) return turnRange(t);
     }
     return [0, L];
   }
+  const turnRange = (t) => [Math.max(0, Math.min(t.bw ? t.bw[0] : t.win[0], t.win[0])), Math.min(model.L, Math.max(t.exit, t.win[1]))];
+
+  /* ---------- a section picked by hand ---------- */
+  const MIN_SECTION = 30;
+  const section = () => (model && view.zoom === 'range' && view.range ? view.range : null);
+  const stretch = ([a, b]) => Math.round(a) + '–' + Math.round(b) + ' m';
+  /* the corners in the order their apexes come round the lap */
+  const apexes = () => (model.result ? model.result.turns.map((t) => ({ t, at: ((t.apexLap % model.L) + model.L) % model.L })).sort((p, q) => p.at - q.at) : []);
+  /* what choosing a custom section starts from: the stretch zoomed to; for the whole lap the selected corner's, else the middle fifth */
+  function customRange() {
+    const L = model.L, t = view.zoom === 'all' && model.result && model.result.turns.find((x) => x.name === view.turn);
+    let [a, b] = t ? turnRange(t) : view.zoom === 'all' ? [0.4 * L, 0.6 * L] : zoomRange();
+    a = Math.max(0, Math.round(a)); b = Math.min(L, Math.round(b));
+    if (b - a < MIN_SECTION) { a = Math.max(0, Math.min(a, Math.floor(L) - MIN_SECTION)); b = a + MIN_SECTION; }
+    return [a, b];
+  }
+  /* the section with one end, or all of it, moved by some metres, as far as the lap and the other end allow */
+  function movedSection([a, b], part, by) {
+    const L = model.L, within = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+    if (part === 'start') return [within(Math.round(a + by), 0, b - MIN_SECTION), b];
+    if (part === 'end') return [a, within(Math.round(b + by), a + MIN_SECTION, L)];
+    const d = within(Math.round(by), -a, L - b);
+    return [a + d, b + d];
+  }
+
+  /* The section strip: the whole lap as a bar with the section filled and a handle at each end. It is part of the page, so a
+   * handle keeps the focus when the traces are drawn again. While the section is being moved only the strip changes: the zoom
+   * follows on letting go, or a moment after the last key */
+  let draft = null, draftTimer = 0;
+  function renderStrip() {
+    clearTimeout(draftTimer); draft = null;
+    const sec = section();
+    $('section-strip').hidden = !sec;
+    if (!sec) return;
+    showStrip(sec);
+    stripMarks();
+  }
+  function showStrip([a, b]) {
+    const L = model.L, pct = (v) => 100 * v / L + '%', turns = apexes();
+    $('strip-fill').style.left = pct(a);
+    $('strip-fill').style.width = pct(b - a);
+    for (const [id, at, min, max] of [['strip-start', a, 0, b - MIN_SECTION], ['strip-end', b, a + MIN_SECTION, L]]) {
+      const el = $(id), next = turns.find((x) => x.at >= at), last = turns[turns.length - 1];
+      el.style.left = pct(at);
+      el.setAttribute('aria-valuemin', Math.round(min));
+      el.setAttribute('aria-valuemax', Math.round(max));
+      el.setAttribute('aria-valuenow', Math.round(at));
+      el.setAttribute('aria-valuetext', Math.round(at) + ' m' + (next ? ', before ' + next.t.label : last ? ', after ' + last.t.label : ''));
+    }
+    const inside = turns.filter((x) => x.at >= a && x.at <= b).map((x) => x.t.label);
+    $('section-text').textContent = stretch([a, b]) + ' · ' + (Math.round(b) - Math.round(a)) + ' m' + (model.result ? ' · ' + (inside.length ? inside.join(', ') : 'no corners') : '');
+  }
+  /* corner numbers over the bar, in as many rows as they need at its width */
+  function stripMarks() {
+    const box = $('strip-marks'), w = $('strip-bar').clientWidth;
+    box.replaceChildren();
+    if (!w || !section()) return;
+    const turns = apexes(), short = turns.length > 8, ends = [];
+    for (const { t, at } of turns) {
+      const text = short ? t.label.replace(/^[TC](?=\d+$)/, '') : t.label, c = at / model.L * w, half = text.length * 3.5 + 2;
+      let row = 0; while (ends[row] !== undefined && c - half < ends[row]) row++;
+      ends[row] = c + half;
+      const mark = h('span', { text });
+      mark.style.left = 100 * at / model.L + '%'; mark.style.top = row * 13 + 'px';
+      box.append(mark);
+    }
+    box.style.height = ends.length * 13 + 'px';
+  }
+  function commitSection() {
+    clearTimeout(draftTimer);
+    const to = draft, sec = section();
+    draft = null;
+    if (!sec) return;
+    if (to && (to[0] !== sec[0] || to[1] !== sec[1])) setZoom('range', to); else showStrip(sec);
+  }
+  /* a step at a time, by key or button: the zoom waits for the last of a run of them */
+  function nudge(part, by) {
+    draft = movedSection(draft || view.range, part, by);
+    showStrip(draft);
+    clearTimeout(draftTimer);
+    draftTimer = setTimeout(commitSection, 250);
+  }
+  function wireStrip() {
+    for (const [id, part] of [['strip-start', 'start'], ['strip-end', 'end'], ['strip-fill', 'fill']]) {
+      const el = $(id);
+      el.onpointerdown = (e) => {
+        if (e.button !== 0 || !section()) return;
+        e.preventDefault();
+        clearTimeout(draftTimer);
+        const from = draft || view.range, x0 = e.clientX, width = $('strip-bar').clientWidth;
+        el.setPointerCapture(e.pointerId);
+        if (part !== 'fill') el.focus({ preventScroll: true });
+        const end = (keep) => { el.onpointermove = el.onpointerup = el.onpointercancel = null; if (!keep) draft = null; commitSection(); };
+        el.onpointermove = (m) => { if (m.pointerId !== e.pointerId) return; draft = movedSection(from, part, (m.clientX - x0) * model.L / width); showStrip(draft); };
+        el.onpointerup = () => end(true);
+        el.onpointercancel = () => end(false);
+      };
+      if (part === 'fill') continue;
+      el.onkeydown = (e) => {
+        const step = e.shiftKey ? 25 : 1;
+        const by = { ArrowLeft: -step, ArrowDown: -step, ArrowRight: step, ArrowUp: step, PageDown: -25, PageUp: 25, Home: -Infinity, End: Infinity }[e.key];
+        if (by === undefined || !section()) return;
+        e.preventDefault();
+        nudge(part, by);
+      };
+    }
+    for (const b of document.querySelectorAll('[data-step]')) b.onclick = () => { if (section()) nudge(b.dataset.step, +b.dataset.by); };
+    new ResizeObserver(stripMarks).observe($('strip-bar'));
+  }
+
+  /* a lap's figures for the section, or null if it doesn't cover all of it */
+  function sectionOf(l, [a, b]) {
+    const m = A.sectionMetrics(l.prep, a, b, model.first.fs);
+    return m && Object.assign(m, A.sectionGrip(l.prep, a, b, null, gripOf(l).lap));
+  }
+  /* the one way to zoom, and to choose a corner, which is a zoom to it */
   function setZoom(z, range) {
+    const was = view.turn, from = view.zoom;
     view.zoom = z; view.range = range || null; if (!view.locked) view.at = null;
+    if (model.result) turnFor(z);
+    saveView();
     renderTraceControls();
     drawTraces();
-    if (model.result) renderPair();
+    renderPair();
+    /* the corners tab shows the section while there is one */
+    /* and the segment while zoomed to one */
+    if (model.result && (view.turn !== was || /^(turn:|seg:|range)/.test(z) || /^(seg:|range)/.test(from))) renderCorners();
+  }
+  const selectCorner = (name) => setZoom('turn:' + name);
+  /* the corner that goes with a zoom: the one zoomed to, or, in a segment without the one selected, its slowest braked corner, else its first */
+  function turnFor(z) {
+    const [kind, key] = z.split(':'), r = model.result, L = model.L;
+    if (kind === 'turn') { view.turn = key; view.pickedTurn = true; }
+    const seg = kind === 'seg' && r.segments[+key];
+    if (!seg) return;
+    const at = (t) => ((t.apexLap % L) + L) % L;
+    const inside = r.turns.filter((t) => at(t) >= seg.start && at(t) < seg.end).sort((a, b) => at(a) - at(b));
+    if (!inside.length || inside.some((t) => t.name === view.turn)) return;
+    view.turn = (inside.filter((t) => t.bw).sort((a, b) => a.refMin - b.refMin)[0] || inside[0]).name;
+    view.pickedTurn = true;
+  }
+
+  /* ---------- the quickest through a stretch ---------- */
+  /* what a zoom is to: a corner between its gates, a segment or a section. Null for the whole lap */
+  function stretchAt(z) {
+    const r = model.result, [kind, key] = z.split(':');
+    if (!r) return null;
+    if (kind === 'turn') { const t = r.turns.find((x) => x.name === key); return t && t.gate ? { kind, t, sec: t.gate, name: t.label } : null; }
+    if (kind === 'seg') { const s = r.segments[+key]; return s ? { kind, i: +key, sec: [s.start, s.end], name: s.shown } : null; }
+    return kind === 'range' && view.range ? { kind, sec: view.range, name: 'this section' } : null;
+  }
+  /* a lap's time through it, and on request its speeds: the figures shown elsewhere for the same lap */
+  function passOf(l, st) {
+    const fs = model.first.fs, m = l.selected ? model.result.perLap[l.id] : null, P = prepOf(l);
+    if (st.kind === 'turn') return { l, time: m ? m.times[st.t.name] : A.cornerTime(P, st.t.gate), speeds: () => (m ? m.turns[st.t.name] : A.turnMetrics(P, st.t, fs)) };
+    const figures = () => A.sectionMetrics(P, st.sec[0], st.sec[1], fs);
+    if (st.kind === 'seg') return { l, time: m ? m.segments[st.i].time : P.time(st.sec[1]) - P.time(st.sec[0]), speeds: figures };
+    const v = figures();
+    return { l, time: v ? v.time : null, speeds: () => v };
+  }
+  /* every lap that may be listed, quickest first */
+  function passes(st) {
+    const laps = model.laps.map((l) => ({ l, lap: l.lap, session: l.session, ticked: l.selected }));
+    return A.cleanLaps(laps, st.sec[0], st.sec[1], model.L, model.wet).map((x) => passOf(x.l, st))
+      .filter((x) => Number.isFinite(x.time)).sort((p, q) => p.time - q.time || p.l.time - q.l.time);
+  }
+  const LISTED = 5;
+  /* the list on the Compare tab: null where there is none */
+  function quickThrough() {
+    const st = stretchAt(view.zoom), all = st ? passes(st) : [];
+    return all.length ? { st, rows: all.slice(0, LISTED).map((x) => Object.assign(x, { m: x.speeds() })) } : null;
+  }
+  const ordinal = (n) => n + (n % 100 > 10 && n % 100 < 14 ? 'th' : ['th', 'st', 'nd', 'rd'][n % 10] || 'th');
+  /* why a lap in the list isn't ticked, by hand or by its weightiest flag */
+  const WHY = { reset: 'reset on this lap', pit: 'pit lap', stop: 'stopped on this lap', slow: 'slow lap' };
+  function whyUnticked(l) {
+    if ((prefs.overrides[l.session.id] || {})[l.lap.key] === false) return 'unticked by you';
+    const flag = FLAG_ORDER.find((x) => l.flags.includes(x)), turns = model.result.turns;
+    const near = (d) => { const i = A.cornerAfter(d, turns, model.L); return i < 0 ? Math.round(d) + ' m' : turns[i].label; };
+    /* where it stopped tells whether being quick here is what led to it */
+    if (flag === 'stop') {
+      const { s, n0, n1 } = l.lap, i = s.speed.findIndex((v, j) => j >= n0 && j <= n1 && v * 3.6 < 20);
+      if (i >= 0) return 'unticked: stopped at ' + near(s.d[i]);
+    }
+    if (flag !== 'incident') return 'unticked: ' + (WHY[flag] || flag);
+    const at = [...new Set(l.incidents.map((x) => near(x.d)))];
+    return 'unticked: incident' + (at.length > 1 ? 's' : '') + ' at ' + at.join(', ');
+  }
+  /* puts a lap from the list on the traces: as A, as B, or as one more, which pressed again takes it off */
+  function useLap(l, where) {
+    if (where !== '+') {
+      if (view[where] === l.id) return;
+      admit(l);
+      view[where] = l.id; view.pickedA = view.pickedB = true;
+      if (!view.locked) view.at = null;
+      saveView();
+      render();
+      return;
+    }
+    const list = slots().slice(), at = list.indexOf(l.id);
+    if (at >= 0 && taken(l.id)) { list[at] = null; setSlots(list); return; }
+    /* it may be waiting in a place of its own since it was unticked */
+    const free = at >= 0 ? at : list.findIndex((x) => !taken(x));
+    if (free < 0) return;
+    admit(l);
+    list[free] = l.id;
+    setSlots(list, !l.selected);
+  }
+  function renderThrough() {
+    const box = $('through'), table = $('through-table');
+    const focused = box.contains(document.activeElement) && document.activeElement.getAttribute('data-use');
+    box.hidden = !through;
+    if (!through) { table.replaceChildren(); return; }
+    box.open = prefs.throughOpen !== false;
+    const { st, rows } = through, best = rows[0].time, kv = speedFactor();
+    $('through-title').textContent = 'Quickest through ' + st.name + ' · ' + rows[0].l.name + ', ' + best.toFixed(3) + ' s';
+    /* a lap's place among all the laps of this condition; one iRacing didn't accept, or with a reset, has no time to rank */
+    const timed = model.own.filter((x) => !x.lap.flags.invalid && !x.lap.flags.reset);
+    const place = (l) => (timed.includes(l) ? ' · ' + ordinal(1 + timed.filter((x) => x.time < l.time).length) : '');
+    const list = slots(), full = list.every(taken);
+    const use = (l, where, text, label, on, off) => h('button', { type: 'button', 'data-use': where + '|' + l.id, 'aria-label': label, 'aria-pressed': String(on), disabled: off, text, onclick: () => useLap(l, where) });
+    const speed = (v) => num(v === null || v === undefined ? null : v * kv, 1);
+    table.replaceChildren(
+      h('thead', null, h('tr', null, headCell(null, 'Lap'), headCell(null, 'Time (s)'), headCell(null, 'Gap (s)'), headCell(null, 'Lap time'),
+        headCell(null, 'Min speed (' + speedUnit() + ')', { class: 'extra-col' }), headCell(null, 'Exit speed (' + speedUnit() + ')', { class: 'extra-col' }), h('th', { scope: 'col', class: 'use-head', text: 'On the traces' }))),
+      h('tbody', null, ...rows.map(({ l, time, m }) => {
+        const why = l.selected ? null : whyUnticked(l), at = list.indexOf(l.id), a = view.a === l.id, b = view.b === l.id, extra = !a && !b && at >= 0 && taken(l.id);
+        return h('tr', null,
+          h('th', { scope: 'row' }, h('span', { class: 'through-name', text: l.name }), why && h('span', { class: 'unticked', title: why + (l.flags.length ? ' · flags: ' + l.flags.join(', ') : ''), text: why })),
+          h('td', { class: 'through-time', text: time.toFixed(3) }), h('td', { class: 'through-gap', text: signed(time - best, 3) }),
+          h('td', { class: 'through-lap', text: lapTime(l.time) + place(l) }),
+          h('td', { class: 'extra-col through-min', 'data-label': 'Min ', text: speed(m && m.min_speed_kmh) }), h('td', { class: 'extra-col through-exit', 'data-label': 'Exit ', text: speed(m && m.exit_speed_kmh) }),
+          h('td', { class: 'through-use' },
+            use(l, 'a', 'A', 'Use ' + l.name + ' as lap A', a, false), use(l, 'b', 'B', 'Use ' + l.name + ' as lap B', b, false),
+            use(l, '+', extra ? LETTERS[at + 2] : '+', 'Add ' + l.name + ' to the traces', extra, !extra && (a || b || full))));
+      })));
+    $('through-note').textContent = rows.some((x) => !x.l.selected) ? 'Unticked laps are here because they were clean through this stretch. Using one here doesn’t tick it. One that went wrong soon after may have been carrying too much speed.' : '';
+    if (focused) { const again = [...table.querySelectorAll('[data-use]')].find((e) => e.getAttribute('data-use') === focused); if (again) again.focus({ preventScroll: true }); }
+  }
+  /* on the Corners tab: an unticked clean lap that was quicker than every ticked one */
+  function renderQuicker() {
+    const box = $('corner-unticked');
+    /* laps are prepared only for what is on show */
+    const z = /^(seg:|range)/.test(view.zoom) ? view.zoom : 'turn:' + view.turn, st = tab === 'corners' ? stretchAt(z) : null;
+    const other = st && passes(st).find((x) => !x.l.selected);
+    const quicker = other && model.byTime.every((l) => { const time = passOf(l, st).time; return !Number.isFinite(time) || other.time < time - 0.0005; });
+    keepGo(box, () => box.replaceChildren(...(quicker ? [goButton('quicker', other.l.name, () => goTo('compare', z, view.range)), ', unticked, was quicker here: ' + other.time.toFixed(3) + ' s.'] : [])));
   }
 
   const COLORS = ['var(--s0)', 'var(--s1)', 'var(--c2)', 'var(--c3)', 'var(--c4)'];
   /* laps beyond A and B are dashed, so they can be told apart without colour; each keeps its letter while it stays */
   const DASH = [null, null, '8 3', '2 2', '9 3 2 3'], LETTERS = 'ABCDE';
   const slots = () => (prefs.extras && prefs.extras[prefs.group]) || [null, null, null];
-  function setSlots(list) { prefs.extras = Object.assign({}, prefs.extras, { [prefs.group]: list }); savePrefs(); drawTraces(); }
+  /* guests: whether one is being admitted. With any, who is in the model can change, so all of it is built again */
+  function setSlots(list, guests) {
+    prefs.extras = Object.assign({}, prefs.extras, { [prefs.group]: list });
+    savePrefs();
+    if (guests || model.guests.length) render(); else drawTraces();
+  }
   /* the laps on the traces as {l, k}: A, B, then whichever extras are on offer and not already A or B */
   function compared() {
     const out = [view.a, view.b].map((id, k) => ({ l: lapById(id), k }));
@@ -579,18 +1096,34 @@
     const list = slots().slice(), free = list.findIndex((x) => !x || !model.pool.some((l) => l.id === x));
     if (free >= 0 && id) { list[free] = id; setSlots(list); }
   }
+  const taken = (id) => !!id && model.pool.some((l) => l.id === id);
+  /* the quickest laps not on the traces, as many as there is room for: of the list of those quickest through the stretch
+   * zoomed to, while there is one, else of the ticked laps */
+  function quickestLeft() {
+    const list = slots(), on = new Set([view.a, view.b, ...list.filter(taken)]);
+    const from = through ? through.rows.map((x) => x.l) : model.byTime || [];
+    return from.filter((l) => !on.has(l.id)).slice(0, list.filter((id) => !taken(id)).length);
+  }
+  function addQuickest() {
+    const add = quickestLeft(), guests = add.some((l) => !l.selected);
+    add.forEach(admit);
+    setSlots(slots().map((id) => (taken(id) ? id : add.length ? add.shift().id : null)), guests);
+  }
   function renderExtras() {
-    const list = slots(), taken = new Set([view.a, view.b, ...list]);
-    const options = model.selected.map(lapOption).concat(model.partials.map((l) => [l.id, l.name + ' · ' + coverage(l), model.names.get(l.session.id) + ' · Incomplete laps', metres(l)])).filter((o) => !taken.has(o[0]));
-    const full = list.every((id) => id && model.pool.some((l) => l.id === id));
+    const list = slots(), onTraces = new Set([view.a, view.b, ...list]);
+    const options = model.pool.map((l) => (l.partial ? partialOption : lapOption)(l)).filter((o) => !onTraces.has(o[0]));
+    const full = list.every(taken);
     fillSelect($('add-lap'), [['', full ? 'Five laps shown' : 'Choose a lap…'], ...options], '');
     $('add-lap').disabled = full || !options.length;
-    $('quickest').disabled = !(model.byTime || []).length;
+    const add = quickestLeft().length;
+    $('quickest').textContent = 'Add ' + (add || 3) + ' quickest' + (through ? ' here' : '');
+    $('quickest').title = through ? 'Adds the quickest in the list below not already on the traces, up to three' : 'Adds the quickest ticked laps not already on the traces, up to three';
+    $('quickest').disabled = !add;
     const chips = list.map((id, j) => {
       const l = id && model.pool.find((x) => x.id === id);
       if (!l) return null;
       const k = j + 2, same = id === view.a ? ' (same as lap A)' : id === view.b ? ' (same as lap B)' : '';
-      return h('li', { class: 'chip' }, lineKey(k), h('b', { text: LETTERS[k] }), h('span', { text: l.name + same }),
+      return h('li', { class: 'chip' }, lineKey(k), h('b', { text: LETTERS[k] }), h('span', { text: l.name + (l.guest ? ' · unticked' : '') + same }),
         h('button', { type: 'button', 'data-slot': j, 'aria-label': 'Remove lap ' + LETTERS[k] + ', ' + l.name, text: '×', onclick: () => { const next = slots().slice(); next[j] = null; setSlots(next); $('add-lap').focus(); } }));
     }).filter(Boolean);
     $('lap-chips').replaceChildren(...chips);
@@ -854,18 +1387,27 @@
   }
 
   let hideCross = null, touched = false;
+  /* the list of the quickest through the stretch zoomed to */
+  let through = null;
+  /* whether a chart is out of date because it was hidden, and the width it was last drawn to */
+  let tracesDirty = false, fuelDirty = false, tracesWidth = 0, fuelWidth = 0;
   /* a held reading stays on screen as the page scrolls. One listener for good; each drawing of the traces says where its box goes */
   let placeHeld = null, dropHeld = null, heldFrame = 0;
   const follow = () => { if (!placeHeld) return; cancelAnimationFrame(heldFrame); heldFrame = requestAnimationFrame(() => { if (placeHeld) placeHeld(); }); };
   function drawTraces() {
     const el = $('traces');
     if (!model || !(model.result || model.bare)) return;
+    tracesDirty = $('panel-compare').hidden;
+    if (tracesDirty) return;
     const A0 = lapById(view.a), B0 = lapById(view.b);
+    const turnFocus = el.contains(document.activeElement) && document.activeElement.getAttribute('data-go');
     const sets = compared(), extra = sets.length > 2;
     /* extras first, so that A and B are drawn on top */
     const drawn = sets.slice(2).concat(sets.slice(0, 2));
     staleNote(sets.map((s) => [LETTERS[s.k], s.l]));
+    through = quickThrough();
     renderExtras();
+    renderThrough();
     const P = A0.prep, Q = B0.prep, d = P.D, L = model.L, r = model.result, corners = r ? r.turns : [];
     const [x0, x1] = zoomRange();
     let i0 = Math.max(0, Math.floor(x0)); const i1 = Math.min(d.length - 1, x1 >= L ? d.length - 1 : Math.floor(x1));
@@ -875,7 +1417,8 @@
     if (view.locked && (view.lockGroup !== prefs.group || view.at === null || view.at < i0 || view.at > i1)) view.locked = false;
     placeHeld = null;
 
-    const full = el.clientWidth || 320;
+    tracesWidth = el.clientWidth;
+    const full = tracesWidth || 320;
     const wide = full >= 760;
     const mapW = wide ? 250 : full, mapH = wide ? 250 : 170;
     const W = wide ? Math.floor(full - mapW - 12) : full;
@@ -995,20 +1538,26 @@
         + (showing('grip') && gs.some((g) => g && g.shown) ? ', grip used' : '') + (slipOn ? ', locks and slides' : '') + (showing('line') && offset ? ' and line offset' : '') + ' over distance for ' + listed(laps.map((l) => l.name)) + '. Arrow keys move the crosshair, L or Enter locks it, Escape lets go, plus and minus zoom, 0 resets.');
     svg.append('defs').append('clipPath').attr('id', 'clip').append('rect').attr('x', m.l).attr('y', 0).attr('width', W - m.l - m.r).attr('height', 2000);
 
-    /* corner labels, in as many rows as needed */
+    /* turn numbers, each a button that zooms to its corner, in as many rows as needed */
     const turns = corners.filter((u) => u.apexLap >= x0 && u.apexLap <= x1).sort((a, b) => a.apexLap - b.apexLap);
-    const short = turns.length > 8;
+    const short = turns.length > 8, ROW = 24;
     const ends = [];
     const placed = turns.map((u) => {
       const label = short ? u.label.replace(/^[TC](?=\d+$)/, '') : u.label;
-      const w = label.length * 7 + 5, c = Math.max(w / 2, Math.min(W - w / 2, x(u.apexLap)));
+      const w = Math.max(24, label.length * 7 + 10), c = Math.max(w / 2, Math.min(W - w / 2, x(u.apexLap)));
       let row = 0; while (ends[row] !== undefined && c - w / 2 < ends[row]) row++;
       ends[row] = c + w / 2;
-      return { label, c, row };
+      return { u, label, c, w, row };
     });
-    const head = Math.max(1, ends.length) * 13 + 4;
-    if (short) svg.append('text').attr('x', 0).attr('y', 11).text(model.profile ? 'Turn' : 'C');
-    for (const p of placed) svg.append('text').attr('x', p.c).attr('y', 11 + p.row * 13).attr('text-anchor', 'middle').text(p.label);
+    const head = ends.length ? ends.length * ROW + 2 : 6;
+    if (short) svg.append('text').attr('x', 0).attr('y', 16).text(model.profile ? 'Turn' : 'C');
+    for (const p of placed) {
+      const go = (ev) => { ev.preventDefault(); ev.stopPropagation(); selectCorner(p.u.name); };
+      const g = svg.append('g').attr('class', 'turn-go').attr('role', 'button').attr('tabindex', 0).attr('aria-label', 'Zoom to ' + p.u.label).attr('data-go', 'turn:' + p.u.name)
+        .on('click', go).on('keydown', (ev) => { if (ev.key === 'Enter' || ev.key === ' ') go(ev); });
+      g.append('rect').attr('x', p.c - p.w / 2).attr('y', p.row * ROW).attr('width', p.w).attr('height', ROW).attr('rx', 4);
+      g.append('text').attr('x', p.c).attr('y', p.row * ROW + 16).attr('text-anchor', 'middle').text(p.label);
+    }
 
     const pad = (e, f) => { if (e[0] === undefined) return [0, 1]; const p = (e[1] - e[0]) * f || 1; return [e[0] - p, e[1] + p]; };
     const vals = (p, key, scale) => idx.map((i) => p.grid[key][i] * scale);
@@ -1133,13 +1682,13 @@
         /* its own place is the top of the plot's column. It stays there while that is in the window, or the card starts below the
          * top; otherwise it is pinned, for as long as the card is, and a space of its size keeps everything else where it was */
         const th = node.offsetHeight;
-        if (box.top >= 0 && (box.top + th <= vh || card.top > 0)) return;
+        if (box.top >= stick && (box.top + th <= vh || card.top > stick)) return;
         spacer.style.height = th + 'px'; spacer.style.display = 'block';
         node.classList.add('pinned');
         node.style.left = box.left + 'px'; node.style.width = box.width + 'px';
         const least = parseFloat(getComputedStyle(node).top) || 0, last = card.bottom - th;
         if (last < least) node.style.top = last + 'px';
-        if (card.bottom <= 0 || card.top >= vh) node.style.visibility = 'hidden';
+        if (card.bottom <= stick || card.top >= vh) node.style.visibility = 'hidden';
         return;
       }
       node.classList.toggle('held', view.locked);
@@ -1151,8 +1700,8 @@
       let y = tipY - th - 24;
       if (y < 0) y = tipY + 28;
       const from = view.locked ? card.top : box.top, to = view.locked ? card.bottom : box.top + H;
-      const low = Math.max(0, from, view.locked ? -Infinity : box.top) - box.top, high = Math.min(vh, to) - box.top - th;
-      if (view.locked && (card.bottom <= 0 || card.top >= vh || high < low)) node.style.visibility = 'hidden';
+      const low = Math.max(stick, from, view.locked ? -Infinity : box.top) - box.top, high = Math.min(vh, to) - box.top - th;
+      if (view.locked && (card.bottom <= stick || card.top >= vh || high < low)) node.style.visibility = 'hidden';
       y = Math.max(low, Math.min(Math.max(low, high), y));
       if (view.locked && y + th > H) left = W - w;
       tip.style('left', left + 'px').style('top', y + 'px');
@@ -1254,7 +1803,8 @@
         dragged = Math.abs(px - a) > 6;
         if (dragged) zoomTo(x.invert(Math.max(m.l, Math.min(a, px))), x.invert(Math.min(W - m.r, Math.max(a, px))));
       })
-      .on('dblclick', () => { if (view.zoom !== 'all') setZoom('all'); })
+      /* not the second click of a pair whose first went to a turn number, which drew this plot anew */
+      .on('dblclick', (ev) => { if (!inTerm(ev) && (touched || found) && view.zoom !== 'all') setZoom('all'); })
       .on('pointerleave', (ev) => { if (ev.pointerType === 'mouse' && drag === null) leave(); })
       .on('pointercancel', (ev) => {
         drag = null; brush.style('display', 'none');
@@ -1288,6 +1838,7 @@
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
     placeHeld = () => { if (view.locked && current !== null && tip.node().isConnected) place(); };
     placeHeld();
+    if (turnFocus) { const again = [...el.querySelectorAll('[data-go]')].find((e) => e.getAttribute('data-go') === turnFocus); if (again) again.focus({ preventScroll: true }); }
   }
 
   /* a lane per lap, a row per kind in it: a bar over the distance of each event, never too thin to see. Returns where it ends */
@@ -1420,24 +1971,26 @@
     const used = model.list.filter((s) => model.selected.some((l) => l.session === s));
     const cols = used.flatMap((s) => model.selected.filter((l) => l.session === s));
     const top = h('tr', null, h('th', { rowspan: 2, text: 'Segment', scope: 'col' }),
-      ...used.map((s) => h('th', { colspan: cols.filter((l) => l.session === s).length, scope: 'colgroup', class: 'group-head' }, h('span', { text: (s.type || 'Session') + ', ' + model.names.get(s.id) }))),
-      h('th', { rowspan: 2, text: 'Reference time (s)' }), h('th', { rowspan: 2, text: 'Best lap' }), h('th', { rowspan: 2, text: 'Available gain (s)' }));
+      h('th', { rowspan: 2, text: 'Available gain (s)' }), h('th', { rowspan: 2, text: 'Best lap' }), h('th', { rowspan: 2, text: 'Reference time (s)' }),
+      ...used.map((s) => h('th', { colspan: cols.filter((l) => l.session === s).length, scope: 'colgroup', class: 'group-head' }, h('span', { text: (s.type || 'Session') + ', ' + model.names.get(s.id) }))));
     const second = h('tr', null, ...cols.map((l) => h('th', { text: l.short, title: l.name })));
     let starred = false;
+    const most = Math.max(...r.bests.map((x) => x.gain));
     const rows = r.segments.map((s, i) => {
       const best = model.selected.find((l) => l.id === r.bests[i].id);
       const dirty = best.incidents.some((x) => x.d >= s.start && x.d < s.end);
       starred = starred || dirty;
-      return h('tr', null, h('th', { scope: 'row', text: s.shown, title: Math.round(s.start) + '–' + Math.round(s.end) + ' m' }),
+      return h('tr', null, h('th', { scope: 'row', title: Math.round(s.start) + '–' + Math.round(s.end) + ' m' }, goButton('seg:' + i, s.shown, () => goTo('compare', 'seg:' + i))),
+        h('td', { class: most >= 0.005 && r.bests[i].gain === most ? 'most' : null, text: num(r.bests[i].gain, 2) }),
+        h('td', { text: best.name + (dirty ? ' *' : '') }), h('td', { text: num(r.perLap[r.refId].segments[i].time, 3) }),
         ...cols.map((l) => {
           const v = r.perLap[l.id].segments[i].delta;
           const td = h('td', { text: signed(v, 2) });
           if (Math.abs(v) >= 0.005) td.style.backgroundColor = tint(v);
           return td;
-        }),
-        h('td', { text: num(r.perLap[r.refId].segments[i].time, 3) }), h('td', { text: best.name + (dirty ? ' *' : '') }), h('td', { text: num(r.bests[i].gain, 2) }));
+        }));
     });
-    table.replaceChildren(h('thead', null, top, second), h('tbody', null, ...rows));
+    keepGo(table, () => table.replaceChildren(h('thead', null, top, second), h('tbody', null, ...rows)));
     let note = 'Lap columns are seconds against the reference lap, ' + model.ref.name + '. Negative (tinted as good) is faster, positive is slower.';
     if (starred) note += ' * that lap had an incident inside this segment.';
     if (conditionsDiffer()) note += ' The compared sessions ran in clearly different track temperature or wind, so small gaps between them may not be driving.';
@@ -1480,10 +2033,24 @@
   }
 
   const cornerTime = (l, t) => metricsOf(l).times[t.name];
+  /* one figure of a section, — for what only a corner has */
+  function figure(m, [key, , sp, dp]) {
+    const v = m && m[key] !== undefined ? m[key] : null;
+    return num(v === null ? null : v * (sp ? speedFactor() : 1), dp === undefined ? 1 : dp);
+  }
 
   /* the two laps of the traces side by side: every segment and corner, with the zoomed part highlighted */
   function renderPair() {
-    const r = model.result, a = lapById(view.a), b = lapById(view.b);
+    const r = model.result, a = lapById(view.a), b = lapById(view.b), sec = section();
+    const figures = sec && [a, b].map((l) => sectionOf(l, sec));
+    /* with incomplete laps only there is nothing else to set side by side */
+    const both = !!(figures && figures[0] && figures[1]);
+    $('pair-title').textContent = (r ? 'Segment times' : 'Section time') + ', lap A against lap B';
+    if (!r) {
+      $('pair-segments-wrap').hidden = !both;
+      $('pair-corners-wrap').hidden = true;
+      if (!both) return;
+    }
     const [x0, x1] = zoomRange(), [kind, key] = view.zoom.split(':'), zoomed = view.zoom !== 'all';
     const zoomTurn = kind === 'turn' ? r.turns.find((t) => t.name === key) : null;
     const segOn = (s, i) => zoomed && (kind === 'seg' ? i === +key : zoomTurn ? zoomTurn.apexLap >= s.start && zoomTurn.apexLap < s.end : s.start < x1 && s.end > x0);
@@ -1496,24 +2063,36 @@
       return td;
     };
     /* null where an incomplete lap didn't cover the ground; it has no whole-lap time either */
-    const both = new Map([a, b].map((l) => [l, metricsOf(l).segments]));
-    const time = (l, i) => (both.get(l)[i] ? both.get(l)[i].time : null);
+    const segments = r ? r.segments : [], parts = new Map([a, b].map((l) => [l, r ? metricsOf(l).segments : []]));
+    const time = (l, i) => (parts.get(l)[i] ? parts.get(l)[i].time : null);
     const total = (l) => (l.partial ? null : r.segments.reduce((sum, s, i) => sum + time(l, i), 0));
     const minus = (q, p) => (q === null || p === null ? null : q - p);
-    $('pair-segments').replaceChildren(
+    const own = (j) => (figures[j] ? figures[j].time : null);
+    const sectionRow = (...cells) => h('tr', { class: 'sf-ref section-row' }, h('th', { scope: 'row', text: 'Section', title: stretch(sec) }), ...cells);
+    keepGo($('pair-segments'), () => $('pair-segments').replaceChildren(
       h('thead', null, h('tr', null, h('th', { text: 'Segment', scope: 'col' }), lapHead(a, 0, 'A: ' + a.name + ' (s)'), lapHead(b, 1, 'B: ' + b.name + ' (s)'), headCell('gap', 'B − A (s)'))),
-      h('tbody', null, ...r.segments.map((s, i) => h('tr', { class: segOn(s, i) ? 'sf-ref' : null }, h('th', { scope: 'row', text: s.shown }),
-        h('td', { text: num(time(a, i), 3) }), h('td', { text: num(time(b, i), 3) }), gap(minus(time(b, i), time(a, i))))),
-      h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Whole lap' }), h('td', { text: num(total(a), 3) }), h('td', { text: num(total(b), 3) }), gap(minus(total(b), total(a))))));
+      h('tbody', null, sec && sectionRow(h('td', { text: num(own(0), 3) }), h('td', { text: num(own(1), 3) }), gap(minus(own(1), own(0)))),
+        ...segments.map((s, i) => h('tr', { class: segOn(s, i) ? 'sf-ref' : null }, h('th', { scope: 'row' }, goButton('seg:' + i, s.shown, () => toTraces('seg:' + i))),
+          h('td', { text: num(time(a, i), 3) }), h('td', { text: num(time(b, i), 3) }), gap(minus(time(b, i), time(a, i))))),
+        r && h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Whole lap' }), h('td', { text: num(total(a), 3) }), h('td', { text: num(total(b), 3) }), gap(minus(total(b), total(a)))))));
+    if (!r) return;
 
     $('pair-corners-wrap').hidden = !r.turns.length;
-    $('pair-corners').replaceChildren(
+    /* the two laps of one figure */
+    const two = (key, first, second) => [h('td', { class: classes('pair-a', pairClass(key)), text: first }), h('td', { class: pairClass(key), text: second })];
+    keepGo($('pair-corners'), () => $('pair-corners').replaceChildren(
       h('thead', null,
-        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), headCell('corner-time', 'Corner time (s)', { colspan: 3, scope: 'colgroup', class: 'pair-a' }), ...CORNER_COLS.map((c) => headCell(CORNER_DEFS[c[0]], cornerHead(c), { colspan: 2, scope: 'colgroup', class: 'pair-a' }))),
-        h('tr', null, lapHead(a, 0, 'A'), lapHead(b, 1, 'B'), h('th', { scope: 'col', text: 'B − A' }), ...CORNER_COLS.flatMap(() => [lapHead(a, 0, 'A'), lapHead(b, 1, 'B')]))),
-      h('tbody', null, ...r.turns.map((t) => h('tr', { class: turnOn(t) ? 'sf-ref' : null }, h('th', { scope: 'row', text: t.label }),
+        h('tr', null, h('th', { rowspan: 2, text: model.profile ? 'Turn' : 'Detected corner', scope: 'col' }), headCell('corner-time', 'Corner time (s)', { colspan: 3, scope: 'colgroup', class: 'pair-a' }),
+          ...CORNER_COLS.map((c) => headCell(CORNER_DEFS[c[0]], cornerHead(c), { colspan: 2, scope: 'colgroup', class: classes('pair-a', pairClass(c[0])) }))),
+        h('tr', null, lapHead(a, 0, 'A'), lapHead(b, 1, 'B'), h('th', { scope: 'col', text: 'B − A' }), ...CORNER_COLS.flatMap((c) => [lapHead(a, 0, 'A'), lapHead(b, 1, 'B')].map((th) => {
+          if (pairClass(c[0])) th.className = pairClass(c[0]);
+          return th;
+        })))),
+      h('tbody', null, sec && sectionRow(h('td', { class: 'pair-a', text: num(own(0), 3) }), h('td', { text: num(own(1), 3) }), gap(minus(own(1), own(0))),
+        ...CORNER_COLS.flatMap((c) => two(c[0], figure(figures[0], c), figure(figures[1], c)))),
+      ...r.turns.map((t) => h('tr', { class: turnOn(t) ? 'sf-ref' : null }, h('th', { scope: 'row' }, goButton('turn:' + t.name, t.label, () => toTraces('turn:' + t.name))),
         h('td', { class: 'pair-a', text: num(cornerTime(a, t), 3) }), h('td', { text: num(cornerTime(b, t), 3) }), gap(minus(cornerTime(b, t), cornerTime(a, t))),
-        ...CORNER_COLS.flatMap((c) => [h('td', { class: 'pair-a', text: cornerCell(a, t, c) }), h('td', { text: cornerCell(b, t, c) })])))));
+        ...CORNER_COLS.flatMap((c) => two(c[0], cornerCell(a, t, c), cornerCell(b, t, c))))))));
   }
 
   /* one sentence on where lap A or B leaves most grip unused against the quickest through this corner, if it is much */
@@ -1525,7 +2104,7 @@
     if (!best) return '';
     let worst = null;
     for (const l of new Set([lapById(view.a), lapById(view.b)])) {
-      const mine = l.id !== quickest.id && cornerTime(l, t) !== null && info(l), s = mine && A.gripShortfall(t, best, mine);
+      const mine = !l.guest && l.id !== quickest.id && cornerTime(l, t) !== null && info(l), s = mine && A.gripShortfall(t, best, mine);
       if (s && (!worst || s.best - s.lap > worst.s.best - worst.s.lap)) worst = { l, s };
     }
     if (!worst) return '';
@@ -1534,36 +2113,68 @@
       + Math.round(s.lap) + '% of the limit against ' + Math.round(s.best) + '%.';
   }
 
+  /* the first five rows as sorted, and laps A, B and the reference wherever they come; the rest on request */
+  function fewRows(order) {
+    const keep = new Set([...order.slice(0, 5), lapById(view.a), lapById(view.b), model.ref]);
+    const few = order.filter((l) => keep.has(l));
+    $('corner-rows').hidden = few.length === order.length;
+    $('corner-rows').textContent = prefs.allRows ? 'Show fewer' : 'Show all ' + order.length + ' laps';
+    return prefs.allRows ? order : few;
+  }
+  /* which columns a narrow screen leaves out until asked */
+  const MAIN_COLS = ['brake_onset_m', 'min_speed_kmh', 'exit_speed_kmh'];
+  const colClass = (key) => (MAIN_COLS.includes(key) ? null : 'extra-col');
+  /* two laps side by side take two columns each: the brake point only where it fits */
+  const pairClass = (key) => (key === 'brake_onset_m' ? 'fits-col' : colClass(key));
+  const classes = (...names) => names.filter(Boolean).join(' ') || null;
+  function showColumns() {
+    $('loaded').classList.toggle('all-cols', !!prefs.moreCols);
+    for (const b of document.querySelectorAll('.more-cols')) b.textContent = prefs.moreCols ? 'Fewer columns' : 'More columns';
+  }
+
   function renderCorners() {
     const r = model.result;
-    const word = model.profile ? 'Turn' : 'Detected corner';
-    $('turn-label').textContent = word;
-    fillSelect($('turn'), r.turns.map((t) => [t.name, t.label, t.bw ? (model.profile ? 'Braked' : 'Braked on the reference lap') : 'Not braked']), view.turn);
+    const word = model.profile ? 'Turn' : 'Detected corner', picked = section();
+    /* while zoomed to a segment or a section it takes the place of the selected corner, which is kept for afterwards */
+    const seg = view.zoom.startsWith('seg:') ? r.segments[+view.zoom.slice(4)] : null, sec = picked || (seg && [seg.start, seg.end]) || null;
+    $('turn-label').textContent = word + (picked ? ', segment or section' : ' or segment');
+    $('corners-title').textContent = seg ? 'Segment ' + seg.shown : picked ? 'Picked section' : 'Corner by corner';
+    const choices = r.turns.map((t) => [t.name, t.label, 'Corners']).concat(r.segments.map((s, i) => ['seg:' + i, s.shown, 'Segments']));
+    if (picked) choices.push(['section', 'Section ' + stretch(picked), 'Picked on the traces']);
+    fillSelect($('turn'), choices, picked ? 'section' : seg ? view.zoom : view.turn);
     $('corners-detected').hidden = model.profile;
-    const t = r.turns.find((x) => x.name === view.turn);
-    $('nocorners').hidden = !!t;
+    const t = sec ? null : r.turns.find((x) => x.name === view.turn);
+    $('nocorners').hidden = !!t || !!sec;
+    $('turn-show').hidden = !t && !sec;
+    $('rename-corners').hidden = !!sec;
     const table = $('corners-table');
-    renderSlips(t);
-    renderDownshifts(t);
-    $('corner-sort').hidden = !t;
+    renderSlips(t, sec, seg);
+    renderDownshifts(t, sec, seg);
+    renderQuicker();
+    $('corner-sort').hidden = !t && !sec;
     $('corner-best').textContent = '';
+    $('corner-typical').textContent = '';
     $('corner-grip').textContent = '';
-    if (!t) { table.replaceChildren(); return; }
+    $('corner-tools').hidden = !t && !sec;
+    if (!t && !sec) { table.replaceChildren(); return; }
     const byCorner = prefs.cornerSort !== 'lap';
     $('sort-corner').checked = byCorner; $('sort-lap').checked = !byCorner;
+    $('sort-corner-text').textContent = seg ? 'Segment time' : sec ? 'Section time' : 'Corner time';
+    if (sec) return renderSectionTable(sec, byCorner, seg);
     /* quickest first through the corner; laps without a time go last, and equal times keep lap-time order */
     const ranked = model.byTime.filter((l) => cornerTime(l, t) !== null).sort((a, b) => cornerTime(a, t) - cornerTime(b, t));
     const best = ranked.length ? cornerTime(ranked[0], t) : null;
     const order = byCorner ? ranked.concat(model.byTime.filter((l) => cornerTime(l, t) === null)) : model.byTime;
     if (ranked.length) $('corner-best').textContent = 'Quickest through ' + t.label + ': ' + ranked[0].name + ', ' + best.toFixed(3) + ' s'
       + (ranked.length > 1 ? ', ' + (cornerTime(ranked[1], t) - best).toFixed(3) + ' s ahead of the next.' : '.');
-    const head = h('tr', null, headCell(null, 'Lap'), headCell('corner-time', 'Corner time (s)'), headCell(null, 'Gap to best (s)'), headCell(null, 'Lap time (s)'), ...CORNER_COLS.map((c) => headCell(CORNER_DEFS[c[0]], cornerHead(c))));
-    const rows = order.map((l) => {
+    const head = h('tr', null, headCell(null, 'Lap'), headCell('corner-time', 'Corner time (s)'), headCell(null, 'Gap to best (s)', { class: 'extra-col' }), headCell(null, 'Lap time (s)', { class: 'extra-col' }),
+      ...CORNER_COLS.map((c) => headCell(CORNER_DEFS[c[0]], cornerHead(c), { class: colClass(c[0]) })));
+    const rows = fewRows(order).map((l) => {
       const v = cornerTime(l, t), fastest = v !== null && v - best < 0.0005;
       return h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
         h('td', { class: fastest ? 'quickest' : null }, num(v, 3), fastest ? h('span', { class: 'best-mark', text: 'best' }) : null),
-        h('td', { text: v === null ? '—' : signed(v - best, 3) }), h('td', { text: l.time.toFixed(3) }),
-        ...CORNER_COLS.map((c) => h('td', { text: cornerCell(l, t, c) })));
+        h('td', { class: 'extra-col', text: v === null ? '—' : signed(v - best, 3) }), h('td', { class: 'extra-col', text: l.time.toFixed(3) }),
+        ...CORNER_COLS.map((c) => h('td', { class: colClass(c[0]), text: cornerCell(l, t, c) })));
     });
     table.replaceChildren(h('thead', null, head), h('tbody', null, ...rows));
     $('corner-grip').textContent = shortfall(t, ranked[0]);
@@ -1574,10 +2185,40 @@
     renameRows($('rename-corners-body'), r.turns.map((u) => ({ at: u.apexLap, auto: u.name, shown: u.label, hint: 'apex ' + u.apexLap + ' m' })), 'corners');
   }
 
+  /* the ticked laps through the section: the same things as for a corner */
+  const SECTION_COLS = [['brake_onset_m', 'Brake point (m)'], ['peak_brake_pct', 'Peak brake (%)'], ['brake_release_m', 'Brake release (m)'], ['entry_speed_kmh', 'Entry speed', true],
+    ['min_speed_kmh', 'Min speed', true], ['exit_speed_kmh', 'Exit speed', true], ['throttle_pickup_m', 'Throttle pickup (m)'], ['full_throttle_m', 'Full throttle (m)'],
+    ['braking_s', 'Braking (s)', false, 2], ['coasting_s', 'Coasting (s)', false, 2], ['grip', 'Grip used (%)', false, 0], ['peak_lat_g', 'Peak lateral g', false, 2]];
+  function renderSectionTable(sec, byTime, seg) {
+    const word = seg ? 'segment' : 'section', Word = seg ? 'Segment' : 'Section';
+    const r = model.result, laps = model.byTime, of = new Map(laps.map((l) => [l, sectionOf(l, sec)]));
+    const time = (l) => of.get(l).time;
+    const ranked = laps.slice().sort((a, b) => time(a) - time(b)), best = time(ranked[0]);
+    $('corner-best').textContent = 'Quickest through this ' + word + ': ' + ranked[0].name + ', ' + best.toFixed(3) + ' s'
+      + (ranked.length > 1 ? ', ' + (time(ranked[1]) - best).toFixed(3) + ' s ahead of the next.' : '.');
+    const times = laps.map(time);
+    if (times.length >= 3) $('corner-typical').textContent = 'Typical ' + A.median(times).toFixed(2) + ' s, spread ' + A.sampleSd(times).toFixed(2) + ' s over ' + times.length + ' laps.';
+    /* no definitions on entry and exit speed: theirs are a corner's */
+    const defs = { brake_onset_m: 'brake-point', brake_release_m: 'release', throttle_pickup_m: 'pickup', full_throttle_m: 'full', grip: 'grip-used', peak_lat_g: 'peak' };
+    const head = h('tr', null, headCell(null, 'Lap'), headCell(seg ? null : 'section', Word + ' time (s)'), headCell(null, 'Gap to best (s)', { class: 'extra-col' }), headCell(null, 'Lap time (s)', { class: 'extra-col' }),
+      ...SECTION_COLS.map((c) => headCell(defs[c[0]] || null, cornerHead(c), { class: colClass(c[0]) })));
+    const rows = fewRows(byTime ? ranked : laps).map((l) => {
+      const v = time(l), fastest = v - best < 0.0005;
+      return h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
+        h('td', { class: fastest ? 'quickest' : null }, num(v, 3), fastest ? h('span', { class: 'best-mark', text: 'best' }) : null),
+        h('td', { class: 'extra-col', text: signed(v - best, 3) }), h('td', { class: 'extra-col', text: l.time.toFixed(3) }),
+        ...SECTION_COLS.map((c) => h('td', { class: colClass(c[0]), text: figure(of.get(l), c) })));
+    });
+    $('corners-table').replaceChildren(h('thead', null, head), h('tbody', null, ...rows));
+    $('corners-note').textContent = 'Rows are sorted by ' + (byTime ? word + ' time' : 'lap time') + '; the reference lap, ' + model.ref.name + ', is highlighted. The ' + word + ' runs from '
+      + Math.round(sec[0]) + ' m to ' + Math.round(sec[1]) + ' m; entry speed is at its start, exit speed at its end. Brake point, peak brake and release are those of the heaviest braking that starts in the ' + word + ', '
+      + 'by pressure over time; release is blank if it comes after the end. Throttle pickup and full throttle are looked for after that braking, or after the slowest point. Distances are from the start/finish line. — means the event didn’t occur or couldn’t be detected.';
+  }
+
   /* ---------- locks and slides by corner, on every complete lap: many a lap with a lock isn't ticked ---------- */
-  function renderSlips(t) {
-    $('slips').hidden = !t;
-    if (!t) return;
+  function renderSlips(t, sec, seg) {
+    $('slips').hidden = !t && !sec;
+    if (!t && !sec) return;
     const r = model.result, L = model.L;
     const laps = model.laps.slice().sort((a, b) => model.list.indexOf(a.session) - model.list.indexOf(b.session) || a.lap.num - b.lap.num)
       .map((l) => ({ l, events: slipsOf(l.lap), unsure: noUnder(l) }));
@@ -1604,43 +2245,58 @@
 
     const head = (first) => h('thead', null, h('tr', null, h('th', { scope: 'col', text: first }), ...A.SLIP_KINDS.map((k) => h('th', { scope: 'col' }, slipKey(k, SLIPS[k][2])))));
     const focused = document.activeElement && document.activeElement.getAttribute('data-slip-turn');
-    $('slip-over-scroll').hidden = !any;
-    $('slip-over').replaceChildren(head(model.profile ? 'Turn' : 'Corner'), h('tbody', null, ...r.turns.map((u, i) => over[i] && h('tr', { class: u === t ? 'sf-ref' : null },
-      h('th', { scope: 'row' }, h('button', { type: 'button', class: 'slip-turn', 'data-slip-turn': u.name, 'aria-current': u === t ? 'true' : null, text: u.label, onclick: () => { view.turn = u.name; view.pickedTurn = true; renderCorners(); } })),
-      ...A.SLIP_KINDS.map((k) => {
-        const c = over[i][k], of = k === 'understeer' ? judged : have.length;
-        if (!c) return h('td', { text: of ? '—' : 'unknown' });
-        return h('td', null, c.laps + ' of ' + of, h('span', { class: 'muted small slip-sub', text: (c.wheel ? c.wheel + ', ' : '') + secs(c.seconds) }));
-      }))).filter(Boolean)));
+    /* each lap's events in the section, added up as a corner's are; and over the laps */
+    const here = sec && new Map(have.map((x) => [x.l, A.sectionSlips(x.events, sec[0], sec[1])]));
+    const picked = sec && A.slipOverview([...here.values()].map((c) => [c]), [null])[0];
+    const cells = (o) => A.SLIP_KINDS.map((k) => {
+      const c = o[k], of = k === 'understeer' ? judged : have.length;
+      if (!c) return h('td', { text: of ? '—' : 'unknown' });
+      return h('td', null, c.laps + ' of ' + of, h('span', { class: 'muted small slip-sub', text: (c.wheel ? c.wheel + ', ' : '') + secs(c.seconds) }));
+    });
+    $('slip-over-scroll').hidden = !any && !picked;
+    $('slip-over').replaceChildren(head(model.profile ? 'Turn' : 'Corner'), h('tbody', null,
+      sec && h('tr', { class: 'sf-ref section-row' }, h('th', { scope: 'row', text: seg ? 'Segment' : 'Section', title: stretch(sec) }), ...cells(picked || {})),
+      ...r.turns.map((u, i) => over[i] && h('tr', { class: u === t ? 'sf-ref' : null },
+        h('th', { scope: 'row' }, h('button', { type: 'button', class: 'slip-turn', 'data-slip-turn': u.name, 'aria-current': u === t ? 'true' : null, text: u.label, onclick: () => selectCorner(u.name) })),
+        ...cells(over[i]))).filter(Boolean)));
     if (focused) { const again = [...$('slip-over').querySelectorAll('button')].find((e) => e.getAttribute('data-slip-turn') === focused); if (again) again.focus({ preventScroll: true }); }
 
     const turn = r.turns.indexOf(t);
-    $('slip-title').textContent = t.label + ', lap by lap';
-    $('slip-title').hidden = $('slip-laps-scroll').hidden = !have.length;
-    $('slip-laps').replaceChildren(head('Lap'), h('tbody', null, ...laps.map(({ l, corners, unsure }) => h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
-      ...(!corners ? [h('td', { colspan: A.SLIP_KINDS.length, class: 'slip-none', text: stale(l.session) ? 'Import again' : 'No wheel speed data' })] : A.SLIP_KINDS.map((k) => {
-        const c = (corners[turn] || {})[k];
+    /* a lap's events at this corner, or in the section; null where it has no wheel speeds */
+    const at = (x) => (x.corners ? (sec ? here.get(x.l) : x.corners[turn]) || {} : null);
+    const hit = (x) => !!at(x) && A.SLIP_KINDS.some((k) => at(x)[k]);
+    /* the laps with something to say: an event, or something not known */
+    const shown = laps.filter((x) => hit(x) || !x.corners || x.unsure), withAny = laps.filter(hit).length, clear = laps.length - shown.length;
+    $('slip-title').textContent = (seg ? seg.shown : sec ? 'Section ' + stretch(sec) : t.label) + ', lap by lap · ' + withAny + ' of ' + count(laps.length) + ' with any';
+    $('slip-details').hidden = !withAny;
+    $('slip-none').textContent = clear ? count(clear) + ' had none.' : '';
+    $('slip-none').hidden = !clear;
+    $('slip-laps').replaceChildren(head('Lap'), h('tbody', null, ...shown.map((x) => [x, at(x)]).map(([{ l, unsure }, events]) => h('tr', { class: l.id === r.refId ? 'sf-ref' : null }, h('th', { scope: 'row', text: l.name }),
+      ...(!events ? [h('td', { colspan: A.SLIP_KINDS.length, class: 'slip-none', text: stale(l.session) ? 'Import again' : 'No wheel speed data' })] : A.SLIP_KINDS.map((k) => {
+        const c = events[k];
         if (k === 'understeer') return h('td', { title: unsure ? 'Unknown: ' + unsure : null, text: unsure ? 'unknown' : !c ? '—' : secs(c.seconds) + ' +' + Math.round((c.worst - 1) * 100) + '%' });
         return h('td', { text: !c ? '—' : secs(c.seconds) + (c.wheel ? ' ' + c.wheel : (c.worst >= 90 ? ', spun ' : ', ') + Math.round(c.worst) + '°') });
       }))))));
   }
 
   /* ---------- downshifts into one corner, on every lap of the track and car ---------- */
-  function renderDownshifts(t) {
+  function renderDownshifts(t, sec, seg) {
     const table = $('shift-table');
-    $('shifts').hidden = !t;
+    $('shifts').hidden = !t && !sec;
     table.replaceChildren();
-    if (!t) return;
+    if (!t && !sec) return;
     const r = model.result, L = model.L, turn = r.turns.indexOf(t), top = corneringLimit();
-    $('shift-title').replaceChildren(term('downshift', 'Downshifts'), ', ' + t.label);
+    $('shift-title').replaceChildren(term('downshift', 'Downshifts'), ', ' + (seg ? 'segment ' + seg.shown : sec ? 'section ' + stretch(sec) : t.label));
     $('all-shifts').checked = prefs.allShifts;
-    const exit = ((t.exit % L) + L) % L;
+    const exit = sec ? sec[1] : ((t.exit % L) + L) % L;
+    const where = seg ? 'in this segment' : sec ? 'in this section' : 'before this corner';
     const all = model.laps.concat(model.partials);
     const order = (a, b) => model.list.indexOf(a.session) - model.list.indexOf(b.session) || a.lap.num - b.lap.num || (a.lap.from || 0) - (b.lap.from || 0);
-    /* an incomplete lap belongs here if it shifted here or drove the whole corner */
-    const from = Math.min(t.win[0], t.bw ? t.bw[0] : t.win[0]), to = Math.max(t.exit, t.win[1]);
+    /* an incomplete lap belongs here if it shifted here or drove the whole corner, or section */
+    const [from, to] = sec || [Math.min(t.win[0], t.bw ? t.bw[0] : t.win[0]), Math.max(t.exit, t.win[1])];
+    const here = (v) => (sec ? v.m >= sec[0] && v.m < sec[1] : A.cornerAfter(v.m, r.turns, L) === turn);
     const geared = all.filter((l) => l.lap.s.gear);
-    const listed = geared.sort(order).map((l) => ({ l, shifts: shiftsOf(l.lap).filter((v) => A.cornerAfter(v.m, r.turns, L) === turn) }))
+    const listed = geared.sort(order).map((l) => ({ l, shifts: shiftsOf(l.lap).filter(here) }))
       .filter(({ l, shifts }) => !l.partial || shifts.length || (l.lap.from <= Math.max(0, from) && l.lap.to >= Math.min(L, to)));
     const flagged = (v) => A.classifyShift(v, top) === 'turning-braking';
     /* a lap without g readings can't be checked, so it is never counted as clean */
@@ -1650,7 +2306,7 @@
     const old = unread.filter((x) => stale(x.l.session)).length, never = unread.length - old, laps = (n) => n + ' lap' + (n === 1 ? '' : 's');
     const note = $('shift-note'), summary = $('shift-summary');
     const any = listed.some((x) => x.shifts.length);
-    $('shift-scroll').hidden = !any;
+    $('shift-details').hidden = !any;
     const without = all.length - geared.length;
     note.textContent = !geared.length ? '' : (without ? without + (without === 1 ? ' lap without gear data is' : ' laps without gear data are') + ' left out. ' : '')
       + (any ? 'Every lap of this track and car, ticked or not, with ' + (prefs.allShifts ? 'all its downshifts' : 'its first flagged downshift, or its last if none is flagged') + '.'
@@ -1661,8 +2317,8 @@
     if (never) rest.push('This recording has no G-force data' + (never < listed.length ? ', so ' + laps(never) + (never === 1 ? ' isn’t' : ' aren’t') + ' checked.' : '.'));
     if (!checked.length && !unread.length) rest.push('Turning can’t be checked without a complete lap with G-force data.');
     const count = checked.length ? [risky.length + ' of ' + checked.length + (checked.length < listed.length ? ' lap' + (checked.length === 1 ? '' : 's') + ' with G-force data' : ' listed lap' + (checked.length === 1 ? '' : 's'))
-      + ' downshifted while turning and braking before this corner.'] : [];
-    summary.textContent = !geared.length ? 'These recordings have no gear data.' : !any ? 'No lap downshifts before this corner.' : count.concat(rest).join(' ');
+      + ' downshifted while turning and braking ' + where + '.'] : [];
+    summary.textContent = !geared.length ? 'These recordings have no gear data.' : !any ? 'No lap downshifts ' + where + '.' + (note.textContent ? ' ' + note.textContent : '') : count.concat(rest).join(' ');
     if (!any) return;
 
     /* did the lap record an incident between the shift and 150 m past the exit, which may be on the next lap */
@@ -1671,7 +2327,10 @@
       const next = end > L && all.find((x) => x.session === l.session && x.lap.num === l.lap.num + 1);
       return l.incidents.some((x) => x.d >= v.m && x.d <= end) || !!(next && next.incidents.some((x) => x.d <= end - L));
     };
-    const kv = speedFactor(), heads = ['Lap', 'Shift', 'Point (m)', 'Board (m)', 'Speed (' + speedUnit() + ')', 'Steering (°)', 'Cornering (g)', 'Brake (%)', 'While turning', 'Incident', 'Flags'];
+    /* a board counts down to one corner's turn-in, so a section has none */
+    const board = (x) => (sec ? [] : [x]);
+    const kv = speedFactor(), heads = ['Lap', 'Shift', 'Point (m)', ...board('Board (m)'), 'Speed (' + speedUnit() + ')', 'Steering (°)', 'Cornering (g)', 'Brake (%)', 'While turning', 'Incident', 'Flags'];
+    const hidden = (i) => (/^(Board|Steering|Cornering|Brake|Incident)/.test(heads[i]) ? 'extra-col' : null);
     const body = [];
     let session = null;
     for (const { l, shifts } of listed) {
@@ -1683,20 +2342,23 @@
       const flags = [...(l.partial ? ['incomplete'] : l.flags), ...(!l.partial && !l.selected ? ['unticked'] : [])];
       rows.forEach((v, i) => {
         const kind = v && A.classifyShift(v, top);
-        const cells = !v ? Array.from({ length: 9 }, () => h('td', { text: '—' })) : [
-          v.from + '→' + v.to, num(v.m, 0), num(A.brakeBoard(t, { brake_onset_m: v.m }, L), 0), num(v.speed * kv, 0), num(v.steer === null ? null : Math.round(v.steer) || 0, 0), num(v.g, 2), num(v.brake, 0),
+        const cells = !v ? Array.from({ length: heads.length - 2 }, () => h('td', { text: '—' })) : [
+          v.from + '→' + v.to, num(v.m, 0), ...board(sec ? null : num(A.brakeBoard(t, { brake_onset_m: v.m }, L), 0)), num(v.speed * kv, 0), num(v.steer === null ? null : Math.round(v.steer) || 0, 0), num(v.g, 2), num(v.brake, 0),
           kind === 'turning-braking' ? 'Turning + braking' : kind === 'turning' ? 'Turning' : '—', incident(l, v) ? 'yes' : '—'].map((text) => h('td', { text }));
-        if (kind === 'turning-braking') cells[7].className = 'risk';
+        cells.forEach((td, j) => { if (hidden(j + 1)) td.className = hidden(j + 1); });
+        if (kind === 'turning-braking') cells[heads.indexOf('While turning') - 1].className = 'risk';
         body.push(h('tr', null, i ? null : h('th', { scope: 'row', rowspan: rows.length > 1 ? rows.length : null, text: l.short, title: l.name }), ...cells,
           i ? null : h('td', { class: 'flags', rowspan: rows.length > 1 ? rows.length : null }, ...flags.map((x) => h('span', { class: 'flag flag-' + x, text: x })))));
       });
     }
-    const defs = [null, null, null, 'board', null, null, 'shift-g', null, 'shift-risk', 'shift-incident', 'flags'];
-    table.replaceChildren(h('thead', null, h('tr', null, ...heads.map((text, i) => headCell(defs[i], text)))), h('tbody', null, ...body));
+    const defs = [null, null, null, ...board('board'), null, null, 'shift-g', null, 'shift-risk', 'shift-incident', 'flags'];
+    table.replaceChildren(h('thead', null, h('tr', null, ...heads.map((text, i) => headCell(defs[i], text, { class: hidden(i) })))), h('tbody', null, ...body));
   }
 
   /* ---------- consistency ---------- */
   const CONSIST_COLS = [['corner_s', 'Corner time', false, 's', 3], ['board', 'Brake point', false], ['turn_in_m', 'Turn-in', false], ['entry_speed_kmh', 'Entry speed', true], ['min_speed_kmh', 'Min speed', true], ['throttle_pickup_m', 'Throttle pickup', false], ['exit_speed_kmh', 'Exit speed', true]];
+  /* the brake point is a board's distance here */
+  const consistClass = (key) => (key === 'corner_s' || key === 'board' ? null : colClass(key));
   function renderConsistency() {
     const r = model.result;
     const used = model.list.map((s) => ({ s, laps: model.selected.filter((l) => l.session === s) })).filter((u) => u.laps.length);
@@ -1719,32 +2381,32 @@
       : 'The largest typical loss is in ' + r.segments[worst].shown + ': ' + c.segments[worst].loss.toFixed(2) + ' s between the typical pass and the best.';
     const scale = Math.max(0.2, c.segments[worst].loss);
     const sum = (k) => c.segments.reduce((a, s) => a + s[k], 0);
-    $('consist-segments').replaceChildren(
+    keepGo($('consist-segments'), () => $('consist-segments').replaceChildren(
       h('thead', null, h('tr', null, headCell(null, 'Segment'), headCell(null, 'Best (s)'), headCell('typical', 'Typical (s)'), headCell('typical', 'Typical loss (s)'), headCell('spread', 'Spread ± (s)'))),
       h('tbody', null, ...c.segments.map((s, i) => {
         const loss = h('td', { text: s.loss.toFixed(2) });
         if (s.loss >= 0.005) loss.style.backgroundColor = 'color-mix(in srgb, var(--bad) ' + Math.round(s.loss / scale * 32) + '%, transparent)';
-        return h('tr', null, h('th', { scope: 'row', text: r.segments[i].shown }), h('td', { text: s.best.toFixed(3) }), h('td', { text: s.median.toFixed(3) }), loss, h('td', { text: num(s.sd, 3) }));
+        return h('tr', null, h('th', { scope: 'row' }, goButton('seg:' + i, r.segments[i].shown, () => goTo('compare', 'seg:' + i))), h('td', { text: s.best.toFixed(3) }), h('td', { text: s.median.toFixed(3) }), loss, h('td', { text: num(s.sd, 3) }));
       }),
-      h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Total' }), h('td', { text: sum('best').toFixed(3) }), h('td', { text: sum('median').toFixed(3) }), h('td', { text: sum('loss').toFixed(2) }), h('td'))));
+      h('tr', { class: 'total' }, h('th', { scope: 'row', text: 'Total' }), h('td', { text: sum('best').toFixed(3) }), h('td', { text: sum('median').toFixed(3) }), h('td', { text: sum('loss').toFixed(2) }), h('td')))));
 
     $('consist-corners-wrap').hidden = !r.turns.length;
-    $('consist-corners').replaceChildren(
-      h('thead', null, h('tr', null, h('th', { scope: 'col', text: model.profile ? 'Turn' : 'Detected corner' }), ...CONSIST_COLS.map(([key, name, sp, unit]) => headCell(key === 'board' ? 'brake-point' : CORNER_DEFS[key], name + ' ± (' + (sp ? speedUnit() : unit || 'm') + ')')))),
-      h('tbody', null, ...r.turns.map((t, i) => h('tr', null, h('th', { scope: 'row', text: t.label }), ...CONSIST_COLS.map(([key, , sp, , dp]) => {
+    keepGo($('consist-corners'), () => $('consist-corners').replaceChildren(
+      h('thead', null, h('tr', null, h('th', { scope: 'col', text: model.profile ? 'Turn' : 'Detected corner' }), ...CONSIST_COLS.map(([key, name, sp, unit]) => headCell(key === 'board' ? 'brake-point' : CORNER_DEFS[key], name + ' ± (' + (sp ? speedUnit() : unit || 'm') + ')', { class: consistClass(key) })))),
+      h('tbody', null, ...r.turns.map((t, i) => h('tr', null, h('th', { scope: 'row' }, goButton('turn:' + t.name, t.label, () => goTo('corners', 'turn:' + t.name))), ...CONSIST_COLS.map(([key, , sp, , dp]) => {
         const v = c.corners[i][key], part = v.n < laps.length;
-        return h('td', { text: num(v.sd === null ? null : v.sd * (sp ? speedFactor() : 1), dp || 1) + (part ? ' *' : ''), title: part ? 'Found on ' + v.n + ' of ' + laps.length + ' laps' : null });
-      })))));
+        return h('td', { class: consistClass(key), text: num(v.sd === null ? null : v.sd * (sp ? speedFactor() : 1), dp || 1) + (part ? ' *' : ''), title: part ? 'Found on ' + v.n + ' of ' + laps.length + ' laps' : null });
+      }))))));
   }
 
   /* ---------- fuel and stints: every complete lap of one session, whatever is ticked ---------- */
   let fuel = null, hideFuel = null;
   function renderFuel() {
     const list = model.list.filter((s) => s.laps.length);
-    $('fuel-card').hidden = !list.length;
     if (!list.length) return;
     if (view.fuel !== null && !list.some((s) => s.id === view.fuel)) view.fuel = null;
-    const lapA = model.result && model.pool.find((l) => l.id === view.a);
+    /* as a guest isn't one of the laps compared, the reference lap stands in for it */
+    const onA = model.result && model.pool.find((l) => l.id === view.a), lapA = onA && onA.guest ? model.ref : onA;
     const s = list.find((x) => x.id === view.fuel) || (lapA && list.includes(lapA.session) && lapA.session) || list[list.length - 1];
     fillSelect($('fuel-session'), list.map((x) => [x.id, (x.type || 'Session') + ', ' + model.names.get(x.id)]), s.id);
     const laps = model.laps.filter((l) => l.session === s);
@@ -1784,8 +2446,11 @@
 
   function drawFuel() {
     const el = $('fuel-chart');
-    if (!fuel || !el.clientWidth) return;
-    const { laps, stints, use, pace } = fuel, W = el.clientWidth, m = { l: 52, r: 10 };
+    if (!fuel) return;
+    fuelDirty = !el.clientWidth;
+    if (fuelDirty) return;
+    fuelWidth = el.clientWidth;
+    const { laps, stints, use, pace } = fuel, W = fuelWidth, m = { l: 52, r: 10 };
     el.replaceChildren();
     const x = d3.scaleLinear(d3.extent(laps, (l) => l.lap.num), [m.l + 8, W - m.r - 8]);
     if (x.domain()[0] === x.domain()[1]) x.domain([x.domain()[0] - 1, x.domain()[0] + 1]);
@@ -1917,17 +2582,77 @@
       rename(n) { label.textContent = n; bar.setAttribute('aria-label', 'Reading ' + n); },
       progress(f) { bar.value = f; },
       reading() { msg.textContent = 'Reading'; },
-      ok(text) { msg.textContent = text; el.classList.add('done'); bar.value = 1; },
+      /* marked done only when its batch ends, by which time the page shows what it is going to */
+      ok(text) { msg.textContent = text; el.dataset.read = '1'; bar.value = 1; },
       fail(text) { msg.textContent = text; el.classList.add('failed'); bar.hidden = true; }
     };
   }
+  /* A batch is everything from one choice or drop of files, and whatever is added while it is read. Its rows show progress;
+   * when it ends, those that went well fold into one line. What failed or has something to say stays until dismissed */
+  let batch = null, summary = null;
   function importFiles(files) {
+    if (!files.length) return;
+    if (!batch) {
+      dropSummary();
+      batch = { left: 0, before: model ? prefs.group : null, first: false, moved: false, got: [] };
+    }
     for (const file of files) {
       const row = jobRow(file.name);
       $('jobs').append(row.el);
-      $('jobs-card').hidden = false;
-      chain = chain.then(() => importOne(file, row));
+      batch.left++;
+      chain = chain.then(() => importOne(file, row)).then(() => { if (!--batch.left) finishBatch(); });
     }
+    tidyJobs();
+  }
+  function finishBatch() {
+    const { got, before, moved } = batch;
+    batch = null;
+    for (const g of got) {
+      g.row.el.classList.add('done');
+      if (g.warned) g.row.el.classList.add('warned'); else g.row.el.hidden = true;
+    }
+    const now = groups(), shown = got.filter((g) => sessions.has(g.s.id));
+    /* which track and car to show: the batch's own if it is all one; else the one from before; else the newest's */
+    if (!moved && shown.length) {
+      const keys = new Set(shown.map((g) => groupKey(g.s)));
+      const newest = shown.reduce((a, b) => (b.s.start >= a.s.start ? b : a));
+      const s = keys.size === 1 ? shown[0].s : before && now.has(before) ? now.get(before)[0] : newest.s;
+      if (setGroup(s)) savePrefs();
+    }
+    const good = got.filter((g) => !g.warned);
+    if (good.length) {
+      const laps = good.reduce((n, g) => n + g.s.laps.length, 0);
+      $('batch-text').textContent = 'Imported ' + good.length + ' recording' + (good.length === 1 ? '' : 's') + ', ' + (laps || 'no') + ' complete lap' + (laps === 1 ? '' : 's') + '.';
+      summary = { keys: [...new Set(got.map((g) => groupKey(g.s)))] };
+      $('batch').hidden = false;
+      summaryTimer.start(SUMMARY_MS);
+    }
+    render();
+    tidyJobs();
+  }
+  /* the other tracks and cars the batch brought, each a way there */
+  function renderBatch() {
+    if (!summary || !model) return;
+    const box = $('batch-groups'), other = summary.keys.filter((k) => k !== prefs.group && model.groups.has(k));
+    const focused = box.contains(document.activeElement);
+    const key = focused && document.activeElement.getAttribute('data-group');
+    box.replaceChildren(...other.slice(0, 4).map((k) => h('button', { type: 'button', 'data-group': k, text: groupName(model.groups.get(k)[0]), onclick: () => showGroup(groups().get(k)[0]) })),
+      other.length > 4 ? h('span', { class: 'muted', text: 'and ' + (other.length - 4) + ' more' }) : '');
+    if (focused) ([...box.querySelectorAll('button')].find((b) => b.getAttribute('data-group') === key) || $('batch-dismiss')).focus({ preventScroll: true });
+  }
+  function dropSummary() {
+    if (!summary) return;
+    summaryTimer.stop();
+    summary = null;
+    $('batch').hidden = true;
+    $('batch-text').textContent = '';
+    $('batch-groups').replaceChildren();
+    tidyJobs();
+  }
+  function tidyJobs() {
+    $('clear-jobs').parentNode.hidden = !$('jobs').querySelector('.job.failed, .job.warned');
+    /* rows that folded into the summary stay, hidden, as the record of what was imported */
+    $('jobs-card').hidden = !summary && !$('jobs').querySelector('.job:not([hidden])');
   }
   const failure = (e) => (e && e.name === 'IbtError' ? e.message : 'Could not read this file (' + ((e && e.message) || e) + ').');
   async function addSession(s, row) {
@@ -1943,12 +2668,15 @@
       }
       sessions.set(s.id, s);
       dataRev++;
-      setGroup(s, true);
+      if (removed && removed.s.id === s.id) clearUndo();
+      /* with nothing on show before, the first to arrive is shown, and stays while the rest come in */
+      if (!batch.before && !batch.first && !batch.moved) { batch.first = true; setGroup(s); }
       await store.putSession(s);
       await savePrefs();
       render();
       const laps = s.laps.length ? s.laps.length + ' complete lap' + (s.laps.length === 1 ? '' : 's') : 'No complete laps, ' + s.partials.length + ' incomplete';
       row.ok((again ? 'Already imported: replaced. ' : 'Imported. ') + laps + '. ' + s.warnings.join(' '));
+      batch.got.push({ row, s, warned: s.warnings.length > 0 });
     } catch (e) {
       row.fail(failure(e));
     }
@@ -1971,7 +2699,7 @@
     } catch (e) {
       await stored;
       /* a fault in the archive itself: on the recording being read, or on a line of its own */
-      if (row.el.matches('.done, .failed')) { const next = jobRow(file.name); row.el.after(next.el); row = next; }
+      if (row.el.matches('[data-read], .failed')) { const next = jobRow(file.name); row.el.after(next.el); row = next; }
       row.fail(failure(e));
     }
   }
@@ -1989,23 +2717,81 @@
     window.addEventListener('dragover', (e) => { if (!hasFiles(e)) return; e.preventDefault(); e.dataTransfer.dropEffect = 'copy'; });
     window.addEventListener('dragleave', (e) => { if (!hasFiles(e)) return; if (--depth <= 0) { depth = 0; $('drop').hidden = true; } });
     window.addEventListener('drop', (e) => { if (!hasFiles(e)) return; e.preventDefault(); depth = 0; $('drop').hidden = true; importFiles([...e.dataTransfer.files]); });
-    $('clear-jobs').onclick = () => { for (const r of [...$('jobs').children]) if (r.matches('.done, .failed')) r.remove(); $('jobs-card').hidden = !$('jobs').children.length; };
+    $('clear-jobs').onclick = () => { for (const r of [...$('jobs').children]) if (r.matches('.warned, .failed')) r.remove(); tidyJobs(); };
 
     $('group').onchange = (e) => showGroup(groups().get(e.target.value)[0]);
     for (const by of ['track', 'car']) $('nav-by-' + by).onchange = () => { prefs.navBy = by; savePrefs(); renderNav(); };
-    $('ref').onchange = (e) => { prefs.refs[prefs.group] = e.target.value; view.a = e.target.value; view.pickedA = true; if (!view.locked) view.at = null; savePrefs(); render(); };
+    /* choosing a lap pins it as the reference; "Same as lap A" unpins */
+    $('ref').onchange = (e) => {
+      if (e.target.value) prefs.refs[prefs.group] = e.target.value; else delete prefs.refs[prefs.group];
+      if (!view.locked) view.at = null;
+      savePrefs(); render();
+    };
+    $('settings-button').onclick = () => openSettings($('settings').hidden);
+    /* a click elsewhere closes it; the focus goes back to its button unless the click put it somewhere */
+    document.addEventListener('click', (e) => {
+      if ($('settings').hidden || e.target.closest('#settings, #settings-button, .pop')) return;
+      const lost = document.activeElement === document.body || $('settings').contains(document.activeElement);
+      openSettings(false, lost);
+    }, true);
+    wideNav.addEventListener('change', () => { $('nav').open = wideNav.matches; placeNav(); });
+    for (const b of document.querySelectorAll('.more-cols')) b.onclick = () => { prefs.moreCols = !prefs.moreCols; savePrefs(); showColumns(); };
+    $('corner-rows').onclick = () => { prefs.allRows = !prefs.allRows; savePrefs(); renderCorners(); };
+    /* by the click, as for the list of laps */
+    for (const [id, key] of [['slip-details', 'slipOpen'], ['shift-details', 'shiftOpen']]) $(id).querySelector('summary').onclick = () => { prefs[key] = !$(id).open; savePrefs(); };
     for (const u of ['kmh', 'mph']) $('unit-' + u).onchange = () => { prefs.unit = u; savePrefs(); render(); };
-    $('lapA').onchange = (e) => { view.a = e.target.value; view.pickedA = true; view.pickedB = true; drawTraces(); renderPair(); renderFuel(); };
-    $('lapB').onchange = (e) => { view.b = e.target.value; view.pickedB = true; view.pickedA = true; drawTraces(); renderPair(); renderFuel(); };
+    const laps = (which) => (e) => {
+      view[which] = e.target.value; view.pickedA = view.pickedB = true;
+      saveView();
+      /* the reference follows lap A, so everything measured against it is worked out afresh */
+      /* and a guest leaves the model with the traces */
+      if ((which === 'a' && model.result && !model.pinned) || model.guests.length) return render();
+      drawTraces(); renderFuel();
+      renderPair(); if (model.result) renderCorners();
+    };
+    $('lapA').onchange = laps('a');
+    $('lapB').onchange = laps('b');
     $('incidents').onchange = (e) => { prefs.incidents = e.target.checked; savePrefs(); render(); };
-    $('zoom').onchange = (e) => setZoom(e.target.value, view.range);
+    $('zoom').onchange = (e) => (e.target.value === 'custom' ? setZoom('range', customRange()) : setZoom(e.target.value, view.range));
     $('reset-zoom').onclick = () => setZoom('all');
-    $('turn').onchange = (e) => { view.turn = e.target.value; view.pickedTurn = true; renderCorners(); };
+    /* the section is only listed while it is chosen already */
+    $('turn').onchange = (e) => {
+      const v = e.target.value;
+      if (v.startsWith('seg:')) setZoom(v); else if (v !== 'section') selectCorner(v);
+    };
+    $('turn-show').onclick = () => (section() || view.zoom.startsWith('seg:') ? goTo('compare', view.zoom, view.range) : goTo('compare', 'turn:' + view.turn));
+    $('through').querySelector('summary').onclick = () => { prefs.throughOpen = !$('through').open; savePrefs(); };
+    wireStrip();
+    for (const name of TABS) $('tab-' + name).onclick = () => chooseTab(name);
+    document.querySelector('[role=tablist]').onkeydown = (e) => {
+      const open = offered(), i = open.indexOf(tab);
+      const next = { ArrowLeft: open[(i + open.length - 1) % open.length], ArrowRight: open[(i + 1) % open.length], Home: open[0], End: open[open.length - 1] }[e.key];
+      if (!next) return;
+      e.preventDefault();
+      chooseTab(next);
+      $('tab-' + next).focus({ preventScroll: true });
+    };
+    /* by the click, as the toggle event also fires when the page opens the list */
+    $('sessions-card').querySelector('summary').onclick = () => { prefs.lapsOpen = !$('sessions-card').open; savePrefs(); };
+    $('usage-incidents').onclick = () => { prefs.incidents = !prefs.incidents; savePrefs(); render(); };
+    $('undo').onclick = undoRemove;
+    $('toast-dismiss').onclick = clearUndo;
+    toastTimer = lingering($('toast-box'), clearUndo);
+    const away = () => {
+      const had = $('batch').contains(document.activeElement);
+      dropSummary();
+      if (had) { $('title').setAttribute('tabindex', '-1'); $('title').focus({ preventScroll: true }); }
+    };
+    summaryTimer = lingering($('batch'), away);
+    $('batch-dismiss').onclick = away;
+    const stuck = () => { setStick(); follow(); };
+    new ResizeObserver(stuck).observe($('bar'));
+    window.addEventListener('resize', stuck, { passive: true });
     for (const [id, value] of [['sort-corner', 'corner'], ['sort-lap', 'lap']]) $(id).onchange = () => { prefs.cornerSort = value; savePrefs(); renderCorners(); };
     $('how').ontoggle = () => { if (!!prefs.howOpen !== $('how').open) { prefs.howOpen = $('how').open; savePrefs(); } };
     for (const key of SHOW) $('show-' + key).onchange = (e) => { prefs.show = Object.assign({}, prefs.show, { [key]: e.target.checked }); savePrefs(); drawTraces(); };
     $('add-lap').onchange = (e) => addSlot(e.target.value);
-    $('quickest').onclick = () => setSlots(model.byTime.filter((l) => l.id !== view.a && l.id !== view.b).slice(0, 3).map((l) => l.id).concat([null, null, null]).slice(0, 3));
+    $('quickest').onclick = addQuickest;
     $('clear-laps').onclick = () => setSlots([null, null, null]);
     $('all-shifts').onchange = (e) => { prefs.allShifts = e.target.checked; savePrefs(); renderCorners(); };
     $('mapColor').onchange = (e) => { prefs.mapColor = e.target.value; savePrefs(); drawTraces(); };
@@ -2023,17 +2809,26 @@
       $('title').setAttribute('tabindex', '-1'); $('title').focus({ preventScroll: true });
     };
     $('remove-all').onclick = async (e) => {
-      const b = e.target;
-      if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = 'Remove all'; }, 4000); return; }
-      clearTimeout(armed); armed = null; b.textContent = 'Remove all';
-      sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.extras = {}; prefs.group = null; prefs.navClosed = {}; resetView();
+      const b = e.target, label = 'Remove all sessions';
+      if (!armed) { b.textContent = 'Click again to remove all'; armed = setTimeout(() => { armed = null; b.textContent = label; }, 4000); return; }
+      clearTimeout(armed); armed = null; b.textContent = label;
+      openSettings(false);
+      clearUndo();
+      dropSummary();
+      peek.clear();
+      sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.extras = {}; prefs.views = {}; prefs.guests = {}; prefs.group = null; prefs.navClosed = {}; resetView();
       await store.clearSessions(); await savePrefs();
-      $('jobs').replaceChildren(); $('jobs-card').hidden = true;
+      $('jobs').replaceChildren(); tidyJobs();
       render();
+      $('title').setAttribute('tabindex', '-1'); $('title').focus({ preventScroll: true });
     };
 
     /* Escape lets go of a held reading wherever the focus is, on its own button say; an open definition or map takes it first */
-    document.addEventListener('keydown', (ev) => { if (ev.key === 'Escape' && view.locked && dropHeld && !$('mapview').open) dropHeld(); });
+    document.addEventListener('keydown', (ev) => {
+      if (ev.key !== 'Escape') return;
+      if (!$('settings').hidden) openSettings(false, true);
+      else if (view.locked && dropHeld && !$('mapview').open) dropHeld();
+    });
     document.addEventListener('pointerdown', (ev) => {
       const inside = (sel) => ev.target.closest && ev.target.closest(sel);
       if (hideCross && !inside('.sf-plot, .sf-tip, .pop')) hideCross();
@@ -2043,15 +2838,15 @@
     window.addEventListener('resize', follow, { passive: true });
     /* and when something above it opens or closes */
     new ResizeObserver(follow).observe(document.body);
-    let width = 0, frame = 0;
+    /* a hidden chart has no width, and one shown again at the width it was drawn to is left as it is */
+    let frame = 0;
     new ResizeObserver(() => {
       const w = $('traces').clientWidth;
-      if (!w || w === width) return;
-      width = w;
+      if (!w || w === tracesWidth) return;
+      tracesWidth = w;
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(drawTraces);
     }).observe($('traces'));
-    let fuelWidth = 0;
     new ResizeObserver(() => {
       const w = $('fuel-chart').clientWidth;
       if (!w || w === fuelWidth) return;
@@ -2060,13 +2855,24 @@
     }).observe($('fuel-chart'));
   }
 
+  function openSettings(on, back) {
+    $('settings').hidden = !on;
+    $('settings-button').setAttribute('aria-expanded', String(on));
+    if (on) $('settings').focus({ preventScroll: true });
+    else if (back) $('settings-button').focus({ preventScroll: true });
+  }
+
   async function start() {
     store = await window.Store.open(() => { $('storage-warn').hidden = false; });
     Object.assign(prefs, (await store.prefs()) || {});
     $('how').open = !!prefs.howOpen;
+    $('slip-details').open = !!prefs.slipOpen;
+    $('shift-details').open = !!prefs.shiftOpen;
     for (const s of await store.sessions()) sessions.set(s.id, s);
     wire();
-    $('nav').open = matchMedia('(min-width: 1120px)').matches;
+    restoreView();
+    $('nav').open = wideNav.matches;
+    placeNav();
     render();
     document.body.dataset.ready = '1';
   }

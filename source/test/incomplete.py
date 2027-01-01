@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Recordings with no complete lap, in dist/lap-analysis.html opened from file://, using synthetic files only.
 usage: python3 test/incomplete.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
-import os, json, pathlib, tempfile, shutil, subprocess
+import os, re, json, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show, settings, in_settings, pick_group
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -64,10 +64,16 @@ with sync_playwright() as p:
     nav = lambda: text('#nav-tree')
 
     def bare(what):
+        show(pg, 'sessions')
         check(pg.locator('#bare').is_visible() and SENTENCE in text('#bare'), f'{what}: says why')
-        check(all(pg.locator(s).is_hidden() for s in HIDDEN), f'{what}: nothing that needs a complete lap ' + str([s for s in HIDDEN if pg.locator(s).is_visible()]))
-        check(pg.locator('#sessions-card').is_visible() and pg.locator('#traces-card').is_visible() and pg.locator('.sf-plot .series').count() >= 8, f'{what}: sessions and traces')
-        check(options('#zoom') in (['Whole lap'], ['Whole lap', 'Dragged range']), f'{what}: no corners or segments to choose')
+        # hidden for itself, not only because its tab is not the one on show
+        shown = [s for s in HIDDEN if pg.locator(s).evaluate('e => !e.hidden')]
+        check(not shown and all(pg.locator(s).is_hidden() for s in HIDDEN), f'{what}: nothing that needs a complete lap {shown}')
+        check(all(pg.locator(f'#tab-{t}').is_hidden() for t in ('corners', 'consistency', 'fuel')), f'{what}: nor a tab for it')
+        sessions = pg.locator('#sessions-card').is_visible()
+        show(pg, 'traces')
+        check(sessions and pg.locator('#traces-card').is_visible() and pg.locator('.sf-plot .series').count() >= 8, f'{what}: sessions and traces')
+        check(len(options('#zoom')) == 2 and options('#zoom')[0] == 'Whole lap' and re.fullmatch(r'Custom section…|Section \d+–\d+ m', options('#zoom')[1]), f'{what}: no corners or segments to choose')
         check(not broken(), f'{what}: {broken()}')
 
     load()
@@ -94,7 +100,7 @@ with sync_playwright() as p:
     pg.mouse.move(*at(.7))
     check(pg.locator('.sf-tip').is_visible() and ' m · delta ' in text('.sf-tip') and pg.locator('.map-dot').is_visible(), 'tooltip and dot')
     pg.mouse.move(*at(.45)); pg.mouse.down(); pg.mouse.move(*at(.65), steps=5); pg.mouse.up()
-    check(chosen('#zoom') == 'Dragged range' and pg.locator('.sf-line .lap-line').count() == 2, 'drag zoom gives the line map')
+    check(chosen('#zoom').startswith('Section ') and pg.locator('.sf-line .lap-line').count() == 2, 'drag zoom gives the line map')
     check(sum(pg.eval_on_selector_all('.sf-line .edge', 'e => e.map(x => (x.getAttribute("d") || "").length)')) > 100, 'with edges')
     pg.locator('#traces-card').screenshot(path=SHOTS / 'incomplete-1200.png')
     pg.click('.map-enlarge')
@@ -107,40 +113,49 @@ with sync_playwright() as p:
     pg.screenshot(path=SHOTS / 'incomplete-big.png')
     pg.keyboard.press('Escape')
     plot = pg.locator('.sf-plot'); plot.focus(); pg.keyboard.press('0'); pg.locator('.sf-plot').focus(); pg.keyboard.press('+')
-    check(chosen('#zoom') == 'Dragged range', 'keyboard zoom')
+    check(chosen('#zoom').startswith('Section '), 'keyboard zoom')
     pg.click('#reset-zoom'); pg.click('.map-enlarge')
     check(pg.locator('.sf-big .marker').count() == 2 and not broken(), 'enlarged over the whole lap')
     pg.click('#mv-close')
-    pg.locator('#unit-mph').check()
+    in_settings(pg, 'check', '#unit-mph')
     load()
     bare('after reload')
     check(pg.locator('#unit-mph').is_checked() and 'mph' in pg.eval_on_selector('.sf-plot', 'e => e.textContent'), 'preferences kept')
 
     # a complete lap arrives
     check('3 complete laps.' in add('full') or 'complete lap' in pg.inner_text('.job-msg'), 'complete laps')
-    check(pg.locator('#bare').is_hidden() and all(pg.locator(s).is_visible() for s in ['#ref-wrap', '#segments-card', '#corners-card', '#consistency-card', '#fuel-card', '#pair-segments-wrap']), 'back to normal')
-    check('lap' in chosen('#lapA') and '%' not in chosen('#lapA'), 'A is the reference again')
+    def visible(s, tab):
+        show(pg, tab)
+        if s == '#ref-wrap':
+            with settings(pg): return pg.locator(s).is_visible()
+        return pg.locator(s).is_visible()
+    check(pg.locator('#bare').is_hidden() and all(visible(s, t) for s, t in [('#ref-wrap', 'segments'), ('#segments-card', 'segments'), ('#corners-card', 'corners'), ('#consistency-card', 'consistency'), ('#fuel-card', 'fuel'), ('#pair-segments-wrap', 'traces')]), 'back to normal')
+    check('lap' in chosen('#lapA').lower() and '%' not in chosen('#lapA'), 'A is the reference again')
     inc = [o for o in options('#lapB') if '%' in o]
     check(len(inc) >= 3, f'incomplete laps still on offer {len(inc)}')
     pg.select_option('#lapA', label=inc[0])
     check(not broken() and pg.locator('#pair-segments td').count() > 0, 'one of them as lap A, fuel card and all')
     full = pg.locator('.session', has_text='full.ibt')
+    show(pg, 'sessions')
     full.locator('.remove').click()
     expect(pg.locator('#bare')).to_be_visible()
     bare('after removing it')
 
     # edges measured by the incomplete laps serve another car; group switching
     add('other')
-    check(pg.locator('#bare').is_hidden() and pg.locator('#segments-card').is_visible(), 'the other car is normal')
+    check(pg.locator('#bare').is_hidden() and visible('#segments-card', 'segments'), 'the other car is normal')
+    show(pg, 'traces')
     other = pg.eval_on_selector('#zoom', 'e => [...e.options].filter(o => o.value.startsWith("turn:")).pop().value')
     edges = lambda: (pg.select_option('#zoom', other), pg.eval_on_selector_all('.sf-line .edge', 'e => e.map(x => (x.getAttribute("d") || "").length)'))[1]
     with_them = edges()
-    pg.select_option('#group', label=next(o for o in options('#group') if 'New Car' in o))
+    pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => o.text.includes('New Car')).value"))
     bare('switching back')
     for name in ['out.ibt', 'two.ibt']:
+        show(pg, 'sessions')
         pg.locator('.session', has_text=name).locator('.remove').click()
         expect(pg.locator('.session', has_text=name)).to_have_count(0)
-    check(pg.locator('#bare').is_hidden() and pg.locator('#segments-card').is_visible(), 'only the other car is left')
+    check(pg.locator('#bare').is_hidden() and visible('#segments-card', 'segments'), 'only the other car is left')
+    show(pg, 'traces')
     without = edges()
     check(sum(with_them) > sum(without), f'the incomplete laps added to the edges: {with_them} against {without}')
 
@@ -150,7 +165,7 @@ with sync_playwright() as p:
 
     pg.set_viewport_size(dict(width=390, height=844)); pg.emulate_media(color_scheme='dark')
     add('out'); add('two')
-    pg.select_option('#group', label=next(o for o in options('#group') if 'New Car' in o))
+    pick_group(pg, pg.eval_on_selector('#group', "e => [...e.options].find(o => o.text.includes('New Car')).value"))
     pg.wait_for_timeout(200)
     bare('390 px dark')
     check(pg.evaluate('document.documentElement.scrollWidth - innerWidth') <= 0, 'no page overflow')

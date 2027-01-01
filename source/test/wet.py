@@ -3,7 +3,7 @@
 usage: python3 test/wet.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show, in_settings, pick_group
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -53,6 +53,7 @@ with sync_playwright() as p:
         def session(name):
             return pg.locator('.session', has_text=f'{name}.ibt')
         def flags(name):
+            show(pg, 'sessions')
             return session(name).locator('.flag').all_inner_texts()
         def ticked(name):
             return session(name).locator('.lap input:checked').count()
@@ -64,16 +65,18 @@ with sync_playwright() as p:
 
         load(); add('dry')
         check(pg.locator('.wet-badge').count() == 0 and 'wet' not in pg.inner_text('#title') and 'tyres' not in session('dry').inner_text(), 'a dry session says nothing about it')
+        show(pg, 'sessions')
         session('dry').locator('.lap input').first.uncheck()
-        pg.select_option('#ref', index=1)
+        in_settings(pg, 'select_option', '#ref', index=2)
         before = prefs()
         check(before['group'] == DRY, 'the dry group key is as before')
         add('wet')
+        show(pg, 'sessions')
         check(flags('wet') == [] and ticked('wet') == 3, f'wet laps are not flagged slow and start ticked {flags("wet")}')
         check(len(groups()) == 2 and [g.endswith(', wet') for g in groups()] == [False, True], f'two groups in the selector {groups()}')
         check(nav() == ['Test Car', 'Test Car, wet'], f'and in the navigator {nav()}')
         check(pg.locator('.wet-badge').inner_text() == 'Wet' and 'moderately wet, rain 17%, Wet tyres' in session('wet').inner_text(), 'badge and conditions')
-        check(pg.inner_text('#title').endswith('Test Car wet lap analysis') and ', wet.' in pg.inner_text('#subnote'), 'title and note say wet')
+        check(pg.inner_text('#title').endswith('Test Car wet lap analysis') and pg.eval_on_selector('#group', 'e => e.options[e.selectedIndex].text').endswith(', wet'), 'title and picker say wet')
         now = prefs()
         check(now['group'] == DRY + '|wet' and now['overrides'] == before['overrides'] and now['refs'] == before['refs'], 'the dry choices are untouched')
         pg.click('.wet-badge')
@@ -100,7 +103,7 @@ with sync_playwright() as p:
         add('wet')
         check(pg.locator('#stale').is_hidden() and pg.input_value('#group') == DRY + '|wet' and len(groups()) == 2, 'importing again moves it to the wet group')
         check(flags('wet') == [] and ticked('wet') == 3, 'with no slow flags')
-        pg.select_option('#group', DRY)
+        pick_group(pg, DRY)
         check(session('wet').count() == 0 and ticked('mixed') == 4, 'and it has left the dry group')
         load()
         check(len(groups()) == 2 and pg.input_value('#group') == DRY and overflow() <= 0, 'and after a reload')
