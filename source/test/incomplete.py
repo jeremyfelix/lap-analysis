@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Recordings with no complete lap, in dist/lap-analysis.html opened from file://, using synthetic files only.
 usage: python3 test/incomplete.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
-import os, json, pathlib, tempfile, shutil, subprocess
+import os, re, json, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
 from common import settle, show
 
@@ -73,7 +73,7 @@ with sync_playwright() as p:
         sessions = pg.locator('#sessions-card').is_visible()
         show(pg, 'traces')
         check(sessions and pg.locator('#traces-card').is_visible() and pg.locator('.sf-plot .series').count() >= 8, f'{what}: sessions and traces')
-        check(options('#zoom') in (['Whole lap'], ['Whole lap', 'Dragged range']), f'{what}: no corners or segments to choose')
+        check(len(options('#zoom')) == 2 and options('#zoom')[0] == 'Whole lap' and re.fullmatch(r'Custom section…|Section \d+–\d+ m', options('#zoom')[1]), f'{what}: no corners or segments to choose')
         check(not broken(), f'{what}: {broken()}')
 
     load()
@@ -100,7 +100,7 @@ with sync_playwright() as p:
     pg.mouse.move(*at(.7))
     check(pg.locator('.sf-tip').is_visible() and ' m · delta ' in text('.sf-tip') and pg.locator('.map-dot').is_visible(), 'tooltip and dot')
     pg.mouse.move(*at(.45)); pg.mouse.down(); pg.mouse.move(*at(.65), steps=5); pg.mouse.up()
-    check(chosen('#zoom') == 'Dragged range' and pg.locator('.sf-line .lap-line').count() == 2, 'drag zoom gives the line map')
+    check(chosen('#zoom').startswith('Section ') and pg.locator('.sf-line .lap-line').count() == 2, 'drag zoom gives the line map')
     check(sum(pg.eval_on_selector_all('.sf-line .edge', 'e => e.map(x => (x.getAttribute("d") || "").length)')) > 100, 'with edges')
     pg.locator('#traces-card').screenshot(path=SHOTS / 'incomplete-1200.png')
     pg.click('.map-enlarge')
@@ -113,7 +113,7 @@ with sync_playwright() as p:
     pg.screenshot(path=SHOTS / 'incomplete-big.png')
     pg.keyboard.press('Escape')
     plot = pg.locator('.sf-plot'); plot.focus(); pg.keyboard.press('0'); pg.locator('.sf-plot').focus(); pg.keyboard.press('+')
-    check(chosen('#zoom') == 'Dragged range', 'keyboard zoom')
+    check(chosen('#zoom').startswith('Section '), 'keyboard zoom')
     pg.click('#reset-zoom'); pg.click('.map-enlarge')
     check(pg.locator('.sf-big .marker').count() == 2 and not broken(), 'enlarged over the whole lap')
     pg.click('#mv-close')

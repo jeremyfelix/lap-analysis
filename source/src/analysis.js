@@ -501,6 +501,30 @@
   }
 
   /* ---------- corner metrics for one lap ---------- */
+  /* of brake runs as [from, to) sample pairs, those under 30 m apart joined into one application: the one with the most
+   * pressure over time, as {onset, release, peak} */
+  function mainBraking(q, d, br) {
+    const groups = [[q[0]]];
+    for (const e of q.slice(1)) {
+      const g = groups[groups.length - 1];
+      if (d[e[0]] - d[g[g.length - 1][1] - 1] < 30) g.push(e); else groups.push([e]);
+    }
+    const load = (g) => g.reduce((s, [a, b]) => { for (let i = a; i < b; i++) s += br[i]; return s; }, 0);
+    let main = groups[0];
+    for (const g of groups) if (load(g) > load(main)) main = g;
+    let peak = 0;
+    for (const [a, b] of main) for (let i = a; i < b; i++) peak = Math.max(peak, br[i]);
+    return { onset: main[0][0], release: main[main.length - 1][1], peak };
+  }
+  /* where the throttle comes back: the first sample over 20% from `start`, and over 95% after it, both before `end`.
+   * Neither if it never went under 20% from `since` on */
+  function throttleBack(th, since, start, end, last, fs) {
+    let low = Infinity;
+    for (let i = since, stop = Math.min(last, Math.max(end, start + 1)); i < stop; i++) low = Math.min(low, th[i]);
+    const pickup = low < 20 ? firstSustained((i) => th[i] > 20, start, end, samples(0.05, fs)) : null;
+    return { pickup, full: pickup === null ? null : firstSustained((i) => th[i] > 95, pickup, end, samples(0.25, fs)) };
+  }
+
   function turnMetrics(P, turn, fs) {
     const { raw, L, val } = P, { win, bw } = turn, ex = turn.exit, ap = turn.apex, sg = turn.dir === 'L' ? 1 : -1;
     const [v0, v1] = P.view(turn.wraps), d = raw.d, br = raw.brk, th = raw.thr, t = raw.t;
@@ -532,17 +556,8 @@
       }
       out.brake_short_taps = taps; out.brake_applications = 0;
       if (q.length) {
-        const groups = [[q[0]]];
-        for (const e of q.slice(1)) {
-          const g = groups[groups.length - 1];
-          if (d[e[0]] - d[g[g.length - 1][1] - 1] < 30) g.push(e); else groups.push([e]);
-        }
-        const load = (g) => g.reduce((s, [a, b]) => { for (let i = a; i < b; i++) s += br[i]; return s; }, 0);
-        let main = groups[0];
-        for (const g of groups) if (load(g) > load(main)) main = g;
-        onset = main[0][0]; release = main[main.length - 1][1];
-        let pk = 0;
-        for (const [a, b] of main) for (let i = a; i < b; i++) pk = Math.max(pk, br[i]);
+        const main = mainBraking(q, d, br), pk = main.peak;
+        onset = main.onset; release = main.release;
         let both = 0;
         for (let i = onset; i < release; i++) if (br[i] > 5 && th[i] > 5) both++;
         Object.assign(out, { brake_onset_m: norm(d[onset]), brake_release_m: norm(dist(release)), peak_brake_pct: rd(pk), brake_applications: q.length, throttle_brake_overlap_s: rd(both / fs, 3) });
@@ -575,21 +590,16 @@
       start = w0; after = 'min_speed';
       for (let i = w0, stop = search(win[1]); i < stop; i++) if (raw.speed[i] < raw.speed[start]) start = i;
     }
-    let low = Infinity;
-    for (let i = onset !== null ? onset : w0, stop = Math.min(v1, Math.max(end, start + 1)); i < stop; i++) low = Math.min(low, th[i]);
-    if (low < 20) {
-      const ip = firstSustained((i) => th[i] > 20, start, end, samples(0.05, fs));
-      if (ip !== null) {
-        out.throttle_pickup_m = norm(d[ip]); out.pickup_after = after;
-        const iff = firstSustained((i) => th[i] > 95, ip, end, samples(0.25, fs));
-        if (iff !== null) out.full_throttle_m = norm(d[iff]);
-        let max = -Infinity; const drop = new Float64Array(Math.max(0, end - ip));
-        for (let i = ip; i < end; i++) { max = Math.max(max, th[i]); drop[i - ip] = max - th[i]; }
-        out.throttle_lifts = runs((i) => drop[i] > 10, 0, drop.length).filter(([a, b]) => b - a >= samples(0.1, fs)).map(([a, b]) => {
-          let mn = Infinity; for (let i = a; i < b; i++) mn = Math.min(mn, th[ip + i]);
-          return { m: norm(d[ip + a]), min_pct: rd(mn), dur_s: rd((b - a) / fs, 2) };
-        });
-      }
+    const back = throttleBack(th, onset !== null ? onset : w0, start, end, v1, fs), ip = back.pickup;
+    if (ip !== null) {
+      out.throttle_pickup_m = norm(d[ip]); out.pickup_after = after;
+      if (back.full !== null) out.full_throttle_m = norm(d[back.full]);
+      let max = -Infinity; const drop = new Float64Array(Math.max(0, end - ip));
+      for (let i = ip; i < end; i++) { max = Math.max(max, th[i]); drop[i - ip] = max - th[i]; }
+      out.throttle_lifts = runs((i) => drop[i] > 10, 0, drop.length).filter(([a, b]) => b - a >= samples(0.1, fs)).map(([a, b]) => {
+        let mn = Infinity; for (let i = a; i < b; i++) mn = Math.min(mn, th[ip + i]);
+        return { m: norm(d[ip + a]), min_pct: rd(mn), dur_s: rd((b - a) / fs, 2) };
+      });
     }
     return out;
   }
@@ -1114,6 +1124,67 @@
     return { segments: result.segments.map((s) => (covers(s.start, s.end) ? { time: P.time(s.end) - P.time(s.start) } : null)), turns, times };
   }
 
+  /* ---------- a section picked by hand: any stretch [a, b] of one lap, not across the line ---------- */
+  /* whether the lap has data for all of it: an incomplete one is known at the whole metres it covers, which the ends are read between */
+  const coversSection = (lap, a, b, L) => !lap.partial || (lap.from <= Math.floor(a) && lap.to >= Math.min(Math.ceil(b), L));
+  /* what turnMetrics says of a corner, for a stretch. Null unless the lap covers all of it. Braking is the application with
+   * the most pressure over time among those that start in it; its release is null if that comes after the end */
+  function sectionMetrics(P, a, b, fs) {
+    if (!coversSection(P.lap, a, b, P.L)) return null;
+    const { raw, val, n0, n1 } = P, d = raw.d, br = raw.brk, th = raw.thr;
+    let min = val('speed', a), minAt = a, max = min;
+    for (let m = Math.floor(a) + 1; ; m++) {
+      const x = Math.min(m, b), v = val('speed', x);
+      if (v < min) { min = v; minAt = x; }
+      max = Math.max(max, v);
+      if (x === b) break;
+    }
+    /* the samples of the lap in the section, as [i0, i1) */
+    let i0 = n0;
+    while (i0 <= n1 && d[i0] < a) i0++;
+    let i1 = i0;
+    while (i1 <= n1 && d[i1] < b) i1++;
+    let braking = 0, coasting = 0;
+    for (let i = i0; i < i1; i++) { if (br[i] > 5) braking++; else if (th[i] < 5 && br[i] < 5) coasting++; }
+    const out = {
+      time: P.time(b) - P.time(a), entry_speed_kmh: finite(val('speed', a)), min_speed_kmh: finite(min), min_speed_m: Math.round(minAt),
+      max_speed_kmh: finite(max), exit_speed_kmh: finite(val('speed', b)), brake_onset_m: null, brake_release_m: null, peak_brake_pct: null,
+      braking_s: braking / fs, coasting_s: coasting / fs, throttle_pickup_m: null, full_throttle_m: null
+    };
+    const q = P.brakeRuns().filter(([i, j]) => i >= i0 && i < i1 && j - i >= samples(0.1, fs));
+    const main = q.length ? mainBraking(q, d, br) : null;
+    let start, release = null;
+    if (main) {
+      release = Math.min(main.release, d.length - 1);
+      out.brake_onset_m = rd(d[main.onset]); out.peak_brake_pct = rd(main.peak);
+      if (d[release] <= b) out.brake_release_m = rd(d[release]);
+      start = release;
+    } else {
+      start = Math.min(i0, n1);
+      for (let i = i0; i < i1; i++) if (raw.speed[i] < raw.speed[start]) start = i;
+    }
+    const back = throttleBack(th, main ? main.onset : Math.min(i0, n1), start, i1, d.length, fs);
+    if (back.pickup !== null) out.throttle_pickup_m = rd(d[back.pickup]);
+    if (back.full !== null) out.full_throttle_m = rd(d[back.full]);
+    return out;
+  }
+  /* the average share of the limit in use where braking or turning, and the peak lateral g. g: gripLap's answer, if at hand */
+  function sectionGrip(P, a, b, limits, g) {
+    const lap = g === undefined ? gripLap(P, limits) : g;
+    let peak = null, sum = 0, n = 0;
+    for (let m = Math.ceil(a); lap && m <= b && m < P.D.length; m++) {
+      if (!Number.isNaN(lap.lat[m])) peak = Math.max(peak || 0, Math.abs(lap.lat[m]));
+      if (lap.shown && !Number.isNaN(lap.shown[m])) { sum += lap.shown[m]; n++; }
+    }
+    return { grip: n ? sum / n : null, peak_lat_g: peak };
+  }
+  /* what slipCorners gives for one corner, for the events that start in [a, b). Null if there are none */
+  function sectionSlips(events, a, b) {
+    let out = null;
+    for (const e of events) if (e.from >= a && e.from < b) addSlip(out || (out = {}), e);
+    return out;
+  }
+
   /* ---------- consistency over several laps ---------- */
   function median(v) {
     if (!v.length) return null;
@@ -1557,6 +1628,14 @@
     return out;
   }
   const mostWheel = (each) => { const top = Math.max(...each); return top > 0 ? WHEELS[each.indexOf(top)] : null; };
+  /* adds an event to what one stretch of road saw: per kind {seconds, each, wheel, worst} */
+  function addSlip(into, e) {
+    const c = into[e.kind] || (into[e.kind] = { seconds: 0, each: [0, 0, 0, 0], wheel: null, worst: 0 });
+    c.seconds += e.seconds;
+    e.each.forEach((v, w) => { c.each[w] += v; });
+    c.wheel = mostWheel(c.each);
+    if (Math.abs(e.worst) > Math.abs(c.worst)) c.worst = e.worst;
+  }
   /* one lap's events by corner, each under the first whose exit comes after its start: per turn null, or per kind
    * {seconds, each, wheel, worst} */
   function slipCorners(events, turns, L) {
@@ -1564,12 +1643,7 @@
     for (const e of events) {
       const i = cornerAfter(e.from, turns, L);
       if (i < 0) continue;
-      const corner = out[i] || (out[i] = {});
-      const c = corner[e.kind] || (corner[e.kind] = { seconds: 0, each: [0, 0, 0, 0], wheel: null, worst: 0 });
-      c.seconds += e.seconds;
-      e.each.forEach((v, w) => { c.each[w] += v; });
-      c.wheel = mostWheel(c.each);
-      if (Math.abs(e.worst) > Math.abs(c.worst)) c.worst = e.worst;
+      addSlip(out[i] || (out[i] = {}), e);
     }
     return out;
   }
@@ -1627,7 +1701,7 @@
     return out;
   }
 
-  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, trackProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
+  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, sectionMetrics, sectionGrip, sectionSlips, coversSection, sampleSd, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, trackProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);

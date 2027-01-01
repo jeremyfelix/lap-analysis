@@ -121,6 +121,21 @@
           <label><input type="checkbox" id="show-line"> Line</label>
           <label><input type="checkbox" id="show-slip"> Locks and slides</label>
         </fieldset>
+        <div id="section-strip" hidden>
+          <div class="strip">
+            <div class="strip-marks" id="strip-marks" aria-hidden="true"></div>
+            <div class="strip-bar" id="strip-bar">
+              <div class="strip-fill" id="strip-fill"></div>
+              <div class="strip-handle start" id="strip-start" role="slider" tabindex="0" aria-label="Start of section"></div>
+              <div class="strip-handle end" id="strip-end" role="slider" tabindex="0" aria-label="End of section"></div>
+            </div>
+          </div>
+          <p class="strip-text"><button type="button" class="term" data-def="section" aria-expanded="false">Custom section</button> <span id="section-text"></span></p>
+          <div class="strip-steps">
+            <span role="group" aria-label="Start of section">Start <button type="button" data-step="start" data-by="-5" aria-label="Start 5 m earlier">−5 m</button><button type="button" data-step="start" data-by="5" aria-label="Start 5 m later">+5 m</button></span>
+            <span role="group" aria-label="End of section">End <button type="button" data-step="end" data-by="-5" aria-label="End 5 m earlier">−5 m</button><button type="button" data-step="end" data-by="5" aria-label="End 5 m later">+5 m</button></span>
+          </div>
+        </div>
         <p class="note stale-why" id="stale-note" hidden></p>
         <div class="traces" id="traces"></div>
         <p class="note" id="slip-why"></p>
@@ -128,12 +143,12 @@
         <p class="note" id="g-note"></p>
         <div id="gg-wrap" hidden><h3><button type="button" class="term" data-def="g" aria-expanded="false">G-G</button>: lateral against longitudinal g</h3><div id="gg"></div></div>
         <details class="how" id="how"><summary>How to read this</summary>
-          <p class="note">Touch or point at a trace to read the laps. Drag across a trace with a mouse to zoom; double-click resets. A turn number above the traces, or a corner or segment name in the tables, zooms to it. To hold a reading while you scroll, press Lock on a phone or click the trace with a mouse (L or Enter from the keyboard); Esc lets go. Underlined words explain themselves when tapped or pointed at. Distance is from the start/finish line.</p>
+          <p class="note">Touch or point at a trace to read the laps. Drag across a trace with a mouse to zoom; double-click resets. A turn number above the traces, or a corner or segment name in the tables, zooms to it. Custom section, in the list of corners and segments, picks any other stretch. To hold a reading while you scroll, press Lock on a phone or click the trace with a mouse (L or Enter from the keyboard); Esc lets go. Underlined words explain themselves when tapped or pointed at. Distance is from the start/finish line.</p>
           <p class="note" id="how-map"></p>
           <p class="note" id="how-g"></p>
         </details>
         <div id="pair-segments-wrap">
-        <h3>Segment times, lap A against lap B</h3>
+        <h3 id="pair-title">Segment times, lap A against lap B</h3>
         <div class="scroll" tabindex="0" role="region" aria-label="Segment times of laps A and B"><table class="data pair" id="pair-segments"></table></div>
         </div>
         <div id="pair-corners-wrap">
@@ -145,7 +160,7 @@
 
       <div class="panel" role="tabpanel" id="panel-corners" aria-labelledby="tab-corners" hidden>
       <section class="card" id="corners-card">
-        <h2>Corner by corner</h2>
+        <h2 id="corners-title">Corner by corner</h2>
         <div class="turn-row">
           <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
           <button type="button" id="turn-show">Show on traces</button>
@@ -153,9 +168,10 @@
         <p class="note" id="corners-detected">Corner numbers are detected by this app, not the circuit’s official ones.</p>
         <p class="note" id="nocorners" hidden>No corners were detected on the ticked laps.</p>
         <p id="corner-best"></p>
+        <p id="corner-typical"></p>
         <p id="corner-grip"></p>
         <fieldset class="nav-by sort" id="corner-sort"><legend>Sort by</legend>
-          <label><input type="radio" name="corner-sort" id="sort-corner"> Corner time</label>
+          <label><input type="radio" name="corner-sort" id="sort-corner"> <span id="sort-corner-text">Corner time</span></label>
           <label><input type="radio" name="corner-sort" id="sort-lap"> Lap time</label>
         </fieldset>
         <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics"><table class="data" id="corners-table"></table></div>
@@ -217,6 +233,7 @@
       <details class="card" id="definitions">
         <summary>Definitions and caveats</summary>
         <dl>
+          <dt id="d-section">Custom section</dt><dd id="dd-section"><span class="short">Any stretch of the lap of 30 m or more, picked on the traces; it can’t run across the start/finish line.</span> Drag across a trace with a mouse, or choose Custom section and move the ends of the strip (with the keyboard: arrows move 1 m, Shift or Page Up and Down 25 m; on a touch screen, buttons move each end 5 m). Section time is the time from its start to its end. Entry speed is the speed at the start and exit speed at the end. Brake point, peak brake and release belong to the heaviest braking, by pressure over time, among those starting in the section. A lap has figures only if it covers all of it.</dd>
           <dt id="d-corner-time">Corner time and gates</dt><dd id="dd-corner-time"><span class="short">The time between two places that are the same for every lap: from before the braking to the corner’s exit.</span> The start is the earlier of where the corner’s window begins and 20 m before the reference lap first braked for it, but never before the previous corner’s exit, so no ground is counted twice. The end is the corner’s exit: the point where exit speed is read. The note under the table gives both in metres. A lap can be quickest through a corner and still lose the time on the straight after it with a slow exit, so read it with exit speed. An incomplete lap has a corner time only if it covers both places.</dd>
           <dt id="d-entry">Entry speed</dt><dd id="dd-entry">Speed where the bend begins on the reference lap, the same place for every lap.</dd>
           <dt id="d-brake-point">Brake point</dt><dd id="dd-brake-point">Brake first over 5%, held 0.1 s. With several applications, the one with the most pressure over time; applications under 30 m apart are joined.</dd>
