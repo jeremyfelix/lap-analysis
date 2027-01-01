@@ -57,8 +57,10 @@ test('corner across the start/finish line', async () => {
     assert.ok(m.full_throttle_m !== null && m.full_throttle_m < 200, 'full throttle after the line: ' + m.full_throttle_m);
     assert.ok(Math.abs(m.min_speed_kmh - Math.sqrt(18 * 40) * 3.6) < 2);
   }
-  /* the recording stops 120 m after the last line, short of that corner's exit point */
-  const exits = x.laps.map((_, i) => tm(x, t, i).exit_speed_kmh);
+  /* the recording stops 120 m after the last line, short of the exit point of the corner each lap ends in */
+  const first = x.laps[0].prep, ends = A.turnInfo(A.detectCorners(first).corners, first).find((u) => u.wraps);
+  assert.ok(ends.exit > x.L, 'exit ' + ends.exit);
+  const exits = x.laps.map((l) => A.turnMetrics(l.prep, ends, x.s.fs).exit_speed_kmh);
   assert.ok(exits[0] > 150 && exits[2] === null, 'no made-up exit speed: ' + exits);
 });
 
@@ -172,9 +174,10 @@ test('brake board counts down to one fixed point per corner', async () => {
   };
   const layout = [...side, ...side, ...side, ...side], starts = [0, 1, 2, 3].map((k) => 500 + k * (500 + bendLen));
   check(await analyse(layout), 'turn_in', starts);
-  /* no steering channel, or a turn-in too far from the apex: the start of the bend instead */
+  /* no steering channel: the start of the bend instead */
   check(await analyse(layout, { omit: ['SteeringWheelAngle'] }), 'bend', starts);
-  check(await analyse(TRACKS.oval), 'bend', [400, 800 + Math.round(Math.PI * 150)]);
+  /* in a long corner the turn-in counts however far on the tightest point is */
+  check(await analyse(TRACKS.oval), 'turn_in', [400, 800 + Math.round(Math.PI * 150)]);
 });
 
 test('brake board across the start/finish line, after the zero point, and without braking', async () => {

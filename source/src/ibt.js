@@ -18,8 +18,9 @@
    *   1: the number itself
    *   2: G-forces (LatAccel, LongAccel)
    *   3: wheel speeds and the car's velocity in its own frame, for locks and slides
-   *   4: how wet the track was, the rain and the tyres, to keep wet and dry apart */
-  const DATA_VERSION = 4;
+   *   4: how wet the track was, the rain and the tyres, to keep wet and dry apart
+   *   5: laps iRacing did not accept (flags.invalid), and times by the sim's own tick count */
+  const DATA_VERSION = 5;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -131,6 +132,24 @@
   function fileNameStart(name) {
     const m = /(\d{4})-(\d\d)-(\d\d)[ _](\d\d)-(\d\d)-(\d\d)/.exec(name || '');
     return m ? new Date(+m[1], m[2] - 1, +m[3], +m[4], +m[5], +m[6]).getTime() : 0;
+  }
+
+  /* SessionTime slips by a sample now and then against the sim's tick count, which puts a lap and the segment it happens
+   * in about 17 ms out. The ticks agree with the official lap times, so time runs on them. Where the two part by more
+   * than a slip (a gap, a new session) the step is SessionTime's. */
+  function steadyClock(ch, n, fs) {
+    const T = ch.SessionTime, K = ch.SessionTick;
+    if (!K) return;
+    const slip = 3.5 / fs;
+    let ticks = 0, time = 0;
+    for (let i = 1; i < n; i++) { const dk = K[i] - K[i - 1], dt = T[i] - T[i - 1]; if (dk >= 0 && dk < fs / 2 && dt >= 0 && dt < 0.5) { ticks += dk; time += dt; } }
+    /* ticks at some other rate than the recording's */
+    if (!(time > 0) || Math.abs(ticks / time / fs - 1) > 0.02) return;
+    for (let i = 1, was = T[0]; i < n; i++) {
+      const dt = T[i] - was, dk = K[i] - K[i - 1];
+      was = T[i];
+      T[i] = T[i - 1] + (dk >= 0 && Math.abs(dt - dk / fs) <= slip ? dk / fs : dt);
+    }
   }
 
   /* Split the recording into complete laps at real start/finish crossings. */
@@ -283,7 +302,7 @@
     const n0 = i0 - a, n1 = i1 - a, computed = t1 - t0;
 
     /* official time: LapLastLapTime once it has updated after the line, checked against the crossing time */
-    let official = computed, timeSource = 'crossing';
+    let official = computed, timeSource = 'crossing', invalid = false;
     const last = ch.LapLastLapTime;
     if (last) {
       const tol = Math.max(0.05, 2 / fs);
@@ -291,11 +310,15 @@
       const end = Math.min(n - 1, i1 + Math.round(8 * fs));
       if (Math.abs(last[at] - computed) <= tol) { official = last[at]; timeSource = 'official'; }
       else for (let i = i1 + 1; i <= end; i++) if (Math.abs(last[i] - computed) <= tol) { official = last[i]; timeSource = 'official'; break; }
+      /* -1 once the sim has had time to publish: it did not accept the lap */
+      invalid = timeSource === 'crossing' && i1 + Math.round(3 * fs) <= n - 1 && last[end] < 0;
     }
     official = Math.round(official * 1e4) / 1e4;
 
     const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : lap.seq;
-    return Object.assign({ num, official, computed, timeSource }, summarise(ch, L, i0, i1, lap.jump, tyres), { n0, n1, s });
+    const sum = summarise(ch, L, i0, i1, lap.jump, tyres);
+    sum.flags.invalid = invalid;
+    return Object.assign({ num, official, computed, timeSource }, sum, { n0, n1, s });
   }
 
   /* Incomplete laps: unbroken running that belongs to no complete lap, covering a tenth of the track or more. */
@@ -343,6 +366,7 @@
     const { ch, n } = await readChannels(blob, hd, onProgress);
     const info = sessionInfo(hd.yaml, ch.SessionNum ? ch.SessionNum[n - 1] : 0);
     const fs = hd.tickRate;
+    steadyClock(ch, n, fs);
     let L = info.track.lengthM;
     const stated = !!L;
     if (!L) {

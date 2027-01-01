@@ -179,7 +179,7 @@
   /* name, direction, speed window, brake window, exit point, apex method */
   const SEBRING_TURNS = [
     ['T1', 'L', [400, 650], [250, 600], 700, 'max', 'high'],
-    ['T2', 'R', [690, 790], null, 780, 'max', 'medium-high'],
+    ['T2', 'R', [690, 830], null, 780, 'centroid', 'medium-high'],
     ['T3', 'L', [880, 975], [780, 960], 1000, 'max', 'high'],
     ['T4', 'R', [976, 1045], null, 1045, 'max', 'medium-high'],
     ['T5', 'L', [1058, 1195], [1030, 1180], 1220, 'max', 'high'],
@@ -266,7 +266,8 @@
       for (const stop = Math.floor(t.win[0]); entry > stop && bendAt(entry - 1) >= 0.25 * peakK;) entry--;
       return Object.assign({}, t, {
         apex: Math.floor(apex), apexLap, entry, minRadius: peakK > 0 ? Math.round(1 / peakK) : null, refMin: rd(minV),
-        turnInThreshold: rd(Math.max(8, 0.25 * peak))
+        /* a quarter of the peak, at least 8 degrees; a bend that takes less than 16 goes by half its peak, or it would never be reached */
+        turnInThreshold: rd(Math.max(2, Math.min(8, 0.5 * peak), 0.25 * peak))
       });
     });
     /* the second of a double apex, its window starting where the first one's ends the same way round: steering held since
@@ -355,11 +356,33 @@
     }
     return groups;
   }
-  /* gps: the reference lap's x and y are positions, not a path worked out from the yaw rate itself */
-  function detectCorners(ref, gps) {
+  /* gps: the lap's x and y are positions, not a path worked out from the yaw rate itself */
+  function lapBends(prep, gps) {
+    const c = refCurvature(prep);
+    return gps === false || prep.D.length < 50 ? { curv: c, slid: [] } : mendSlides(c, prep, 1 / 700);
+  }
+  /* The bends of the track as the laps usually drive them: the median curvature at each metre. One lap's line makes a
+   * gentle bend come and go and moves the tightest point of a long one, so corners found on the reference lap alone
+   * changed number with it. */
+  const bendsOf = new WeakMap();
+  function usualBends(laps) {
+    const each = laps.map((l) => { let b = bendsOf.get(l.prep); if (!b) bendsOf.set(l.prep, (b = lapBends(l.prep, l.gps))); return b; });
+    if (each.length === 1) return each[0];
+    const n = each[0].curv.length, curv = new Float64Array(n), slid = new Array(n), at = new Float64Array(each.length), h = each.length >> 1;
+    for (let i = 0; i < n; i++) {
+      let s = 0;
+      each.forEach((b, k) => { at[k] = b.curv[i]; if (b.slid[i]) s++; });
+      at.sort();
+      curv[i] = each.length % 2 ? at[h] : (at[h - 1] + at[h]) / 2;
+      slid[i] = s * 2 > each.length;
+    }
+    return { curv, slid };
+  }
+  /* bends: from usualBends; without it, those of the reference lap. Braking is the reference lap's either way */
+  function detectCorners(ref, gps, bends) {
     const L = ref.L, N = Math.max(8, ref.D.length - 1);
     const TH = 1 / 700;
-    const yawCurv = refCurvature(ref), { curv: c, slid } = gps === false || ref.D.length < 50 ? { curv: yawCurv, slid: [] } : mendSlides(yawCurv, ref, TH);
+    const { curv: c, slid } = bends || lapBends(ref, gps);
     let start = 0;
     for (let i = 0; i < N; i++) if (Math.abs(c[i]) < Math.abs(c[start])) start = i;
     const at = (j) => c[(start + j) % N];
@@ -532,7 +555,9 @@
         if (p && a - p[1] < samples(0.3, fs)) p[1] = b; else merged.push([a, b]);
       }
       const c = merged.find(([a, b]) => b - a >= samples(0.2, fs) && d[a] < ap + 30 && d[b - 1] > ap - 30);
-      if (c && d[c[0]] >= ap - 150 && (turn.heldFrom === null || d[c[0]] > turn.heldFrom)) out.turn_in_m = norm(d[c[0]]);
+      /* its own turn-in, not steering held since the corner before: within 150 m of the apex, or, as the tightest point of a
+       * long corner can be further on than that, from 50 m before the window */
+      if (c && d[c[0]] >= Math.min(ap - 150, win[0] - 50) && (turn.heldFrom === null || d[c[0]] > turn.heldFrom)) out.turn_in_m = norm(d[c[0]]);
     }
     /* throttle pickup and full throttle, searched up to the next corner's braking */
     const search = (x) => { let lo = v0, hi = v1; while (lo < hi) { const m = (lo + hi) >> 1; if (d[m] < x) lo = m + 1; else hi = m; } return lo; };
@@ -692,7 +717,7 @@
   /* wet: whether the laps' group is a wet one. A lap in the other condition is flagged as such, and is neither the best nor slow */
   function flagLaps(laps, withIncidents, wet) {
     const other = (l) => typeof wet === 'boolean' && isWetLap(l) !== wet;
-    const hard = (l) => l.flags.pit || l.flags.stop || l.flags.reset;
+    const hard = (l) => l.flags.pit || l.flags.stop || l.flags.reset || l.flags.invalid;
     let best = Infinity;
     for (const l of laps) if (!hard(l) && !other(l)) best = Math.min(best, l.official);
     return laps.map((l) => {
@@ -700,6 +725,7 @@
       if (l.flags.pit) f.push('pit');
       if (l.flags.stop) f.push('stop');
       if (l.flags.reset) f.push('reset');
+      if (l.flags.invalid) f.push('invalid');
       if (l.incidents.length) f.push('incident');
       if (other(l)) f.push(wet ? 'dry' : 'wet');
       else if (l.official > best * PACE_SLOW) f.push('slow');
@@ -719,7 +745,7 @@
       turns = turnInfo(profile.turns, ref.prep);
       segments = profile.segments.map((s) => Object.assign({}, s));
     } else {
-      const det = detectCorners(ref.prep, ref.gps);
+      const det = detectCorners(ref.prep, ref.gps, usualBends(laps));
       turns = turnInfo(det.corners, ref.prep, det.curv).map((t, i) => Object.assign(t, { name: det.corners[i].name }));
       segments = buildSegments(laps.map((l) => l.prep), det.corners, L);
     }
@@ -758,10 +784,11 @@
       }
       return { id: b.id, time: b.time, gain: refSeg[i].time - b.time, cleanId: clean && clean.id, cleanTime: clean && clean.time };
     });
+    /* the segments add up to the time between crossings, so that is what they are compared with */
     const total = bests.reduce((a, b) => a + b.time, 0);
     return {
       refId: ref.id, detected, turns, segments, perLap, bests,
-      theoretical: { time: total, fastestId: byTime[0].id, gain: byTime[0].time - total, gainVsRef: ref.time - total }
+      theoretical: { time: total, fastestId: byTime[0].id, gain: byTime[0].prep.lap.computed - total, gainVsRef: ref.prep.lap.computed - total }
     };
   }
 
@@ -1133,7 +1160,7 @@
   }
   /* the laps of one session, in order */
   function stints(laps) {
-    const clean = (l) => !offTrack(l) && !l.incidents.length;
+    const clean = (l) => !offTrack(l) && !l.flags.invalid && !l.incidents.length;
     const limit = Math.min(...laps.filter(clean).map((l) => l.official)) * PACE_SLOW;
     const groups = [];
     let cur = null, prev = null;
@@ -1593,6 +1620,7 @@
     if (!s.partials) out.push('incomplete laps');
     /* null: the file never had it */
     if (laps.length && !laps.some((l) => l.cond.wetness !== undefined)) out.push('wet or dry track');
+    if (s.laps.length && !s.laps.some((l) => l.flags.invalid !== undefined)) out.push('laps iRacing did not accept');
     /* before the G-forces: at the end of the list, its own "and" would run into the sentence's */
     if (laps.length && !laps.some((l) => l.s.wheels && l.s.vx)) out.push('locks and slides');
     if (laps.length && !laps.some((l) => l.s.gLat)) out.push(...(laps.some((l) => l.s.gear) ? ['G-forces', 'downshift checks'] : ['G-forces']));
