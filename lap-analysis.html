@@ -1575,12 +1575,42 @@ SOFTWARE.*/
   const SEBRING_SEGMENTS = [['T1-2', 0, 780], ['T3-5', 780, 1220], ['T6', 1220, 1750], ['T7-9', 1750, 2560], ['T10-12', 2560, 3100],
     ['T13', 3100, 3550], ['T14', 3550, 3840], ['T15-16', 3840, 4800], ['T17', 4800, null]];
 
+  /* ---------- the Circuit Bugatti turn table and segments, numbered as the circuit does ---------- */
+  /* windows measured on wet laps in an F4 car, and the braking checked against dry ones; 7/8 and 13/14 are double apexes, split where the line opens between them */
+  const BUGATTI_TURNS = [
+    ['T1', 'R', [450, 650], null, 650, 'centroid', 'medium'],
+    ['T2', 'L', [770, 865], [500, 850], 866, 'max', 'high'],
+    ['T3', 'R', [866, 985], [850, 970], 1000, 'max', 'high'],
+    ['T4', 'L', [985, 1145], null, 1110, 'centroid', 'medium'],
+    ['T5', 'R', [1150, 1505], [1080, 1300], 1560, 'centroid', 'medium-high'],
+    ['T6', 'L', [1650, 1950], [1540, 1780], 2030, 'max', 'high'],
+    ['T7', 'R', [2225, 2330], [2060, 2320], 2330, 'max', 'high'],
+    ['T8', 'R', [2330, 2430], null, 2540, 'max', 'medium-high'],
+    ['T9', 'L', [2990, 3116], [2800, 3100], 3117, 'max', 'high'],
+    ['T10', 'R', [3117, 3240], null, 3300, 'max', 'medium-high'],
+    ['T11', 'R', [3400, 3570], [3300, 3540], 3560, 'max', 'high'],
+    ['T12', 'L', [3572, 3765], [3540, 3650], 3765, 'max', 'high'],
+    ['T13', 'R', [3795, 3905], [3700, 3900], 3905, 'max', 'high'],
+    ['T14', 'R', [3905, 4000], null, 4080, 'max', 'medium-high']];
+  const BUGATTI_SEGMENTS = [['T1-3', 0, 1050], ['T4-5', 1050, 1540], ['T6', 1540, 2080], ['T7-8', 2080, 2810], ['T9-10', 2810, 3310],
+    ['T11-12', 3310, 3770], ['T13-14', 3770, null]];
+
   function isSebring(track) { return track.display === 'Sebring International Raceway' && track.config === 'International'; }
-  function sebringProfile(L) {
+  /* circuits with a built-in table: name, which recordings are of it, turns, segments */
+  const PROFILES = [
+    ['Sebring International', isSebring, SEBRING_TURNS, SEBRING_SEGMENTS],
+    ['Circuit Bugatti', (track) => track.name === 'lemans bugatti' && !track.config, BUGATTI_TURNS, BUGATTI_SEGMENTS]];
+  function buildProfile([name, , turns, segments], L) {
     return {
-      turns: SEBRING_TURNS.map(([name, dir, win, bw, exit, method, confidence]) => ({ name, dir, win, bw, exit, method, confidence, wraps: false })),
-      segments: SEBRING_SEGMENTS.map(([label, a, b]) => ({ label, start: a, end: b === null ? L : b }))
+      name,
+      turns: turns.map(([name, dir, win, bw, exit, method, confidence]) => ({ name, dir, win, bw, exit, method, confidence, wraps: false })),
+      segments: segments.map(([label, a, b]) => ({ label, start: a, end: b === null ? L : b }))
     };
+  }
+  const sebringProfile = (L) => buildProfile(PROFILES[0], L);
+  function trackProfile(track, L) {
+    const p = PROFILES.find((x) => x[1](track));
+    return p ? buildProfile(p, L) : null;
   }
 
   /* apex, radius and turn-in threshold of each corner, from the reference lap */
@@ -1591,7 +1621,7 @@ SOFTWARE.*/
   }
   function turnInfo(turns, ref, curv) {
     const c = curv || refCurvature(ref), N = ref.D.length, L = ref.L, M = N - 1;
-    return turns.map((t) => {
+    const out = turns.map((t) => {
       const sg = t.dir === 'L' ? 1 : -1;
       let peakK = 0, apex = Math.round(t.win[0]), sk = 0, sdk = 0, minV = Infinity, peak = 0;
       for (let m = Math.floor(t.win[0]); m < Math.floor(t.win[1]); m++) {
@@ -1616,6 +1646,10 @@ SOFTWARE.*/
         turnInThreshold: rd(Math.max(8, 0.25 * peak))
       });
     });
+    /* the second of a double apex, its window starting where the first one's ends the same way round: steering held since
+     * before the first apex is that one's turn-in, not its own */
+    out.forEach((t, i) => { const p = out[i - 1]; t.heldFrom = p && p.dir === t.dir && p.win[1] === t.win[0] ? p.apex : null; });
+    return out;
   }
 
   /* ---------- automatic corner detection ---------- */
@@ -1875,7 +1909,7 @@ SOFTWARE.*/
         if (p && a - p[1] < samples(0.3, fs)) p[1] = b; else merged.push([a, b]);
       }
       const c = merged.find(([a, b]) => b - a >= samples(0.2, fs) && d[a] < ap + 30 && d[b - 1] > ap - 30);
-      if (c && d[c[0]] >= ap - 150) out.turn_in_m = norm(d[c[0]]);
+      if (c && d[c[0]] >= ap - 150 && (turn.heldFrom === null || d[c[0]] > turn.heldFrom)) out.turn_in_m = norm(d[c[0]]);
     }
     /* throttle pickup and full throttle, searched up to the next corner's braking */
     const search = (x) => { let lo = v0, hi = v1; while (lo < hi) { const m = (lo + hi) >> 1; if (d[m] < x) lo = m + 1; else hi = m; } return lo; };
@@ -2942,7 +2976,7 @@ SOFTWARE.*/
     return out;
   }
 
-  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
+  const Analysis = { UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, trackProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
 })(typeof self !== 'undefined' ? self : globalThis);
@@ -3053,7 +3087,7 @@ SOFTWARE.*/
     const has = (q, i) => !Number.isNaN(q.x[i]);
     /* things that keep their size on screen: where they are in the world, redrawn on every move */
     const fixed = [];
-    const pin = (el, x, y, place) => fixed.push({ el, x, y: Y(y), place });
+    const pin = (el, x, y, place, first) => fixed[first ? 'unshift' : 'push']({ el, x, y: Y(y), place });
     cfg.laps.forEach((q, j) => {
       for (const i of q.brakes) {
         const [tx, ty] = dir(q, i), side = j ? -1 : 1, el = over.append('line').attr('class', 'tick').style('stroke', q.color);
@@ -3068,7 +3102,7 @@ SOFTWARE.*/
       const [tx, ty] = dir(q, i), side = j ? -1 : 1, el = over.append('text').attr('class', 'slip-letter').attr('text-anchor', 'middle').style('fill', e.color).text(e.letter);
       pin(el, q.x[i], q.y[i], (px, py) => {
         let out = 14, x, y;
-        do { x = px + side * out * ty; y = py - side * out * tx; out += 11; } while (out < 70 && taken.some(([u, v]) => Math.hypot(u - x, v - y) < 11));
+        do { x = px + side * out * ty; y = py - side * out * tx; out += 11; } while (out < 70 && (taken.some(([u, v]) => Math.hypot(u - x, v - y) < 11) || names.some(([u, v, r]) => Math.abs(u - x) < r + 7 && Math.abs(v - y) < 13)));
         taken.push([x, y]);
         el.attr('x', x).attr('y', y + 4);
       });
@@ -3079,13 +3113,51 @@ SOFTWARE.*/
     if (first) {
       const [tx, ty] = dir(first, 0), bar = over.append('line').attr('class', 'sf-line-at'), text = over.append('text').attr('text-anchor', 'middle').text('S/F');
       pin(bar, first.x[0], first.y[0], (px, py) => bar.attr('x1', px - 14 * ty).attr('y1', py + 14 * tx).attr('x2', px + 14 * ty).attr('y2', py - 14 * tx));
-      pin(text, first.x[0], first.y[0], (px, py) => text.attr('x', px - 28 * ty).attr('y', py + 28 * tx + 4));
+      pin(text, first.x[0], first.y[0], (px, py) => { const x = px - 28 * ty, y = py + 28 * tx; text.attr('x', x).attr('y', y + 4); taken.push([x, y]); });
     }
+    /* a corner's name goes outside the bend, or the nearest place to that where it is clear of other names, the scale and the
+     * edge, and not by another corner or part of the track. Placed before the letters, which make way for it. half: half its width; (nx, ny): outwards on screen */
+    const track = cfg.laps[0], spots = d3.range(0, cfg.n, 5).filter((i) => has(track, i)).map((i) => [i, track.x[i], Y(track.y[i])]);
+    const TURNS = [0, 30, -30, 60, -60, 90, -90, 150, -150, 180], OUT = [26, 20, 34, 44];
+    let names = [], drawn = [], apexes = [], scaleBox = [0, 0];
+    function labelPlacer(at, nx, ny, half) {
+      let last = null;
+      return (px, py) => {
+        let best = null, least = Infinity;
+        for (const deg of TURNS) for (const out of OUT) {
+          const a = deg * Math.PI / 180, x = px + out * (nx * Math.cos(a) - ny * Math.sin(a)), y = py + out * (nx * Math.sin(a) + ny * Math.cos(a));
+          /* gaps between the name's box and a point */
+          const gap = (u, v) => Math.hypot(Math.max(0, Math.abs(u - x) - half), Math.max(0, Math.abs(v - y) - 6));
+          const key = deg + '/' + out;
+          /* staying put counts for something, so that names don't hop about while zooming */
+          let cost = Math.abs(deg) / 12 + Math.abs(out - 26) / 3 - (key === last ? 5 : 0);
+          if (x < half + 2 || x > w - half - 2 || y < 10 || y > h - 10) cost += 60;
+          if (x - half < scaleBox[0] && y > scaleBox[1]) cost += 60;
+          for (const [u, v, r] of names) if (Math.abs(u - x) < r + half + 3 && Math.abs(v - y) < 15) cost += 60;
+          for (const [u, v] of taken) cost += 3 * Math.max(0, 8 - gap(u, v));
+          for (const [i, u, v] of apexes) if (i !== at) cost += 3 * Math.max(0, out + 8 - Math.hypot(u - x, v - y));
+          let own = 0, other = 0;
+          for (const [i, u, v] of drawn) {
+            if (Math.abs(u - x) > 40 || Math.abs(v - y) > 30) continue;
+            const away = Math.abs(i - at);
+            if (Math.min(away, cfg.n - away) < 50) own = Math.max(own, 6 - gap(u, v)); else other = Math.max(other, 16 - gap(u, v));
+          }
+          cost += 4 * own + 2 * other;
+          if (cost < least) { least = cost; best = [x, y, key]; }
+        }
+        last = best[2];
+        names.push([best[0], best[1], half]);
+        return best;
+      };
+    }
+    const corners = [];
     for (const c of cfg.corners) {
       const i = Math.max(0, Math.min(cfg.n - 1, Math.round(c.at))), q = cfg.laps.find((l) => has(l, i));
       if (!q) continue;
+      corners.push([i, q.x[i], Y(q.y[i])]);
       const [tx, ty] = dir(q, i), side = c.dir === 'L' ? 1 : -1, el = over.append('text').attr('class', 'corner').attr('text-anchor', 'middle').text(c.label);
-      pin(el, q.x[i], q.y[i], (px, py) => el.attr('x', px - side * 26 * ty).attr('y', py + side * 26 * tx + 4));
+      const place = labelPlacer(i, -side * ty, side * tx, c.label.length * 4.5);
+      pin(el, q.x[i], q.y[i], (px, py) => { const [x, y] = place(px, py); el.attr('x', x).attr('y', y + 4); }, true);
     }
     const marks = cfg.laps.map((q) => {
       const m = over.append('g').attr('class', 'mv-mark');
@@ -3110,10 +3182,13 @@ SOFTWARE.*/
     const fitScale = (e) => Math.min((w - 80) / (e[2] - e[0] || 1), (h - 72) / (e[3] - e[1] || 1));
     function redraw() {
       world.attr('transform', t);
-      taken = [];
-      for (const f of fixed) f.place(t.applyX(f.x), t.applyY(f.y));
       let len = 1;
       for (const v of [2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) if (v * t.k <= w * 0.35) len = v;
+      taken = []; names = [];
+      scaleBox = [70 + len * t.k, h - 30];
+      drawn = spots.map(([i, x, y]) => [i, t.applyX(x), t.applyY(y)]).filter(([, x, y]) => x > -60 && x < w + 60 && y > -60 && y < h + 60);
+      apexes = corners.map(([i, x, y]) => [i, t.applyX(x), t.applyY(y)]);
+      for (const f of fixed) f.place(t.applyX(f.x), t.applyY(f.y));
       scalePath.attr('d', 'M10 ' + (h - 14) + 'v6h' + len * t.k + 'v-6');
       scaleText.attr('x', 16 + len * t.k).attr('y', h - 7).text(len + ' m');
       cfg.laps.forEach((q, j) => {
@@ -3607,13 +3682,13 @@ SOFTWARE.*/
     const saved = prefs.names[tk] || { corners: [], segments: [] };
     const near = (a, b) => Math.min(Math.abs(a - b), L - Math.abs(a - b));
     const cornerName = (c) => { const m = saved.corners.find((x) => near(x.at, c.apexLap) < 40); return m ? m.name : c.name; };
-    const profile = A.isSebring(first.track) ? A.sebringProfile(L) : null;
+    const profile = A.trackProfile(first.track, L);
     const fs = first.fs;
     const result = selected.length ? A.analyze({ laps: selected, refId: prefs.refs[prefs.group], L, fs, profile, names: { corner: cornerName }, cache: (cache[prefs.group] = cache[prefs.group] || {}) }) : null;
     const partials = partialList(list, names);
     /* no session of this track and car has a complete lap: the traces compare incomplete ones, with no reference lap */
     const bare = !laps.length && partials.length > 0;
-    model = { groups: all, list, names, first, L, wet, laps, own, selected, partials, pool: selected.concat(partials), result, bare, profile: !!profile, trackKey: tk, cornerName };
+    model = { groups: all, list, names, first, L, wet, laps, own, selected, partials, pool: selected.concat(partials), result, bare, profile: profile ? profile.name : '', trackKey: tk, cornerName };
     pruneSlots();
     const has = (id) => model.pool.some((l) => l.id === id);
     if (bare) {
@@ -5206,7 +5281,7 @@ SOFTWARE.*/
     notes.push(...inc);
     $('def-laps').textContent = notes.join(' ');
     $('def-corners').textContent = model.bare ? '' : model.profile
-      ? 'Turn numbers and segments come from the built-in Sebring International table, matched from the track shape.'
+      ? 'Turn numbers and segments come from the built-in ' + model.profile + ' table, placed by distance round the lap.'
       : 'Corners were detected from the reference lap’s yaw rate and speed. Their numbers are this app’s, not the circuit’s official ones. Segment boundaries sit on flat-out, off-brake stretches before braking zones.';
   }
 

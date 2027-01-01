@@ -114,7 +114,7 @@ function makeIbt(layout, opts = {}) {
   const bufLen = vars.reduce((n, [, type]) => n + SIZE[type], 0);
   const tr = opts.track || {};
   const yaml = Buffer.from(['---', 'WeekendInfo:', ` TrackName: ${tr.name || 'synthetic'}`, ' TrackID: 1', ` TrackLength: ${(L / 1000).toFixed(4)} km`,
-    ` TrackDisplayName: "${tr.display || 'Synthetic Ring'}"`, ` TrackDisplayShortName: "${tr.short || 'Synth'}"`, ` TrackConfigName: "${tr.config || 'Full'}"`,
+    ` TrackDisplayName: "${tr.display || 'Synthetic Ring'}"`, ` TrackDisplayShortName: "${tr.short || 'Synth'}"`, ` TrackConfigName: "${tr.config === undefined ? 'Full' : tr.config}"`,
     'SessionInfo:', ' Sessions:', ' - SessionNum: 0', '   SessionType: Practice', 'DriverInfo:', ' DriverCarIdx: 0',
     ...(opts.wet === undefined ? [] : [' DriverTires:', ' - TireIndex: 0', '   TireCompoundType: "Hard"', ' - TireIndex: 1', '   TireCompoundType: "Wet"']), ' Drivers:', ' - CarIdx: 0',
     `   CarScreenName: "${opts.car || 'Test Car'}"`, `   CarPath: ${opts.carPath || 'testcar'}`, '...', ''].join('\n'));
@@ -147,7 +147,15 @@ const TRACKS = {
   short: [[120, 0], arc(180, 30), [120, 0], arc(180, 30)]
 };
 
-module.exports = { makeIbt, TRACKS, arc };
+/* roughly the Circuit Bugatti, 4119 m, for its built-in turn table: [where a bend begins, degrees left, radius] */
+const BENDS = [[540, -37, 184], [815, 60, 44], [873, -70, 50], [1032, 20, 183], [1240, -163, 55], [1725, 100, 41], [2272, -90, 30], [2346, -60, 40],
+  [3048, 60, 55], [3128, -30, 80], [3462, -80, 51], [3590, 60, 49], [3848, -70, 34], [3925, -60, 44]];
+const BUGATTI = [];
+let end = 0;
+for (const [at, deg, r] of BENDS) { const bend = arc(deg, r); BUGATTI.push([at - end, 0], bend); end = at + Math.round(bend[0]); }
+BUGATTI.push([4119 - end, 0]);
+
+module.exports = { makeIbt, TRACKS, BUGATTI, arc };
 
 if (require.main === module && process.argv[2]) {
   const fs = require('node:fs'), dir = process.argv[2];

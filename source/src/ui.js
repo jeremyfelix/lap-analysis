@@ -271,13 +271,13 @@
     const saved = prefs.names[tk] || { corners: [], segments: [] };
     const near = (a, b) => Math.min(Math.abs(a - b), L - Math.abs(a - b));
     const cornerName = (c) => { const m = saved.corners.find((x) => near(x.at, c.apexLap) < 40); return m ? m.name : c.name; };
-    const profile = A.isSebring(first.track) ? A.sebringProfile(L) : null;
+    const profile = A.trackProfile(first.track, L);
     const fs = first.fs;
     const result = selected.length ? A.analyze({ laps: selected, refId: prefs.refs[prefs.group], L, fs, profile, names: { corner: cornerName }, cache: (cache[prefs.group] = cache[prefs.group] || {}) }) : null;
     const partials = partialList(list, names);
     /* no session of this track and car has a complete lap: the traces compare incomplete ones, with no reference lap */
     const bare = !laps.length && partials.length > 0;
-    model = { groups: all, list, names, first, L, wet, laps, own, selected, partials, pool: selected.concat(partials), result, bare, profile: !!profile, trackKey: tk, cornerName };
+    model = { groups: all, list, names, first, L, wet, laps, own, selected, partials, pool: selected.concat(partials), result, bare, profile: profile ? profile.name : '', trackKey: tk, cornerName };
     pruneSlots();
     const has = (id) => model.pool.some((l) => l.id === id);
     if (bare) {
@@ -1870,7 +1870,7 @@
     notes.push(...inc);
     $('def-laps').textContent = notes.join(' ');
     $('def-corners').textContent = model.bare ? '' : model.profile
-      ? 'Turn numbers and segments come from the built-in Sebring International table, matched from the track shape.'
+      ? 'Turn numbers and segments come from the built-in ' + model.profile + ' table, placed by distance round the lap.'
       : 'Corners were detected from the reference lap’s yaw rate and speed. Their numbers are this app’s, not the circuit’s official ones. Segment boundaries sit on flat-out, off-brake stretches before braking zones.';
   }
 

@@ -53,7 +53,7 @@
     const has = (q, i) => !Number.isNaN(q.x[i]);
     /* things that keep their size on screen: where they are in the world, redrawn on every move */
     const fixed = [];
-    const pin = (el, x, y, place) => fixed.push({ el, x, y: Y(y), place });
+    const pin = (el, x, y, place, first) => fixed[first ? 'unshift' : 'push']({ el, x, y: Y(y), place });
     cfg.laps.forEach((q, j) => {
       for (const i of q.brakes) {
         const [tx, ty] = dir(q, i), side = j ? -1 : 1, el = over.append('line').attr('class', 'tick').style('stroke', q.color);
@@ -68,7 +68,7 @@
       const [tx, ty] = dir(q, i), side = j ? -1 : 1, el = over.append('text').attr('class', 'slip-letter').attr('text-anchor', 'middle').style('fill', e.color).text(e.letter);
       pin(el, q.x[i], q.y[i], (px, py) => {
         let out = 14, x, y;
-        do { x = px + side * out * ty; y = py - side * out * tx; out += 11; } while (out < 70 && taken.some(([u, v]) => Math.hypot(u - x, v - y) < 11));
+        do { x = px + side * out * ty; y = py - side * out * tx; out += 11; } while (out < 70 && (taken.some(([u, v]) => Math.hypot(u - x, v - y) < 11) || names.some(([u, v, r]) => Math.abs(u - x) < r + 7 && Math.abs(v - y) < 13)));
         taken.push([x, y]);
         el.attr('x', x).attr('y', y + 4);
       });
@@ -79,13 +79,51 @@
     if (first) {
       const [tx, ty] = dir(first, 0), bar = over.append('line').attr('class', 'sf-line-at'), text = over.append('text').attr('text-anchor', 'middle').text('S/F');
       pin(bar, first.x[0], first.y[0], (px, py) => bar.attr('x1', px - 14 * ty).attr('y1', py + 14 * tx).attr('x2', px + 14 * ty).attr('y2', py - 14 * tx));
-      pin(text, first.x[0], first.y[0], (px, py) => text.attr('x', px - 28 * ty).attr('y', py + 28 * tx + 4));
+      pin(text, first.x[0], first.y[0], (px, py) => { const x = px - 28 * ty, y = py + 28 * tx; text.attr('x', x).attr('y', y + 4); taken.push([x, y]); });
     }
+    /* a corner's name goes outside the bend, or the nearest place to that where it is clear of other names, the scale and the
+     * edge, and not by another corner or part of the track. Placed before the letters, which make way for it. half: half its width; (nx, ny): outwards on screen */
+    const track = cfg.laps[0], spots = d3.range(0, cfg.n, 5).filter((i) => has(track, i)).map((i) => [i, track.x[i], Y(track.y[i])]);
+    const TURNS = [0, 30, -30, 60, -60, 90, -90, 150, -150, 180], OUT = [26, 20, 34, 44];
+    let names = [], drawn = [], apexes = [], scaleBox = [0, 0];
+    function labelPlacer(at, nx, ny, half) {
+      let last = null;
+      return (px, py) => {
+        let best = null, least = Infinity;
+        for (const deg of TURNS) for (const out of OUT) {
+          const a = deg * Math.PI / 180, x = px + out * (nx * Math.cos(a) - ny * Math.sin(a)), y = py + out * (nx * Math.sin(a) + ny * Math.cos(a));
+          /* gaps between the name's box and a point */
+          const gap = (u, v) => Math.hypot(Math.max(0, Math.abs(u - x) - half), Math.max(0, Math.abs(v - y) - 6));
+          const key = deg + '/' + out;
+          /* staying put counts for something, so that names don't hop about while zooming */
+          let cost = Math.abs(deg) / 12 + Math.abs(out - 26) / 3 - (key === last ? 5 : 0);
+          if (x < half + 2 || x > w - half - 2 || y < 10 || y > h - 10) cost += 60;
+          if (x - half < scaleBox[0] && y > scaleBox[1]) cost += 60;
+          for (const [u, v, r] of names) if (Math.abs(u - x) < r + half + 3 && Math.abs(v - y) < 15) cost += 60;
+          for (const [u, v] of taken) cost += 3 * Math.max(0, 8 - gap(u, v));
+          for (const [i, u, v] of apexes) if (i !== at) cost += 3 * Math.max(0, out + 8 - Math.hypot(u - x, v - y));
+          let own = 0, other = 0;
+          for (const [i, u, v] of drawn) {
+            if (Math.abs(u - x) > 40 || Math.abs(v - y) > 30) continue;
+            const away = Math.abs(i - at);
+            if (Math.min(away, cfg.n - away) < 50) own = Math.max(own, 6 - gap(u, v)); else other = Math.max(other, 16 - gap(u, v));
+          }
+          cost += 4 * own + 2 * other;
+          if (cost < least) { least = cost; best = [x, y, key]; }
+        }
+        last = best[2];
+        names.push([best[0], best[1], half]);
+        return best;
+      };
+    }
+    const corners = [];
     for (const c of cfg.corners) {
       const i = Math.max(0, Math.min(cfg.n - 1, Math.round(c.at))), q = cfg.laps.find((l) => has(l, i));
       if (!q) continue;
+      corners.push([i, q.x[i], Y(q.y[i])]);
       const [tx, ty] = dir(q, i), side = c.dir === 'L' ? 1 : -1, el = over.append('text').attr('class', 'corner').attr('text-anchor', 'middle').text(c.label);
-      pin(el, q.x[i], q.y[i], (px, py) => el.attr('x', px - side * 26 * ty).attr('y', py + side * 26 * tx + 4));
+      const place = labelPlacer(i, -side * ty, side * tx, c.label.length * 4.5);
+      pin(el, q.x[i], q.y[i], (px, py) => { const [x, y] = place(px, py); el.attr('x', x).attr('y', y + 4); }, true);
     }
     const marks = cfg.laps.map((q) => {
       const m = over.append('g').attr('class', 'mv-mark');
@@ -110,10 +148,13 @@
     const fitScale = (e) => Math.min((w - 80) / (e[2] - e[0] || 1), (h - 72) / (e[3] - e[1] || 1));
     function redraw() {
       world.attr('transform', t);
-      taken = [];
-      for (const f of fixed) f.place(t.applyX(f.x), t.applyY(f.y));
       let len = 1;
       for (const v of [2, 5, 10, 20, 50, 100, 200, 500, 1000, 2000]) if (v * t.k <= w * 0.35) len = v;
+      taken = []; names = [];
+      scaleBox = [70 + len * t.k, h - 30];
+      drawn = spots.map(([i, x, y]) => [i, t.applyX(x), t.applyY(y)]).filter(([, x, y]) => x > -60 && x < w + 60 && y > -60 && y < h + 60);
+      apexes = corners.map(([i, x, y]) => [i, t.applyX(x), t.applyY(y)]);
+      for (const f of fixed) f.place(t.applyX(f.x), t.applyY(f.y));
       scalePath.attr('d', 'M10 ' + (h - 14) + 'v6h' + len * t.k + 'v-6');
       scaleText.attr('x', 16 + len * t.k).attr('y', h - 7).text(len + ' m');
       cfg.laps.forEach((q, j) => {
