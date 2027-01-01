@@ -3,7 +3,7 @@
 usage: python3 test/replace.py   (CHROMIUM overrides the browser binary; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -42,6 +42,7 @@ with sync_playwright() as p:
     check('replaced' in add('two') and pg.evaluate(STORED)[0][0] == 2, 'a longer copy replaces it')
     check('replaced' in add('plain') and pg.evaluate(STORED) == [[3, 0, False]], 'and a longer one again, without the surface')
     check('replaced' in add('full') and pg.evaluate(STORED) == [[3, 0, True]], 'equal content replaces, so importing again gains channels')
+    show(pg, 'sessions')
     pg.locator('.lap input').first.uncheck()
     for name, has in (('two', '2'), ('start', 'none')):
         msg = add(name)

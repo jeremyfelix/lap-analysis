@@ -3,6 +3,7 @@
 usage: python3 test/bugatti.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
+from common import show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -32,6 +33,7 @@ with sync_playwright() as p:
         pg.set_input_files('#file', [str(work / 'bugatti.ibt')])
         expect(pg.locator('.job.done')).to_have_count(1, timeout=30000)
         official = [f'T{i}' for i in range(1, 15)]
+        show(pg, 'corners')
         turns = pg.locator('#zoom optgroup[label="Corners"] option').all_inner_texts()
         check(turns == official, f'the official numbers {turns}')
         # the corner selector lists the braked ones first

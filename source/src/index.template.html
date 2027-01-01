@@ -15,6 +15,7 @@
   <header>
     <h1 id="title">Lap analysis</h1>
     <p class="lead" id="lead"></p>
+    <p class="usage" id="usage" hidden><span id="usage-text"></span> <button type="button" id="usage-incidents"></button></p>
     <p class="note" id="subnote"></p>
   </header>
   <noscript><p>This page needs JavaScript.</p></noscript>
@@ -51,7 +52,6 @@
     <div class="content">
       <div class="toolbar">
         <button type="button" class="import primary">Import telemetry (.ibt, or zipped)</button>
-        <label class="control" id="group-wrap"><span>Track and car</span><select id="group"></select></label>
         <label class="control" id="ref-wrap"><span>Reference lap</span><select id="ref"></select></label>
         <fieldset class="units"><legend>Speed unit</legend>
           <label><input type="radio" name="unit" id="unit-kmh"> km/h</label>
@@ -59,22 +59,46 @@
         </fieldset>
       </div>
 
-      <details class="card" id="sessions-card" open>
-        <summary><h2>Sessions and laps</h2></summary>
+      <div class="bar" id="bar">
+        <div class="tabs" role="tablist" aria-label="Views">
+          <button type="button" role="tab" id="tab-laps" aria-controls="panel-laps">Laps</button>
+          <button type="button" role="tab" id="tab-compare" aria-controls="panel-compare">Compare</button>
+          <button type="button" role="tab" id="tab-corners" aria-controls="panel-corners">Corners</button>
+          <button type="button" role="tab" id="tab-consistency" aria-controls="panel-consistency">Consistency</button>
+          <button type="button" role="tab" id="tab-fuel" aria-controls="panel-fuel">Fuel</button>
+        </div>
+        <div class="picks">
+          <label class="pick" id="group-wrap"><span class="pick-long">Track and car</span><select id="group"></select></label>
+          <label class="pick" id="lapA-wrap"><span><span class="key key0"></span><span class="pick-long">Lap </span>A</span><select id="lapA"></select></label>
+          <label class="pick" id="lapB-wrap"><span><span class="key key1"></span><span class="pick-long">Lap </span>B</span><select id="lapB"></select></label>
+        </div>
+      </div>
+
+      <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps, on the Laps tab. Laps with incidents start unticked.</p>
+
+      <p class="card" id="bare" hidden>No complete laps for this track and car yet. The traces on the Compare tab can compare the incomplete ones; import a recording with a complete lap to get corners, segments and best times.</p>
+
+      <div class="panel" role="tabpanel" id="panel-laps" aria-labelledby="tab-laps">
+      <details class="card" id="sessions-card">
+        <summary><h2>Sessions and laps</h2> <span class="muted small" id="sessions-count"></span></summary>
         <p class="note">Ticked laps are compared. Laps flagged pit, stop, reset, invalid, incident or slow (over 107% of the best) start unticked, as does a lap flagged wet or dry: one driven in the other condition from the rest of its group. With the box below ticked, incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way.</p>
         <label class="option"><input type="checkbox" id="incidents"> Include laps with incidents</label>
         <div id="sessions"></div>
       </details>
 
-      <p class="card" id="nolaps" hidden>No laps are ticked. Tick at least one lap under Sessions and laps. Laps with incidents start unticked.</p>
+      <section class="card" id="segments-card">
+        <h2>Where the time is</h2>
+        <p class="note" id="segments-detected">Segments and corner numbers are detected from your laps.</p>
+        <div class="scroll" tabindex="0" role="region" aria-label="Segment times"><table class="data" id="segments-table"></table></div>
+        <p class="note" id="segments-note"></p>
+        <details class="rename" id="rename-segments"><summary>Rename segments</summary><div class="rename-grid" id="rename-segments-body"></div></details>
+      </section>
+      </div>
 
-      <p class="card" id="bare" hidden>No complete laps for this track and car yet. The traces can compare the incomplete ones; import a recording with a complete lap to get corners, segments and best times.</p>
-
+      <div class="panel" role="tabpanel" id="panel-compare" aria-labelledby="tab-compare" hidden>
       <section class="card" id="traces-card">
         <h2>Lap traces</h2>
         <div class="controls">
-          <label class="control"><span><span class="key key0"></span>Lap A</span><select id="lapA"></select></label>
-          <label class="control"><span><span class="key key1"></span>Lap B</span><select id="lapB"></select></label>
           <label class="control"><span>Corner or segment</span><select id="zoom"></select></label>
           <div class="control"><span><button type="button" class="term" data-def="map-colour" aria-expanded="false">Map colour</button></span><select id="mapColor" aria-label="Map colour">
             <option value="plain">Plain</option><option value="time">Time, B against A</option>
@@ -104,7 +128,7 @@
         <p class="note" id="g-note"></p>
         <div id="gg-wrap" hidden><h3><button type="button" class="term" data-def="g" aria-expanded="false">G-G</button>: lateral against longitudinal g</h3><div id="gg"></div></div>
         <details class="how" id="how"><summary>How to read this</summary>
-          <p class="note">Touch or point at a trace to read the laps. Drag across a trace with a mouse to zoom; double-click resets. To hold a reading while you scroll, press Lock on a phone or click the trace with a mouse (L or Enter from the keyboard); Esc lets go. Underlined words explain themselves when tapped or pointed at. Distance is from the start/finish line.</p>
+          <p class="note">Touch or point at a trace to read the laps. Drag across a trace with a mouse to zoom; double-click resets. A turn number above the traces, or a corner or segment name in the tables, zooms to it. To hold a reading while you scroll, press Lock on a phone or click the trace with a mouse (L or Enter from the keyboard); Esc lets go. Underlined words explain themselves when tapped or pointed at. Distance is from the start/finish line.</p>
           <p class="note" id="how-map"></p>
           <p class="note" id="how-g"></p>
         </details>
@@ -117,18 +141,15 @@
           <div class="scroll" tabindex="0" role="region" aria-label="Corner metrics of laps A and B"><table class="data pair" id="pair-corners"></table></div>
         </div>
       </section>
+      </div>
 
-      <section class="card" id="segments-card">
-        <h2>Where the time is</h2>
-        <p class="note" id="segments-detected">Segments and corner numbers are detected from your laps.</p>
-        <div class="scroll" tabindex="0" role="region" aria-label="Segment times"><table class="data" id="segments-table"></table></div>
-        <p class="note" id="segments-note"></p>
-        <details class="rename" id="rename-segments"><summary>Rename segments</summary><div class="rename-grid" id="rename-segments-body"></div></details>
-      </section>
-
+      <div class="panel" role="tabpanel" id="panel-corners" aria-labelledby="tab-corners" hidden>
       <section class="card" id="corners-card">
         <h2>Corner by corner</h2>
-        <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
+        <div class="turn-row">
+          <label class="control turn"><span id="turn-label">Turn</span><select id="turn"></select></label>
+          <button type="button" id="turn-show">Show on traces</button>
+        </div>
         <p class="note" id="corners-detected">Corner numbers are detected by this app, not the circuit’s official ones.</p>
         <p class="note" id="nocorners" hidden>No corners were detected on the ticked laps.</p>
         <p id="corner-best"></p>
@@ -157,7 +178,9 @@
         </div>
         <details class="rename" id="rename-corners"><summary>Rename corners</summary><div class="rename-grid" id="rename-corners-body"></div></details>
       </section>
+      </div>
 
+      <div class="panel" role="tabpanel" id="panel-consistency" aria-labelledby="tab-consistency" hidden>
       <section class="card" id="consistency-card">
         <h2>Consistency</h2>
         <label class="control turn"><span>Laps</span><select id="consist-laps"></select></label>
@@ -172,7 +195,9 @@
           </div>
         </div>
       </section>
+      </div>
 
+      <div class="panel" role="tabpanel" id="panel-fuel" aria-labelledby="tab-fuel" hidden>
       <section class="card" id="fuel-card">
         <h2>Fuel and stints</h2>
         <label class="control turn"><span>Session</span><select id="fuel-session"></select></label>
@@ -187,6 +212,7 @@
         </div>
         <p id="race-out" aria-live="polite"></p>
       </section>
+      </div>
 
       <details class="card" id="definitions">
         <summary>Definitions and caveats</summary>
@@ -211,7 +237,7 @@
           <dt id="d-race">Race fuel</dt><dd id="dd-race">Race laps plus spare laps, times the fuel used per lap. A timed race counts the lap in progress when time runs out, at the typical pace lap. Fuel use is taken from laps without pit, stop or reset.</dd>
           <dt id="d-compressed">Compressed files</dt><dd id="dd-compressed">.zip, .gz, .zst and .tar (also .tar.gz and .tar.zst) are unpacked on this computer, told apart by their first bytes. Each .ibt inside is listed and imported on its own. Sizes and checksums are checked where the file has them; a plain .gz or .zst made without a checksum can only be checked as far as its format allows. Not opened: .7z, .rar, .xz, .bz2, encrypted zips, archives inside archives, zstd with a dictionary or a window over 128 MB, and anything over 2 GB per recording.</dd>
           <dt id="d-import">Import again</dt><dd id="dd-import">The app keeps what it read from a file, not the file. A session imported by an older version lacks whatever later versions began to read, and is marked “Import again” until its file is imported once more. Ticked laps, names, the reference lap and laps A and B stay as they are. A file that holds less of the recording than the stored copy doesn’t replace it. A session that is up to date but has no such data came from a file without it.</dd>
-          <dt id="d-incomplete">Incomplete lap</dt><dd id="dd-incomplete"><span class="short">An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow. It can be lap A or B only and has no lap time.</span> It covers at least a tenth of the track, with pit road and standing still trimmed from its ends. A segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared under Lap traces, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
+          <dt id="d-incomplete">Incomplete lap</dt><dd id="dd-incomplete"><span class="short">An unbroken run that isn’t part of a complete lap, such as the lap out of the pits or one ended by a tow. It can be lap A or B only and has no lap time.</span> It covers at least a tenth of the track, with pit road and standing still trimmed from its ends. A segment or corner is filled in only if it covers all of it. Sessions imported before this was added need importing again to show them. While a track and car has no complete lap at all, the incomplete ones can still be compared on the Compare tab, with no reference lap, corners or segments; the map and track edges then follow the lap that covers most, and the gap between A and B is counted from the first metre both cover.</dd>
           <dt id="d-slide-detect">Corner detection through a slide</dt><dd id="dd-slide-detect">Where the yaw rate drops out of a bend for a moment but the car’s path carries on turning, corner detection follows the path, so a slide doesn’t split a corner in two. This needs GPS position.</dd>
           <dt id="d-downshift">Downshift</dt><dd id="dd-downshift">A move to a lower forward gear at 20 km/h or more, at the first moment in the new gear. Neutral for half a second or less is part of the shift. It is listed under the first corner whose exit comes after it.</dd>
           <dt id="d-shift-g">Cornering at a downshift</dt><dd id="dd-shift-g">The lateral g the car measured at the moment of the shift, either way. A lap without G-force readings shows none and is never flagged or counted as clean.</dd>
@@ -239,6 +265,7 @@
     </div>
   </div>
 </main>
+<div class="toast" id="toast" role="status"><div class="toast-box" id="toast-box" hidden><span id="toast-text"></span> <button type="button" id="undo">Undo</button> <button type="button" id="toast-dismiss">Dismiss</button></div></div>
 <div class="drop" id="drop" hidden>Drop .ibt or zipped files to import them</div>
 <dialog id="mapview" aria-label="Racing lines, enlarged">
   <div class="mv-top">

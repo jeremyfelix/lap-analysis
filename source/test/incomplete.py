@@ -3,7 +3,7 @@
 usage: python3 test/incomplete.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, json, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -64,9 +64,15 @@ with sync_playwright() as p:
     nav = lambda: text('#nav-tree')
 
     def bare(what):
+        show(pg, 'sessions')
         check(pg.locator('#bare').is_visible() and SENTENCE in text('#bare'), f'{what}: says why')
-        check(all(pg.locator(s).is_hidden() for s in HIDDEN), f'{what}: nothing that needs a complete lap ' + str([s for s in HIDDEN if pg.locator(s).is_visible()]))
-        check(pg.locator('#sessions-card').is_visible() and pg.locator('#traces-card').is_visible() and pg.locator('.sf-plot .series').count() >= 8, f'{what}: sessions and traces')
+        # hidden for itself, not only because its tab is not the one on show
+        shown = [s for s in HIDDEN if pg.locator(s).evaluate('e => !e.hidden')]
+        check(not shown and all(pg.locator(s).is_hidden() for s in HIDDEN), f'{what}: nothing that needs a complete lap {shown}')
+        check(all(pg.locator(f'#tab-{t}').is_hidden() for t in ('corners', 'consistency', 'fuel')), f'{what}: nor a tab for it')
+        sessions = pg.locator('#sessions-card').is_visible()
+        show(pg, 'traces')
+        check(sessions and pg.locator('#traces-card').is_visible() and pg.locator('.sf-plot .series').count() >= 8, f'{what}: sessions and traces')
         check(options('#zoom') in (['Whole lap'], ['Whole lap', 'Dragged range']), f'{what}: no corners or segments to choose')
         check(not broken(), f'{what}: {broken()}')
 
@@ -118,29 +124,35 @@ with sync_playwright() as p:
 
     # a complete lap arrives
     check('3 complete laps.' in add('full') or 'complete lap' in pg.inner_text('.job-msg'), 'complete laps')
-    check(pg.locator('#bare').is_hidden() and all(pg.locator(s).is_visible() for s in ['#ref-wrap', '#segments-card', '#corners-card', '#consistency-card', '#fuel-card', '#pair-segments-wrap']), 'back to normal')
+    def visible(s, tab):
+        show(pg, tab); return pg.locator(s).is_visible()
+    check(pg.locator('#bare').is_hidden() and all(visible(s, t) for s, t in [('#ref-wrap', 'segments'), ('#segments-card', 'segments'), ('#corners-card', 'corners'), ('#consistency-card', 'consistency'), ('#fuel-card', 'fuel'), ('#pair-segments-wrap', 'traces')]), 'back to normal')
     check('lap' in chosen('#lapA') and '%' not in chosen('#lapA'), 'A is the reference again')
     inc = [o for o in options('#lapB') if '%' in o]
     check(len(inc) >= 3, f'incomplete laps still on offer {len(inc)}')
     pg.select_option('#lapA', label=inc[0])
     check(not broken() and pg.locator('#pair-segments td').count() > 0, 'one of them as lap A, fuel card and all')
     full = pg.locator('.session', has_text='full.ibt')
+    show(pg, 'sessions')
     full.locator('.remove').click()
     expect(pg.locator('#bare')).to_be_visible()
     bare('after removing it')
 
     # edges measured by the incomplete laps serve another car; group switching
     add('other')
-    check(pg.locator('#bare').is_hidden() and pg.locator('#segments-card').is_visible(), 'the other car is normal')
+    check(pg.locator('#bare').is_hidden() and visible('#segments-card', 'segments'), 'the other car is normal')
+    show(pg, 'traces')
     other = pg.eval_on_selector('#zoom', 'e => [...e.options].filter(o => o.value.startsWith("turn:")).pop().value')
     edges = lambda: (pg.select_option('#zoom', other), pg.eval_on_selector_all('.sf-line .edge', 'e => e.map(x => (x.getAttribute("d") || "").length)'))[1]
     with_them = edges()
     pg.select_option('#group', label=next(o for o in options('#group') if 'New Car' in o))
     bare('switching back')
     for name in ['out.ibt', 'two.ibt']:
+        show(pg, 'sessions')
         pg.locator('.session', has_text=name).locator('.remove').click()
         expect(pg.locator('.session', has_text=name)).to_have_count(0)
-    check(pg.locator('#bare').is_hidden() and pg.locator('#segments-card').is_visible(), 'only the other car is left')
+    check(pg.locator('#bare').is_hidden() and visible('#segments-card', 'segments'), 'only the other car is left')
+    show(pg, 'traces')
     without = edges()
     check(sum(with_them) > sum(without), f'the incomplete laps added to the edges: {with_them} against {without}')
 

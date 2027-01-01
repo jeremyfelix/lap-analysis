@@ -3,7 +3,7 @@
 usage: python3 test/compressed.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()

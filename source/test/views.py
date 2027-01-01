@@ -3,7 +3,7 @@
 usage: python3 test/views.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, re, json, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -98,6 +98,7 @@ with sync_playwright() as p:
 
     load()
     add('long')
+    show(pg, 'traces')
     check(chosen('#mapColor') == 'Time, B against A', 'time colouring by default')
 
     # racing lines: one session
@@ -144,7 +145,8 @@ with sync_playwright() as p:
     check(chosen('#mapColor') == 'Time, B against A', 'old preferences get time colouring')
 
     # consistency
-    check(pg.eval_on_selector('#consistency-card', 'e => e.previousElementSibling.id') == 'corners-card' and pg.eval_on_selector('#fuel-card', 'e => e.previousElementSibling.id') == 'consistency-card', 'card order')
+    check(pg.eval_on_selector_all('[role=tabpanel] > .card', 'e => e.map(c => c.id)')[-3:] == ['corners-card', 'consistency-card', 'fuel-card'], 'card order')
+    show(pg, 'consistency')
     seg = rows('#consist-segments')
     check(seg[-1][0] == 'Total' and seg[-1][4] == '' and len(seg) > 2, f'segment rows and total {len(seg)}')
     for col, dp in ((1, .002), (2, .002), (3, .03)):
@@ -154,6 +156,7 @@ with sync_playwright() as p:
     one_session = chosen('#consist-laps')
 
     # fuel
+    show(pg, 'fuel')
     stint = rows('#stint-table')
     check([r[1] for r in stint] == ['1–3', '4–9'], f'stints split at the refuel {stint}')
     check(stint[0][5] == '—' and stint[1][5] != '—' and float(stint[0][3]) > 0, 'trend needs five pace laps')
@@ -181,19 +184,25 @@ with sync_playwright() as p:
     check(pg.input_value('#race-length') == '25' and pg.input_value('#race-unit') == 'minutes' and pg.input_value('#race-spare') == '2' and out() == before, 'calculator persists')
 
     # no laps ticked: fuel stays, the rest goes
+    show(pg, 'sessions')
     for box in pg.locator('.lap input').all():
         if box.is_checked(): box.click()
-    check(pg.locator('#nolaps').is_visible() and pg.locator('#consistency-card').is_hidden() and pg.locator('#fuel-card').is_visible(), 'fuel card without ticks')
+    show(pg, 'fuel')
+    check(pg.locator('#nolaps').is_visible() and pg.locator('#consistency-card').evaluate('e => e.hidden') and pg.locator('#tab-consistency').is_hidden() and pg.locator('#fuel-card').is_visible(), 'fuel card without ticks')
     check(rows('#stint-table') == stint and pg.locator('.sf-fuel .pt').count() > 0 and out() == before, 'and unchanged')
+    show(pg, 'sessions')
     ticks = pg.locator('.lap input')
     ticks.nth(0).click(); ticks.nth(1).click()
+    show(pg, 'consistency')
     check(pg.locator('#consist-few').is_visible() and pg.locator('#consist-body').is_hidden() and pg.locator('#consist-segments tr').count() == 0, 'two laps are too few')
-    ticks.nth(2).click()
+    show(pg, 'sessions'); ticks.nth(2).click(); show(pg, 'consistency')
     check(pg.locator('#consist-few').is_hidden() and len(rows('#consist-segments')) > 1, 'three are enough')
+    show(pg, 'sessions')
     for i in range(3, 8): ticks.nth(i).click()
 
     # a second session
     add('other')
+    show(pg, 'consistency')
     check(len(options('#consist-laps')) == 3 and chosen('#consist-laps').endswith('(8 laps)'), f'defaults to the session with most laps: {chosen("#consist-laps")}')
     pick('#consist-laps', 'All ticked'); check(chosen('#consist-laps') == 'All ticked laps (12)', 'all ticked laps')
     pg.check('#unit-mph'); check(chosen('#consist-laps').startswith('All ticked') and '(mph)' in text('#consist-corners thead'), 'the choice is kept, units follow'); pg.check('#unit-kmh')
@@ -201,10 +210,12 @@ with sync_playwright() as p:
     check(len(names) == 2 and chosen('#fuel-session') == names[0], 'fuel follows lap A')
     pg.select_option('#lapA', label=next(o for o in options('#lapA') if o.startswith('11:00')))
     check(chosen('#fuel-session') == names[1], 'and keeps following it')
+    show(pg, 'fuel')
     pg.select_option('#fuel-session', label=names[0]); pg.select_option('#lapA', index=len(options('#lapA')) - 1)
     check(chosen('#fuel-session') == names[0], 'until picked')
 
     # lines across sessions: B runs about 3 m left of the layout, A weaves 2 m about it
+    show(pg, 'traces')
     pg.select_option('#lapA', label=next(o for o in options('#lapA') if o.startswith('10:00 lap 2')))
     pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('11:00 lap 2')))
     pick('#zoom', 'C3'); hover('.sf-plot', .5)
@@ -216,12 +227,13 @@ with sync_playwright() as p:
     for label, name in (('Speed, lap A', 'speed'), ('Pedals, lap A', 'pedals'), ('Time, B against A', 'time')):
         pg.select_option('#mapColor', label=label); pg.locator('.sf-mapcol').screenshot(path=SHOTS / f'map-{name}-dark.png')
     pg.click('#reset-zoom')
-    for card in ('consistency', 'fuel'): pg.locator(f'#{card}-card').screenshot(path=SHOTS / f'{card}-1200-dark.png')
+    for card in ('consistency', 'fuel'): show(pg, card); pg.locator(f'#{card}-card').screenshot(path=SHOTS / f'{card}-1200-dark.png')
     pg.emulate_media(color_scheme='light')
-    for card in ('consistency', 'fuel'): pg.locator(f'#{card}-card').screenshot(path=SHOTS / f'{card}-1200-light.png')
+    for card in ('consistency', 'fuel'): show(pg, card); pg.locator(f'#{card}-card').screenshot(path=SHOTS / f'{card}-1200-light.png')
+    show(pg, 'traces')
 
     # sessions stored before the position was kept
-    db('sessions', 'no-origin'); load()
+    db('sessions', 'no-origin'); load(); show(pg, 'traces')
     pg.select_option('#lapA', label=next(o for o in options('#lapA') if o.startswith('10:00 lap 2')))
     pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('10:00 lap 3')))
     check('Line B − A' in plot_text(), 'old import: lines within one session still compare')
@@ -240,8 +252,9 @@ with sync_playwright() as p:
     check(line_note().startswith('The recording has no GPS position') and 'Line B − A' not in plot_text() and pg.locator('.sf-line').count() == 0, 'no GPS: a note instead')
 
     # another group, without fuel
-    pick('#consist-laps', 'All ticked')
+    show(pg, 'consistency'); pick('#consist-laps', 'All ticked')
     add('nofuel')
+    show(pg, 'fuel')
     check(chosen('#consist-laps').startswith('Practice') and len(options('#fuel-session')) == 1, 'choices reset on a group change')
     check(pg.locator('#fuel-none').is_visible() and 'records no fuel use' in text('#race-out') and pg.locator('.sf-fuel .pt').count() == 3, 'no fuel channel: lap times only')
     check(rows('#stint-table')[0][2:4] == ['—', '—'] and 'Fuel used' not in pg.eval_on_selector('.sf-fuel', 'e => e.textContent'), 'no fuel figures')
@@ -255,9 +268,11 @@ with sync_playwright() as p:
         pg.set_viewport_size({'width': w, 'height': h}); pg.emulate_media(color_scheme=scheme); load()
         pg.select_option('#lapA', label=next(o for o in options('#lapA') if o.startswith('10:00 lap 2')))
         pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('11:00 lap 2')))
-        pick('#zoom', 'C1'); pg.wait_for_timeout(300)
-        check(overflow() <= 0, f'{w} {scheme}: no page overflow ({overflow()})')
-        for card in ('traces', 'consistency', 'fuel'): pg.locator(f'#{card}-card').screenshot(path=SHOTS / f'{card}-{w}-{scheme}-page.png')
+        show(pg, 'traces'); pick('#zoom', 'C1'); pg.wait_for_timeout(300)
+        for card in ('traces', 'consistency', 'fuel'):
+            show(pg, card)
+            check(overflow() <= 0, f'{w} {scheme} {card}: no page overflow ({overflow()})')
+            pg.locator(f'#{card}-card').screenshot(path=SHOTS / f'{card}-{w}-{scheme}-page.png')
         pg.locator('.sf-fuel').focus(); pg.keyboard.press('End')
         box = pg.locator('.sf-fuel-tip').bounding_box()
         check(box['x'] >= 0 and box['x'] + box['width'] <= w, f'{w}: fuel tooltip on screen')
@@ -267,6 +282,7 @@ with sync_playwright() as p:
     pg.set_viewport_size({'width': 1200, 'height': 900}); pg.emulate_media(color_scheme='light')
     pg.evaluate(DB, ['prefs', 'old-prefs', None]); load()
     add('bits')
+    show(pg, 'traces')
     value = lambda sel: pg.eval_on_selector(sel, 'e => e.value')
     part = lambda sel, start: pg.select_option(sel, label=next(o for o in options(sel) if o.startswith(start) and '%' in o))
     listed = [o for o in options('#lapB') if '%' in o]
@@ -314,6 +330,9 @@ with sync_playwright() as p:
     # two sessions: B stays a complete lap when there is one; an incomplete A picks its session
     add('short')
     load()
+    check('14:00 lap 0' in chosen('#lapA') and '%' in chosen('#lapB'), f'the chosen laps are kept over a reload: {chosen("#lapA")}, {chosen("#lapB")}')
+    # with nothing chosen before
+    pg.evaluate(DB, ['prefs', 'old-prefs', None]); load(); show(pg, 'traces')
     check('%' not in chosen('#lapB'), f'another complete lap is preferred: {chosen("#lapB")}')
     part('#lapB', '15:00 lap'); part('#lapA', '14:00 lap 0')
     check(chosen('#fuel-session').endswith('14:00') and 'NaN' not in pg.inner_html('#traces'), 'across sessions')
@@ -322,13 +341,13 @@ with sync_playwright() as p:
     for w, h, scheme in ((390, 844, 'light'), (390, 844, 'dark'), (1200, 900, 'dark')):
         pg.set_viewport_size({'width': w, 'height': h}); pg.emulate_media(color_scheme=scheme); load()
         check(sum('%' in o for o in options('#lapB')) == 3, f'{w} {scheme}: still listed after a reload')
-        part('#lapB', '14:00 lap 0'); pg.wait_for_timeout(300)
+        show(pg, 'traces'); part('#lapB', '14:00 lap 0'); pg.wait_for_timeout(300)
         check(overflow() <= 0 and 'NaN' not in pg.inner_html('#traces'), f'{w} {scheme}: no overflow with an incomplete lap ({overflow()})')
         pg.locator('#traces-card').screenshot(path=SHOTS / f'partial-{w}-{scheme}.png')
-        pg.locator('#sessions-card').screenshot(path=SHOTS / f'partial-sessions-{w}-{scheme}.png')
+        show(pg, 'sessions'); pg.locator('#sessions-card').screenshot(path=SHOTS / f'partial-sessions-{w}-{scheme}.png')
 
     # sessions stored before incomplete laps were kept
-    db('sessions', 'no-partials'); load()
+    db('sessions', 'no-partials'); load(); show(pg, 'traces')
     check(not any('%' in o for o in options('#lapB')) and pg.locator('.partials').count() == 0 and pg.locator('.sf-plot').count() == 1, 'old sessions: none, and nothing breaks')
 
     # gear trace and downshifts: a car that shifts down late into the last bend while still braking and turning
@@ -336,7 +355,8 @@ with sync_playwright() as p:
     pg.click('#remove-all') if pg.locator('#remove-all').is_visible() else (pg.click('#nav > summary'), pg.click('#remove-all'))
     pg.click('#remove-all'); expect(pg.locator('#empty')).to_be_visible()
     add('gears')
-    turn = lambda name: pg.select_option('#turn', label=name)
+    turn = lambda name: (show(pg, 'corners'), pg.select_option('#turn', label=name))
+    show(pg, 'traces')
     gear_title = lambda: 'Gear' in pg.eval_on_selector_all('.sf-ptitle', 'e => e.map(x => x.textContent)')
     check(gear_title() and pg.locator('.sf-plot path.gear').count() == 2, 'gear panel with two stepped lines')
     check(all(c not in pg.locator('.sf-plot path.gear').first.get_attribute('d') for c in ('NaN', 'C')), 'stepped, not curved or broken')
@@ -367,8 +387,8 @@ with sync_playwright() as p:
     turn('C5')
 
     # the marker, the note and the tooltip
-    pg.locator('.lap', has_text='lap 3').locator('input').check()
-    pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('16:00 lap 3')))
+    show(pg, 'sessions'); pg.locator('.lap', has_text='lap 3').locator('input').check()
+    show(pg, 'traces'); pg.select_option('#lapB', label=next(o for o in options('#lapB') if o.startswith('16:00 lap 3')))
     check(pg.locator('.sf-plot .shift-mark').count() == 1 and 'turning and braking' in how(), 'marker and its note')
     pg.select_option('#zoom', 'turn:C1')
     check(pg.locator('.sf-plot .shift-mark').count() == 0 and 'turning and braking' not in how(), 'no note with no marker in view')
@@ -385,36 +405,41 @@ with sync_playwright() as p:
     for i in (0, 1):
         check(path_gear(i) == values[i], f'trace and tooltip agree: {path_gear(i)} {values[i]}')
     pg.locator('#traces-card').screenshot(path=SHOTS / 'gear-traces.png')
-    pg.locator('#corners-card').screenshot(path=SHOTS / 'downshifts-light.png')
+    show(pg, 'corners'); pg.locator('#corners-card').screenshot(path=SHOTS / 'downshifts-light.png')
 
     for w, h, scheme in ((390, 844, 'light'), (390, 844, 'dark'), (1200, 900, 'dark')):
         pg.set_viewport_size({'width': w, 'height': h}); pg.emulate_media(color_scheme=scheme); load(); turn('C5'); pg.check('#all-shifts'); pg.wait_for_timeout(300)
         check(overflow() <= 0 and len(shifts()) > 5, f'{w} {scheme}: downshifts, no page overflow ({overflow()})')
         pg.locator('#corners-card').screenshot(path=SHOTS / f'downshifts-{w}-{scheme}.png')
+        show(pg, 'traces'); check(overflow() <= 0, f'{w} {scheme}: gear traces, no page overflow ({overflow()})')
         pg.locator('#traces-card').screenshot(path=SHOTS / f'gear-{w}-{scheme}.png')
 
     # sessions stored by the version before incomplete laps: same samples, so gears still work
-    db('sessions', 'no-partials'); db('sessions', 'no-origin'); load(); turn('C5')
+    db('sessions', 'no-partials'); db('sessions', 'no-origin'); load(); turn('C5'); show(pg, 'traces')
     check(gear_title() and len(shifts()) > 0 and 'Lap 0' not in text('#shift-table'), 'old stored sessions work')
 
     # stored by an older version, before g readings: shifts stay, nothing is flagged or counted as clean
-    db('sessions', 'no-g'); load(); turn('C5'); pg.uncheck('#all-shifts')
+    db('sessions', 'no-g'); load(); turn('C5'); pg.uncheck('#all-shifts'); show(pg, 'traces'); show(pg, 'corners')
     got = shifts()
     check(len(got) >= 3 and all(r[6] == '—' and r[8] == '—' for r in got) and got[0][1] == '3→2', f'old session: shifts without cornering {got[0]}')
     check(re.fullmatch(r'Import again to check \d+ laps\.', text('#shift-summary')) and pg.locator('#shift-table td.risk').count() == 0, text('#shift-summary'))
+    show(pg, 'traces')
     check(pg.locator('.sf-plot .shift-mark').count() == 0 and 'half of the' not in text('#shift-note'), 'no dots and no threshold')
     check('downshift checks' in text('#stale-text'), text('#stale-text'))
 
     # a current recording without the channels
-    add('nog'); pg.wait_for_timeout(200); turn('C5')
+    add('nog'); pg.wait_for_timeout(200); turn('C5'); show(pg, 'traces'); show(pg, 'corners')
     got = shifts()
     check(all(r[6] == '—' and r[8] == '—' for r in got) and got[0][4] != '—' and got[0][7] != '—', f'no channels: {got[0]}')
     check(text('#shift-summary') == 'This recording has no G-force data.', text('#shift-summary'))
-    check(pg.locator('.sf-plot .shift-mark').count() == 0, 'no dots')
+    show(pg, 'traces')
+    check(pg.locator('.sf-plot').count() == 1 and pg.locator('.sf-plot .shift-mark').count() == 0, 'no dots')
 
     # no gear channel
     add('nogear')
+    show(pg, 'traces')
     check(not gear_title() and 'Gear' not in text('#traces'), 'no gear panel')
+    show(pg, 'corners')
     check(text('#shift-summary') == 'These recordings have no gear data.' and pg.locator('#shift-scroll').is_hidden(), text('#shift-summary'))
     check('Gear' not in pg.eval_on_selector('.sf-plot', 'e => e.textContent'), 'nor in the plot')
 
@@ -433,7 +458,7 @@ with sync_playwright() as p:
         bar = lambda: pg.eval_on_selector_all('.sf-big text', 'e => parseFloat(e.map(x => x.textContent).find(t => / m$/.test(t)))')
         scale = lambda: pg.eval_on_selector('.sf-big > g', 'e => +e.getAttribute("transform").match(/scale\\(([\\d.e+-]+)/)[1]')
         head = lambda: text('#mv-read p')
-        load(); add('edge-mid')
+        load(); add('edge-mid'); show(pg, 'traces')
         pick('#zoom', 'C1')
         check(pg.locator('.sf-line .edge').count() == 2 and pg.eval_on_selector_all('.sf-line .edge', 'e => e.every(x => !x.getAttribute("d"))'), f'{label}: nothing met, nothing drawn')
         check('no lap has touched' in line_note() and 'left white line' in how(), 'note says how to fill them')

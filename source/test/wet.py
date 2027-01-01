@@ -3,7 +3,7 @@
 usage: python3 test/wet.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -53,6 +53,7 @@ with sync_playwright() as p:
         def session(name):
             return pg.locator('.session', has_text=f'{name}.ibt')
         def flags(name):
+            show(pg, 'sessions')
             return session(name).locator('.flag').all_inner_texts()
         def ticked(name):
             return session(name).locator('.lap input:checked').count()
@@ -64,11 +65,13 @@ with sync_playwright() as p:
 
         load(); add('dry')
         check(pg.locator('.wet-badge').count() == 0 and 'wet' not in pg.inner_text('#title') and 'tyres' not in session('dry').inner_text(), 'a dry session says nothing about it')
+        show(pg, 'sessions')
         session('dry').locator('.lap input').first.uncheck()
         pg.select_option('#ref', index=1)
         before = prefs()
         check(before['group'] == DRY, 'the dry group key is as before')
         add('wet')
+        show(pg, 'sessions')
         check(flags('wet') == [] and ticked('wet') == 3, f'wet laps are not flagged slow and start ticked {flags("wet")}')
         check(len(groups()) == 2 and [g.endswith(', wet') for g in groups()] == [False, True], f'two groups in the selector {groups()}')
         check(nav() == ['Test Car', 'Test Car, wet'], f'and in the navigator {nav()}')

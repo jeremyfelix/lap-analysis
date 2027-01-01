@@ -3,7 +3,7 @@
 usage: python3 test/stale.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -56,6 +56,7 @@ with sync_playwright() as p:
         check(banner.is_hidden(), 'the current number without surface or incomplete laps is not stale')
         picks = lambda: (pg.input_value('#lapA'), pg.input_value('#lapB'), pg.input_value('#ref'))
         def pick():
+            show(pg, 'sessions')
             pg.locator('.session', has_text='one.ibt').locator('.lap input').first.uncheck()
             pg.select_option('#ref', index=1)
             values = pg.eval_on_selector_all('#lapA option', 'o => o.map(x => x.value)')
@@ -65,11 +66,14 @@ with sync_playwright() as p:
         check(banner.is_visible() and banner.get_attribute('role') == 'status', 'banner, as a status')
         text = pg.inner_text('#stale-text')
         check(text.startswith('2 sessions were imported by an older version of the app. Import their files again to see ') and 'track edges' in text and 'incomplete laps' in text, text)
+        show(pg, 'sessions')
         rows = pg.locator('.session', has_text='one.ibt')
         check('Import again' in rows.inner_text() and 'import one.ibt again' in rows.inner_text() and 'Missing: track edges' in rows.inner_text(), 'the session says so and names its file')
         check('Import again' not in pg.locator('.session', has_text='two.ibt').inner_text(), 'the current one beside it is not marked')
+        show(pg, 'traces')
         note = pg.inner_text('#stale-note')
         check('one.ibt' in note and note.startswith('Lap '), 'note at the traces: ' + note)
+        show(pg, 'sessions')
         if not pg.evaluate("document.getElementById('nav').open"): pg.click('#nav > summary')
         check(pg.locator('.nav-session', has_text='one.ibt').locator('.stale-badge').inner_text().endswith('Import again'), 'badge and file in the navigator')
         closed = pg.locator('.nav-outer').first
@@ -94,6 +98,7 @@ with sync_playwright() as p:
         check('Not imported: a fuller copy' in msg and 'older version' in msg and 'one.ibt' in msg, msg)
         check(pg.inner_text('#stale-text').startswith('3 sessions'), 'and it is still stale')
         add('one')
+        show(pg, 'sessions')
         check(pg.inner_text('#stale-text').startswith('2 sessions') and 'Import again' not in pg.locator('.session', has_text='one.ibt').inner_text(), 'importing again clears it at once')
         check(picks() == kept and not pg.locator('.session', has_text='one.ibt').locator('.lap input').first.is_checked(), 'ticks, reference and laps A and B kept')
         add('two'); add('other'); add('one')

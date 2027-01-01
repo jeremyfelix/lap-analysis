@@ -3,7 +3,7 @@
 usage: python3 test/tips.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -58,7 +58,8 @@ with sync_playwright() as p:
         def centred(loc):
             loc.evaluate("e => e.scrollIntoView({ block: 'center', inline: 'center' })"); wait()
 
-        # every term names an entry, and every entry that has a label somewhere is reached
+        # every term names an entry, and every entry that has a label somewhere is reached, once its tab has drawn its charts
+        for card in ('traces', 'fuel', 'segments'): show(pg, card)
         defs = set(pg.eval_on_selector_all('#definitions dt', 'e => e.map(d => d.id.slice(2))'))
         check(all(pg.eval_on_selector(f'#dd-{d}', 'e => e.textContent.trim().length > 0') for d in defs), 'every entry has a text')
         used = set(pg.eval_on_selector_all('[data-def]', 'e => e.map(x => x.getAttribute("data-def"))'))
@@ -72,14 +73,20 @@ with sync_playwright() as p:
         # no layout change: the same heights with the cue styling off
         heights = lambda: pg.eval_on_selector_all('.card', 'e => e.map(c => c.getBoundingClientRect().height)')
         widths = lambda: pg.eval_on_selector_all('table', 'e => e.map(c => c.getBoundingClientRect().width)')
-        before = (heights(), widths())
+        def sizes():
+            out = ([], [])
+            for card in ('segments', 'traces', 'corners', 'consistency', 'fuel'):
+                show(pg, card); wait(200); out[0].extend(heights()); out[1].extend(widths())
+            return out
+        before = sizes()
         pg.evaluate("() => document.querySelectorAll('button.term').forEach(b => { const s = document.createElement('span'); s.className = b.className.replace('term', ''); s.append(...b.childNodes); b.replaceWith(s); })")
-        after = (heights(), widths())
+        after = sizes()
         check(all(abs(a - b) <= 2 for x, y in zip(before, after) for a, b in zip(x, y)), f'terms take no room {[round(a - b) for x, y in zip(before, after) for a, b in zip(x, y) if a != b]}')
         settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]'); wait(400)
         check(pg.evaluate('document.documentElement.scrollWidth - innerWidth') <= (0 if size[0] > 320 else 31), 'no new horizontal overflow')
 
         # open, read, More, close
+        show(pg, 'corners')
         board = pg.locator('#corners-table thead [data-def=board]')
         centred(board)
         press(board); wait()
@@ -109,9 +116,11 @@ with sync_playwright() as p:
 
         # over the edges of a narrow window, from a heading far along a scrolling table
         for sel in ('#corners-table thead [data-def=peak]', '#slip-over thead [data-def=under]', '#stint-table thead [data-def=trend]'):
+            show(pg, 'fuel' if 'stint' in sel else 'corners')
             term = pg.locator(sel); centred(term); press(term); wait()
             check(pop.is_visible() and inside(), f'{sel}: {pop.bounding_box()}')
             away()
+        show(pg, 'traces')
         # in a chart: a title opens it and doesn't move the crosshair or zoom
         title = pg.locator('.sf-plot [data-def=grip-used]'); centred(title)
         zoom = pg.input_value('#zoom')
@@ -126,7 +135,7 @@ with sync_playwright() as p:
         check(text('#pop-title') == 'Understeer', 'the legend keys too'); away()
 
         if not touch:
-            centred(board)
+            show(pg, 'corners'); centred(board)
             b = board.bounding_box()
             pg.mouse.move(b['x'] + 5, b['y'] + 5); wait(150); check(pop.is_hidden(), 'not at once on hover')
             wait(450); check(pop.is_visible(), 'after a moment')
@@ -137,11 +146,12 @@ with sync_playwright() as p:
             check(pop.is_visible(), 'a click keeps it open'); away()
         else:
             check(pg.evaluate("() => parseFloat(getComputedStyle(document.querySelector('#corners-table thead button.term'), '::after').height)") >= 32, 'a tall enough thing to tap')
-            centred(board); b = board.bounding_box()
+            show(pg, 'corners'); centred(board); b = board.bounding_box()
             pg.touchscreen.tap(b['x'] + b['width'] / 2, b['y'] - 3); wait()
             check(pop.is_visible(), 'just above the word counts'); away()
 
         # on the enlarged map, which is above everything outside it
+        show(pg, 'traces')
         pg.select_option('#zoom', 'all'); enlarge = pg.locator('.map-enlarge'); centred(enlarge); press(enlarge); wait(200)
         key = pg.locator('#mv-slips [data-def=locking]').first
         press(key); wait()
@@ -207,9 +217,9 @@ with sync_playwright() as p:
         q = pg.eval_on_selector('.sf-gg .gg-dots', "p => { const q = p.getPointAtLength(p.getTotalLength() / 2).matrixTransform(p.getScreenCTM()); return [q.x, q.y]; }")
         pg.touchscreen.tap(*q) if touch else pg.mouse.click(*q); wait()
         check(first() == read and locked(), 'touching the diagram leaves it')
-        top('#segments-card', 0); pg.evaluate('window.scrollBy(0, 40)'); wait(150)
+        pg.evaluate("document.getElementById('definitions').open = true"); top('#definitions', 0); pg.evaluate('window.scrollBy(0, 40)'); wait(150)
         check(tip.is_hidden() or tip.bounding_box()['y'] + tip.bounding_box()['height'] <= 0, f'not over other cards {tip.bounding_box()}')
-        top('.sf-plot', -4)
+        pg.evaluate("document.getElementById('definitions').open = false"); top('.sf-plot', -4)
         check(tip.is_visible() and in_window(), 'back again')
         # redraws
         pg.uncheck('#show-gear'); wait(150); check(locked() and first() == read, 'a panel hidden'); pg.check('#show-gear'); wait(150)
@@ -241,7 +251,7 @@ with sync_playwright() as p:
             plot.focus(); pg.keyboard.press('Escape'); top('.sf-plot', 600)
             check('pinned' not in tip.get_attribute('class') and tip.bounding_box()['y'] < 0, f'and back to its place {tip.bounding_box()}')
         if not touch:
-            top('.sf-plot', -4); bb = plot.bounding_box(); x, y = bb['x'] + bb['width'] * .4, bb['y'] + 300
+            top('.sf-plot', -4); bb = plot.bounding_box(); x, y = bb['x'] + bb['width'] * .4, bb['y'] + 420  # clear of the held box, which the bar keeps lower
             pg.mouse.click(x, y); wait(); pg.mouse.click(x + 100, y); wait()
             check(not locked(), 'a second click lets go')
             wait(600); pg.mouse.dblclick(x, y); wait()

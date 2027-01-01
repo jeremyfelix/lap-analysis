@@ -3,7 +3,7 @@
 usage: python3 test/browser.py [chromium|chrome|firefox|webkit]   (IBT_DIR, SHOTS override paths)"""
 import os, sys, time, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -54,6 +54,7 @@ with sync_playwright() as p:
         t = time.time(); pg.set_input_files('#file', f); imported(pg, before + 1)
         print(f'  import via input, {os.path.getsize(f) / 1e6:.0f} MB: {time.time() - t:.2f} s')
     check(pg.locator('.job.failed').count() == 0, 'both files imported')
+    show(pg, 'sessions')
     pg.check('#incidents')  # the figures below include incident laps that are on the pace; the choice is saved
     check(pg.locator('#title').inner_text() == 'Sebring FIA F4 lap analysis', 'title from the data')
     print('  lead:', pg.inner_text('#lead')); print('  sub:', pg.inner_text('#subnote'))
@@ -71,6 +72,7 @@ with sync_playwright() as p:
     # persistence across a browser restart, and duplicates
     settle(pg); ctx.close(); ctx, pg = launch()
     check(pg.inner_text('#lead') == lead and pg.locator('.lap input').count() == 17, 'sessions and ticks persist after restart')
+    show(pg, 'sessions')
     settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]')
     check(pg.inner_text('#lead') == lead, 'and after reload')
     pg.set_input_files('#file', FILES[0]); imported(pg, 1)
@@ -90,6 +92,7 @@ with sync_playwright() as p:
     t = time.time(); pg.evaluate(drop, 'drop'); imported(pg, 2)
     print(f'  import of both by drop: {time.time() - t:.2f} s')
     check(pg.locator('.lap input').count() == 17 and pg.locator('#drop').is_hidden(), 'drop imports both')
+    show(pg, 'sessions')
     for i in [4, 12, 13, 14, 15, 16]:
         if pg.locator('.lap input').nth(i).is_checked(): pg.locator('.lap input').nth(i).click()
     check(pg.inner_text('#lead') == lead, 'same result by drop')
@@ -97,9 +100,11 @@ with sync_playwright() as p:
     opt = lambda sel: pg.eval_on_selector(sel, 'e => e.options[e.selectedIndex].text')
     check(opt('#lapA').startswith('15:00 lap 2') and opt('#lapB').startswith('15:13 lap 6'), 'default A/B as on the original page')
     check(opt('#turn') == 'T7', 'default corner T7')
+    show(pg, 'corners')
     pg.check('#sort-lap')  # the corner table starts sorted by corner time
     row = pg.inner_text('#corners-table tbody tr:first-child').split()
     check('1840.2' in row and '95.6' in row and '1954.1' in row and '83.0' in row and '150.7' in row, 'T7 reference row: ' + ' '.join(row))
+    show(pg, 'segments')
     segs = pg.inner_text('#segments-table tbody')
     check('T7-9' in segs and '+1.01' in segs and '18.983' in segs, 'segment table values: ' + ' '.join(segs.split()))
 
@@ -109,12 +114,14 @@ with sync_playwright() as p:
     check('15:00 lap 4' in pg.inner_text('#segments-note'), 'reference change')
     pg.select_option('#ref', index=1)
     n = pg.locator('#corners-table tbody tr').count()
+    show(pg, 'sessions')
     pg.locator('.lap input').nth(0).click()
     check(pg.locator('#corners-table tbody tr').count() == n - 1, 'untick removes the lap')
     t = pg.evaluate("() => { const b = document.querySelectorAll('.lap input')[0]; const t = performance.now(); b.click(); return performance.now() - t; }")
     check(t < 800, f'recalculation and redraw after a tick: {t:.0f} ms')
     pg.select_option('#lapA', index=1); pg.select_option('#lapB', label=pg.eval_on_selector('#lapB', 'e => [...e.options].find(o => o.text.startsWith("15:13 lap 6")).text'))
 
+    show(pg, 'traces')
     pg.select_option('#zoom', label='T7-9')
     check(pg.locator('.map-zoom').count() == 1, 'corner zoom highlights the map')
     pg.locator('#traces-card').screenshot(path=SHOTS / f'{NAME}-zoom-seg.png')
@@ -132,18 +139,23 @@ with sync_playwright() as p:
     check(pg.locator('.sf-tip').is_visible(), 'keyboard crosshair')
     pg.keyboard.press('+'); check(opt('#zoom') == 'Dragged range', 'keyboard zoom'); pg.keyboard.press('0')
 
+    show(pg, 'corners')
     pg.click('#rename-corners summary')
     box = pg.locator('[data-rename=corners][data-auto=T7]'); box.fill('Hairpin <b>x</b>'); box.press('Enter'); stored_name('Hairpin <b>x</b>')
     check(opt('#turn') == 'Hairpin <b>x</b>' and pg.locator('#corners-card b').count() == 0, 'rename corner, as text only')
+    show(pg, 'segments')
     pg.click('#rename-segments summary')
     box = pg.locator('[data-rename=segments][data-auto=T17]'); box.fill('Sunset'); box.press('Enter'); stored_name('Sunset')
     settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]')
     check('Sunset' in pg.inner_text('#segments-table') and 'Hairpin' in pg.eval_on_selector('#turn', 'e => e.innerText + e.textContent'), 'names persist')
     for kind, auto in (('corners', 'T7'), ('segments', 'T17')):
+        show(pg, 'segments' if kind == 'segments' else 'corners')
         pg.click(f'#rename-{kind} summary'); box = pg.locator(f'[data-rename={kind}][data-auto={auto}]'); box.fill(''); box.press('Enter'); stored_name('Sunset' if kind == 'segments' else 'Hairpin', gone=True); pg.click(f'#rename-{kind} summary')
 
     pg.check('#unit-mph')
+    show(pg, 'corners')
     check('(mph)' in pg.inner_text('#corners-table thead') and '51.6' in pg.inner_text('#corners-table tbody tr:first-child'), 'mph')
+    show(pg, 'traces')
     check('Speed (mph)' in pg.eval_on_selector('.sf-plot', 'e => e.textContent'), 'mph in traces')
     pg.check('#unit-kmh')
 
@@ -151,12 +163,16 @@ with sync_playwright() as p:
         for scheme in ('light', 'dark'):
             pg.set_viewport_size({'width': w, 'height': 844 if w == 390 else 900}); pg.emulate_media(color_scheme=scheme)
             pg.wait_for_timeout(250)
-            over = pg.evaluate('document.documentElement.scrollWidth - innerWidth')
-            check(over <= 0, f'{w} {scheme}: no page overflow ({over})')
-            pg.screenshot(path=SHOTS / f'{NAME}-{w}-{scheme}.png', full_page=True)
+            for card in ('segments', 'traces', 'corners', 'consistency', 'fuel'):
+                show(pg, card); pg.wait_for_timeout(100)
+                over = pg.evaluate('document.documentElement.scrollWidth - innerWidth')
+                check(over <= 0, f'{w} {scheme} {card}: no page overflow ({over})')
+                pg.screenshot(path=SHOTS / f'{NAME}-{w}-{scheme}-{card}.png', full_page=True)
     pg.set_viewport_size({'width': 390, 'height': 844}); pg.wait_for_timeout(250)
+    show(pg, 'segments')
     pg.locator('#segments-table').evaluate('e => e.parentElement.scrollLeft = 400')
     pg.locator('#segments-card').screenshot(path=SHOTS / f'{NAME}-390-scrolled.png')
+    show(pg, 'traces')
     plot = pg.locator('.sf-plot'); plot.evaluate("e => e.scrollIntoView({ block: 'start' })"); bb = plot.bounding_box()
     pg.mouse.move(bb['x'] + bb['width'] - 12, bb['y'] + 120)
     tip = pg.locator('.sf-tip').bounding_box()
@@ -176,6 +192,7 @@ with sync_playwright() as p:
     check('Not imported: a fuller copy of this recording is already here (4 complete laps, this file has none)' in cut_row, 'the cut copy is refused: ' + cut_row)
     check(pg.locator('.session').first.locator('.lap input').count() == 4 and pg.locator('.lap input').count() == 17, 'and the stored session keeps its 4 laps')
     pg.screenshot(path=SHOTS / f'{NAME}-errors.png')
+    show(pg, 'sessions')
     pg.locator('.session .remove').first.click()
     expect(pg.locator('.session')).to_have_count(1)
     settle(pg); pg.reload(); pg.wait_for_selector('body[data-ready]')
@@ -189,6 +206,7 @@ with sync_playwright() as p:
     for name in ('acrossLine', 'chicane', 'flatOval'):
         pg.set_input_files('#file', str(syn / f'{name}_2026-01-02_10-00-00.ibt')); n += 1
         expect(pg.locator('#title')).to_contain_text(name)
+        show(pg, 'corners')
         check('Sebring' not in pg.inner_text('#segments-table') and pg.locator('#corners-detected').is_visible(), f'{name}: own group, labelled detected')
         check(pg.locator('#corners-table tbody tr').count() == 3, f'{name}: three laps compared, only its own')
         pg.screenshot(path=SHOTS / f'{NAME}-syn-{name}.png', full_page=True)
@@ -199,6 +217,7 @@ with sync_playwright() as p:
     for name in ('acrossLine', 'chicane', 'flatOval'):
         pg.select_option('#group', label=pg.eval_on_selector('#group', '(e, n) => [...e.options].find(o => o.text.startsWith(n)).text', name))
         expect(pg.locator('.session')).to_have_count(1)
+        show(pg, 'sessions')
         pg.locator('.session .remove').click()
     expect(pg.locator('.nav-session')).to_have_count(1)
     expect(pg.locator('.session')).to_have_count(1)

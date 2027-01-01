@@ -3,7 +3,7 @@
 usage: python3 test/navigator.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, re, json, datetime, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle
+from common import settle, show
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -182,7 +182,7 @@ with sync_playwright() as p:
     # open and closed layouts; the traces redraw
     plot = lambda: float(pg.locator('.sf-plot').get_attribute('width'))
     fits = lambda: abs(pg.evaluate("document.getElementById('traces').clientWidth") - plot() - 262) < 2
-    pg.wait_for_timeout(250); narrow = plot(); check(fits(), 'traces fit beside the navigator')
+    show(pg, 'traces'); pg.wait_for_timeout(250); narrow = plot(); check(fits(), 'traces fit beside the navigator')
     pg.click('#nav > summary'); pg.wait_for_timeout(250)
     wide = plot()
     check(wide > narrow + 200 and fits(), f'closing the navigator redraws the traces {narrow} -> {wide}')
@@ -204,18 +204,18 @@ with sync_playwright() as p:
         pg.set_viewport_size({'width': w, 'height': h}); pg.emulate_media(color_scheme=scheme); load()
         check((pg.locator('#nav').get_attribute('open') is not None) == (w >= 1120), f'{w}: navigator starts ' + ('open' if w >= 1120 else 'closed'))
         check(overflow() <= 0, f'{w} {scheme} as loaded: no page overflow')
-        if w < 1120: pg.click('#nav > summary')
+        if w < 1120: show(pg, 'segments'); pg.click('#nav > summary')
         pg.wait_for_timeout(250)
         check(overflow() <= 0, f'{w} {scheme} navigator open, long names: no page overflow ({overflow()})')
         check(pg.locator('#nav').evaluate('e => e.scrollWidth - e.clientWidth') <= 0, f'{w}: nothing wider than the navigator')
         pg.screenshot(path=SHOTS / f'nav-{w}-{scheme}-long-names.png')
     # the same without the hostile session
-    choose('<img', '</script>'); pg.locator('.session .remove').click()
+    choose('<img', '</script>'); show(pg, 'sessions'); pg.locator('.session .remove').click()
     expect(pg.locator('.nav-session')).to_have_count(6)
     for w, h, scheme in ((390, 844, 'light'), (1200, 900, 'light'), (1600, 900, 'dark')):
         choose('Alpha Ring', 'Car 2')
         pg.set_viewport_size({'width': w, 'height': h}); pg.emulate_media(color_scheme=scheme); load()
-        if w < 1120: pg.click('#nav > summary')
+        if w < 1120: show(pg, 'segments'); pg.click('#nav > summary')
         pg.wait_for_timeout(250)
         check(overflow() <= 0, f'{w} {scheme}: no page overflow')
         pg.screenshot(path=SHOTS / f'nav-{w}-{scheme}.png', full_page=w < 1120)
@@ -243,6 +243,7 @@ with sync_playwright() as p:
 
     # laps with incidents start unticked unless asked for
     add('inc')
+    show(pg, 'sessions')
     laps = pg.locator('.session .lap'); box = laps.nth(1).locator('input')
     times = [x.inner_text() for x in laps.locator('.lap-time').all()]
     row = lambda: text(group('Gamma Loop', 'Car 2').locator('.nav-session'))
@@ -252,11 +253,11 @@ with sync_playwright() as p:
     pg.screenshot(path=SHOTS / 'incidents.png')
     pg.check('#incidents')
     check(box.is_checked() and best(times[1]), 'the option ticks it and the best follows')
-    load()
+    load(); show(pg, 'sessions')
     check(pg.is_checked('#incidents') and box.is_checked() and best(times[1]), 'the option persists')
     pg.uncheck('#incidents'); box.check(); pg.check('#incidents'); pg.uncheck('#incidents')
     check(box.is_checked() and best(times[1]), 'a lap ticked by hand stays ticked')
-    box.uncheck(); pg.check('#incidents'); load()
+    box.uncheck(); pg.check('#incidents'); load(); show(pg, 'sessions')
     check(not box.is_checked() and best(sorted(times)[1]), 'a lap unticked by hand stays unticked')
     pg.uncheck('#incidents')
     for i in (0, 2): laps.nth(i).locator('input').uncheck()
