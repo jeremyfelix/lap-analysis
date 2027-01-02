@@ -176,7 +176,7 @@ def run(p, work, name, view):
     check(text('#through') != before, 'then it is')
 
     # nothing of this changes anything else: one guest as an extra, as B, as A
-    pg.select_option('#zoom', turn)
+    pg.select_option('#zoom', turn); pg.click('#clear-laps')
     whole = lambda: (others(), value('#lapA'), value('#lapB'))
     before, a0, b0 = whole()
     got = listed(); q = next(g['name'] for g in got if g['why']); assert num(q) == 4
@@ -253,8 +253,51 @@ def run(p, work, name, view):
     check('here' not in pg.inner_text('#quickest'), 'as before for the whole lap')
     pg.click('#clear-laps')
 
-    # the keyboard
+    # choosing a corner or segment brings its three quickest
+    extras = lambda: [t.split(' · unticked')[0] for t in pg.locator('#lap-chips .chip > span').all_inner_texts()]
+    due = lambda: [n for n in names() if not pressed(button(n, 'A')) and not pressed(button(n, 'B'))][:3]
+    unticked = lambda: sorted(t.split(' · unticked')[0] for t in pg.locator('#lap-chips .chip > span').all_inner_texts() if t.endswith(' · unticked'))
+    zooms = [v for v in pg.eval_on_selector_all('#zoom option', 'e => e.map(o => o.value)') if v.startswith(('seg:', 'turn:'))]
+    sets, with_guest = {}, []
+    for z in zooms + [turn]:
+        pg.focus('#zoom'); pg.select_option('#zoom', z)
+        got, want = extras(), due()
+        check(got == want and len(got) == 3, f'{z}: the three quickest, quickest first, not A or B: {got}')
+        check(pg.evaluate('document.activeElement.id') == 'zoom', f'{z}: the focus stays on the choice')
+        check(len(sid()) == len(unticked()), f'{z}: the unticked among them are guests, and no others: {unticked()} {sid()}')
+        sets[z] = got; with_guest += unticked()
+    check(with_guest, 'guests included')
+    check(len({tuple(v) for z, v in sets.items() if z.startswith('turn:')}) > 1 and len({tuple(v) for z, v in sets.items() if z.startswith('seg:')}) > 1, f'another corner or segment, its own: {sets}')
+    other = next(z for z in zooms if z.startswith('turn:') and sets[z] != sets[turn])
+    # what was removed stays so until another is chosen
+    press(pg.locator('#lap-chips button').first)
+    left = extras()
+    pg.select_option('#zoom', turn); pg.select_option('#lapB', value('#lapB'))
+    check(len(left) == 2 and extras() == left, f'the same one again, or B, leaves them: {extras()}')
+    pg.click('#clear-laps')
+    pg.select_option('#zoom', turn); pg.select_option('#lapB', value('#lapB'))
+    show(pg, 'corners'); show(pg, 'traces')
+    check(extras() == [] and sid() == [], 'cleared, they stay off as all is drawn again')
+    load(); show(pg, 'traces')
+    check(value('#zoom') == turn and extras() == [], 'and over a reload')
+    # only a corner or a segment does it
+    pg.select_option('#zoom', other); pg.select_option('#zoom', turn)
+    had = extras()
+    check(had == sets[turn], 'back again')
+    pg.select_option('#zoom', 'custom')
+    check(value('#zoom') == 'range' and extras() == had, 'a custom section leaves them')
+    pg.click('#reset-zoom')
+    check(value('#zoom') == 'all' and extras() == had, 'so does the whole lap')
+    # chosen while the traces are out of sight
     pg.select_option('#zoom', turn)
+    show(pg, 'corners'); pg.focus('#turn'); pg.select_option('#turn', other[5:])
+    check(pg.evaluate('document.activeElement.id') == 'turn', 'the focus stays there too')
+    show(pg, 'traces')
+    check(value('#zoom') == other and extras() == sets[other] == due(), f'chosen on the Corners tab, the right ones: {extras()}')
+    pg.click('#clear-laps')
+
+    # the keyboard
+    pg.select_option('#zoom', turn); pg.click('#clear-laps')
     n = next(n for n in names() if not pressed(button(n, 'A')) and not pressed(button(n, 'B')))
     button(n, '+').focus(); pg.keyboard.press('Enter')
     check(pressed(button(n, '+')) and pg.evaluate('document.activeElement.getAttribute("aria-label")') == f'Add {n} to the traces', 'by keyboard, keeping the focus')

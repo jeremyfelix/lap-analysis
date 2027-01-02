@@ -943,6 +943,8 @@
     view.zoom = z; view.range = range || null; if (!view.locked) view.at = null;
     if (model.result) turnFor(z);
     saveView();
+    /* another corner or segment brings its own quickest laps */
+    if (z !== from && /^(turn:|seg:)/.test(z) && quickestHere(z)) return render();
     renderTraceControls();
     drawTraces();
     renderPair();
@@ -1077,9 +1079,12 @@
   const slots = () => (prefs.extras && prefs.extras[prefs.group]) || [null, null, null];
   /* guests: whether one is being admitted. With any, who is in the model can change, so all of it is built again */
   function setSlots(list, guests) {
+    keepSlots(list);
+    if (guests || model.guests.length) render(); else drawTraces();
+  }
+  function keepSlots(list) {
     prefs.extras = Object.assign({}, prefs.extras, { [prefs.group]: list });
     savePrefs();
-    if (guests || model.guests.length) render(); else drawTraces();
   }
   /* the laps on the traces as {l, k}: A, B, then whichever extras are on offer and not already A or B */
   function compared() {
@@ -1099,15 +1104,26 @@
   const taken = (id) => !!id && model.pool.some((l) => l.id === id);
   /* the quickest laps not on the traces, as many as there is room for: of the list of those quickest through the stretch
    * zoomed to, while there is one, else of the ticked laps */
-  function quickestLeft() {
-    const list = slots(), on = new Set([view.a, view.b, ...list.filter(taken)]);
-    const from = through ? through.rows.map((x) => x.l) : model.byTime || [];
+  function quickestLeft(from = through ? through.rows.map((x) => x.l) : model.byTime || [], list = slots()) {
+    const on = new Set([view.a, view.b, ...list.filter(taken)]);
     return from.filter((l) => !on.has(l.id)).slice(0, list.filter((id) => !taken(id)).length);
   }
   function addQuickest() {
     const add = quickestLeft(), guests = add.some((l) => !l.selected);
     add.forEach(admit);
     setSlots(slots().map((id) => (taken(id) ? id : add.length ? add.shift().id : null)), guests);
+  }
+  /* the extras become what Clear and then Add 3 quickest here would give at this zoom. Worked out afresh, as the traces and
+   * their list may be hidden and out of date. True if who is a guest changes, so that all of the model has to be built again */
+  function quickestHere(z) {
+    const st = stretchAt(z), all = st ? passes(st) : [];
+    if (!all.length) return false;
+    const add = quickestLeft(all.slice(0, LISTED).map((x) => x.l), [null, null, null]);
+    const on = new Set([view.a, view.b, ...add.map((l) => l.id)]);
+    const guests = add.some((l) => !l.selected && !l.guest) || model.guests.some((l) => !on.has(l.id));
+    add.forEach(admit);
+    keepSlots([0, 1, 2].map((j) => (add[j] ? add[j].id : null)));
+    return guests;
   }
   function renderExtras() {
     const list = slots(), onTraces = new Set([view.a, view.b, ...list]);

@@ -47,6 +47,10 @@ def pick_group(pg, value):
     button.evaluate("e => { const d = e.closest('details.nav-outer'); if (d) d.open = true; }")
     button.click()
 
+def two_laps(pg):
+    """Takes off the laps a corner or segment brings with it, for a test of A and B alone. The traces have to be on show."""
+    if pg.locator('#clear-laps').is_enabled(): pg.click('#clear-laps')
+
 def show_panels(pg, *keys):
     """Ticks trace panels that start off. The choice is kept."""
     show(pg, 'traces')
