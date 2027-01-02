@@ -3004,10 +3004,11 @@
       prefs.videos = [];
       videos.forget(null, null);
       sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.extras = {}; prefs.views = {}; prefs.guests = {}; prefs.group = null; prefs.navClosed = {}; resetView();
-      await store.clearSessions(); await savePrefs();
+      /* before storage is waited for: nothing may be drawn meanwhile from laps that are gone */
       $('jobs').replaceChildren(); tidyJobs();
       render();
       $('title').setAttribute('tabindex', '-1'); $('title').focus({ preventScroll: true });
+      await store.clearSessions(); await savePrefs();
     };
 
     /* Escape lets go of a held reading wherever the focus is, on its own button say; an open definition or map takes it first */

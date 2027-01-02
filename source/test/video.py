@@ -9,7 +9,7 @@ fixtures/clock.webm is 150 s of ffmpeg's test picture, small and slow, with a ke
 It is in the repository because the machines that run the tests have no ffmpeg."""
 import os, re, json, time, pathlib, tempfile, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show, pick_group, pick_lap, remove_all
+from common import settle, show, pick_group, pick_lap
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -381,7 +381,10 @@ def run(p, work, clocks, name, view, scheme='light'):
     load(); show(pg, 'traces'); frame()
     check(note(0) == 'Import this session again to play a video with it.' and pane(0).locator('.video-row button').first.is_disabled(), note(0))
     check('to see lap videos, ' in text('#stale-text'), text('#stale-text'))
-    remove_all(pg)
+    # the traces may be drawn again, as on a change of width, before storage has finished removing everything
+    pg.evaluate("""() => { const b = document.getElementById('remove-all'); b.click(); b.click();
+      document.getElementById('mapColor').dispatchEvent(new Event('change')); }""")
+    expect(pg.locator('#loaded')).to_be_hidden()
 
     check(not errors, f'no console errors or warnings {errors}')
     ctx.close()
