@@ -17,10 +17,11 @@ TABS = {'sessions': 'laps', 'segments': 'laps', 'traces': 'compare', 'corners': 
 
 def show(pg, card):
     """Opens the tab that holds a card, as its button does, before acting on it or looking at it. The list of laps starts closed:
-    for 'sessions' it is opened too, without that being remembered."""
+    for 'sessions' it is opened too, without that being remembered, and its tables, built again once it has opened, are waited for."""
     button = pg.locator('#tab-' + TABS[card])
     if button.get_attribute('aria-selected') != 'true': button.click()
-    if card == 'sessions': pg.eval_on_selector('#sessions-card', 'e => e.open = true')
+    if card == 'sessions': pg.eval_on_selector('#sessions-card', """e => e.open || new Promise((ok) => {
+      e.addEventListener('toggle', () => ok(true), { once: true }); e.open = true; })""")
 
 from contextlib import contextmanager
 

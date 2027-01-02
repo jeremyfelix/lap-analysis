@@ -119,10 +119,12 @@ def run(p, work, name, view):
     if not wide:
         for w in (320, 390):
             pg.set_viewport_size({'width': w, 'height': 844}); frame()
-            # the tables scroll inside the card; lap, time and compare show without scrolling, and every flag can be scrolled to
+            # the tables scroll inside the card; lap, time and compare show without scrolling, and every flag can be scrolled to,
+            # give or take the pixel that scroll positions are rounded to
+            pg.eval_on_selector_all('#sessions .scroll', 'e => e.forEach(x => { x.scrollLeft = 0; })')
             inside = pg.eval_on_selector_all('#sessions .scroll, .lap th, .lap .lap-time, .lap td.compare', 'e => e.every(x => x.getBoundingClientRect().right <= document.getElementById("sessions-card").getBoundingClientRect().right)')
             reached = pg.eval_on_selector_all('.lap .flag, .lap .more-flags', """e => e.every(x => { const box = x.closest('.scroll'); x.scrollIntoView({ block: 'nearest', inline: 'nearest' });
-              const a = x.getBoundingClientRect(), b = box.getBoundingClientRect(), ok = a.left >= b.left && a.right <= b.right; box.scrollLeft = 0; return ok; })""")
+              const a = x.getBoundingClientRect(), b = box.getBoundingClientRect(), ok = a.left >= b.left - 1 && a.right <= b.right + 1; box.scrollLeft = 0; return ok; })""")
             check(inside and reached and overflow() <= 0, f'{w}: laps stay inside the card')
     pg.click('#sessions-card > summary')
 
