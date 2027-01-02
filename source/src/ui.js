@@ -444,6 +444,7 @@
     if (tab === 'compare' && tracesDirty) drawTraces();
     if (tab === 'fuel' && fuelDirty) drawFuel();
     if (tab === 'corners' && model && model.result) renderQuicker();
+    fillLaps();
     if (past) window.scrollBy(0, ['nolaps', 'bare', 'panel-' + tab].map($).find((e) => !e.hidden).getBoundingClientRect().top - stick - 8);
   }
   /* how much of the top of the window the bar takes while the page scrolls under it */
@@ -482,7 +483,6 @@
     $('unit-kmh').checked = prefs.unit !== 'mph';
     $('unit-mph').checked = prefs.unit === 'mph';
     $('incidents').checked = prefs.incidents;
-    renderSessions();
     renderNav();
     for (const id of ['traces-card', 'definitions']) $(id).hidden = !traces;
     for (const id of ['segments-card', 'corners-card', 'consistency-card', 'pair-segments-wrap', 'pair-corners-wrap', 'ref-wrap']) $(id).hidden = !ok;
@@ -493,6 +493,7 @@
     $('lapA-wrap').hidden = $('lapB-wrap').hidden = !traces;
     applyTabs();
     setStick();
+    renderSessions();
     renderHeader();
     renderUsage();
     renderFuel();
@@ -538,7 +539,6 @@
     if ($('usage').hidden) return;
     const flat = model.laps.map((l) => l.lap);
     const on = A.flagLaps(flat, true, model.wet), off = A.flagLaps(flat, false, model.wet);
-    const byHand = (l) => (prefs.overrides[l.session.id] || {})[l.lap.key] !== undefined;
     const n = model.laps.filter((l, i) => !byHand(l) && (prefs.incidents ? l.selected && !off[i].defaultSelected : !l.selected && on[i].defaultSelected)).length;
     let text = model.selected.length + ' of ' + model.laps.length + (model.laps.length === 1 ? ' lap used' : ' laps used');
     if (n) text += prefs.incidents ? ', ' + n + ' with incidents.' : ' · ' + n + ' more with incidents ' + (n === 1 ? 'is' : 'are') + ' within 3% of your best.';
@@ -571,9 +571,83 @@
       onclick: (e) => { e.preventDefault(); if (open) allFlags.delete(l.id); else allFlags.add(l.id); renderSessions(); } })];
   }
 
+  /* The laps of each session, with their segment times. Those of an unticked lap need its samples prepared, so they wait until the
+   * list can be seen. A hidden table forgets how far along it was scrolled, so that is kept here */
+  const lapsShown = () => tab === 'laps' && $('sessions-card').open;
+  let lapsDirty = false;
+  const lapsLeft = new Map();
+  function fillLaps() {
+    if (!model || !lapsShown()) return;
+    if (lapsDirty) renderSessions(); else placeLaps();
+  }
+  const lapScrolls = () => [...$('sessions').querySelectorAll('.scroll')];
+  function keepLapsLeft() {
+    for (const el of lapScrolls()) if (el.clientWidth) lapsLeft.set(el.parentNode.getAttribute('data-session'), el.scrollLeft);
+  }
+  function placeLaps() {
+    for (const el of lapScrolls()) el.scrollLeft = lapsLeft.get(el.parentNode.getAttribute('data-session')) || 0;
+  }
+  /* lap B against lap A, the best of all or of its session, over the whole lap and with no other lap on the traces */
+  function compareWith(l, best) {
+    admit(l);
+    view.a = best.id; view.b = l.id; view.pickedA = view.pickedB = true;
+    view.zoom = 'all'; view.range = view.at = null;
+    keepSlots([null, null, null]);
+    saveView();
+    render();
+    chooseTab('compare');
+    $('tab-compare').focus({ preventScroll: true });
+  }
+  const quickestOf = (times) => Math.min(...times.filter(Number.isFinite));
+  function lapTable(s, laps, shown) {
+    const r = model.result, top = r && model.byTime[0], ticked = laps.filter((l) => l.selected), segments = r ? r.segments : [];
+    const own = ticked.slice().sort((p, q) => p.time - q.time)[0];
+    const ownSegments = segments.map((x, i) => quickestOf(ticked.map((l) => r.perLap[l.id].segments[i].time)));
+    /* the best of all is marked in words, both are in bold, and a screen reader is told which */
+    const cell = (best, ...kids) => {
+      const what = best === 'all' ? 'overall best' : 'session best';
+      return h('td', { class: best ? 'best-' + best : null, title: best ? what[0].toUpperCase() + what.slice(1) : null }, ...kids,
+        best === 'all' && h('span', { class: 'best-mark', 'aria-hidden': 'true', text: 'best' }), best && h('span', { class: 'sr', text: ', ' + what }));
+    };
+    const compare = (l) => {
+      const button = (which, best, text, what) => h('button', { type: 'button', 'data-compare': which + '|' + l.id, text,
+        'aria-label': 'Compare ' + l.name + ' with the ' + what + ', ' + best.name, onclick: () => compareWith(l, best) });
+      /* an unticked lap in the other condition can't go on the traces */
+      if (l === top || (!l.selected && A.isWetLap(l.lap) !== model.wet)) return h('td', { class: 'compare', text: '—' });
+      return h('td', { class: 'compare' }, own && own !== top && own !== l && button('session', own, 'Session best', 'session best'), button('all', top, 'Overall best', 'overall best'));
+    };
+    const rows = laps.map((l) => {
+      const box = h('input', { type: 'checkbox', 'data-lap': l.id, onchange: (e) => tickLap(l, e.target.checked) });
+      box.checked = l.selected;
+      let parts = [];
+      const known = l.selected || shown;
+      if (r && known) { if (!l.selected) prepOf(l); parts = metricsOf(l).segments; }
+      return h('tr', { class: 'lap' + (l.selected ? ' on' : '') },
+        h('th', { scope: 'row' }, h('label', {}, box, h('span', { text: l.short.toLowerCase() }))),
+        cell(l === top ? 'all' : l === own && 'session', h('span', { class: 'lap-time', text: lapTime(l.time) + (l.lap.timeSource === 'crossing' ? ' ~' : '') })),
+        r && compare(l),
+        h('td', { class: 'flags' }, ...lapFlags(l)),
+        ...segments.map((x, i) => {
+          const v = parts[i] ? parts[i].time : null;
+          const best = l.id === r.bests[i].id ? 'all' : l.selected && v === ownSegments[i] && 'session';
+          return cell(best, Number.isFinite(v) ? v.toFixed(3) : known ? '—' : '');
+        }));
+    });
+    return h('div', { class: 'scroll', tabindex: '0', role: 'region', 'aria-label': 'Laps of ' + model.names.get(s.id) + ' ' + s.fileName, onscroll: keepLapsLeft },
+      h('table', { class: 'data lap-table' },
+        h('thead', null, h('tr', null, headCell(null, 'Lap'), headCell(null, 'Time'), r && headCell(null, 'Compare', { class: 'compare' }), headCell(null, 'Flags', { class: 'flags' }),
+          ...segments.map((x, i) => h('th', { scope: 'col' }, goButton('seg:' + i, x.shown, () => goTo('compare', 'seg:' + i)))))),
+        h('tbody', null, ...rows)));
+  }
+
   function renderSessions() {
     openList();
-    const box = $('sessions');
+    const box = $('sessions'), shown = lapsShown();
+    /* tables built out of sight were never scrolled, and say nothing of where the ones before them were */
+    if (!lapsDirty) keepLapsLeft();
+    lapsDirty = !shown;
+    $('best-key').hidden = !model.result;
+    renderTickBy();
     const nodes = model.list.map((s) => {
       const head = h('div', { class: 'session-head' },
         h('div', { class: 'session-title' },
@@ -581,22 +655,23 @@
           h('span', { class: 'muted', text: s.fileName }), A.isWetSession(s) ? h('button', { type: 'button', class: 'term wet-badge', 'data-def': 'wet', 'aria-expanded': 'false', text: 'Wet' }) : null,
           stale(s) ? staleBadge() : null),
         h('button', { type: 'button', class: 'remove', 'aria-label': 'Remove session ' + model.names.get(s.id) + ' ' + s.fileName, text: 'Remove', onclick: (e) => removeSession(s.id, e.detail === 0) }));
-      const rubber = s.rubber ? 'rubber: ' + s.rubber : '';
+      const rubber = s.rubber ? 'rubber: ' + s.rubber : '', laps = model.laps.filter((l) => l.session === s);
       return h('div', { class: 'session', 'data-session': s.id, tabindex: '-1' }, head,
         stale(s) ? h('div', { class: 'small stale-why', text: staleWhy(s) }) : null,
         h('div', { class: 'muted small', text: condText(sessionCond(s, model.selected), true, rubber) }),
-        h('div', { class: 'laps' }, ...model.laps.filter((l) => l.session === s).map((l) => {
-          const box = h('input', { type: 'checkbox', 'data-lap': l.id, onchange: (e) => tickLap(l, e.target.checked) });
-          box.checked = l.selected;
-          return h('label', { class: 'lap' + (l.selected ? ' on' : '') }, box,
-            h('span', { text: l.short.toLowerCase() }), h('span', { class: 'lap-time', text: lapTime(l.time) + (l.lap.timeSource === 'crossing' ? ' ~' : '') }),
-            ...lapFlags(l));
-        })),
+        laps.length ? lapTable(s, laps, shown) : null,
         incompleteNote(s));
     });
-    const at = document.activeElement, key = at && ['data-lap', 'data-more'].find((k) => at.hasAttribute(k)), focused = key && at.getAttribute(key);
+    /* the focus goes back to the same thing in the same session */
+    const at = document.activeElement, within = box.contains(at) && at.closest('.session');
+    const attr = within && ['data-lap', 'data-more', 'data-compare', 'data-go'].find((k) => at.hasAttribute(k));
+    const focused = attr ? '[' + attr + '="' + CSS.escape(at.getAttribute(attr)) + '"]' : within && at.classList.contains('scroll') && '.scroll';
     box.replaceChildren(...nodes);
-    if (focused) { const again = [...box.querySelectorAll('[' + key + ']')].find((e) => e.getAttribute(key) === focused); if (again) again.focus({ preventScroll: true }); }
+    placeLaps();
+    if (focused) {
+      const again = box.querySelector('[data-session="' + CSS.escape(within.getAttribute('data-session')) + '"] ' + focused);
+      if (again) again.focus({ preventScroll: true });
+    }
   }
 
   function incompleteNote(s) {
@@ -680,6 +755,7 @@
     chooseTab('laps');
     showGroup(s);
     $('sessions-card').open = true;
+    fillLaps();
     const node = [...$('sessions').children].find((e) => e.getAttribute('data-session') === s.id);
     if (!node) return;
     node.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
@@ -710,11 +786,40 @@
     view.range = Array.isArray(v.range) ? v.range : null;
   }
 
-  function tickLap(l, on) {
-    const o = prefs.overrides[l.session.id] || (prefs.overrides[l.session.id] = {});
-    o[l.lap.key] = on;
+  /* ticks or unticks laps by hand, one or many, and builds everything again once */
+  function tickLaps(laps, on) {
+    for (const l of laps) (prefs.overrides[l.session.id] || (prefs.overrides[l.session.id] = {}))[l.lap.key] = on;
     savePrefs();
     render();
+  }
+  const tickLap = (l, on) => tickLaps([l], on);
+  const byHand = (l) => (prefs.overrides[l.session.id] || {})[l.lap.key] !== undefined;
+  /* the laps of this track and car go back to ticking themselves; the choices for other laps stay */
+  function tickDefaults() {
+    for (const l of model.laps.filter(byHand)) {
+      delete prefs.overrides[l.session.id][l.lap.key];
+      if (!Object.keys(prefs.overrides[l.session.id]).length) delete prefs.overrides[l.session.id];
+    }
+    savePrefs();
+    render();
+  }
+  /* a box for each type of lap there is: ticked when all of them are, mixed when some are. A lap with several flags is of each type */
+  function renderTickBy() {
+    const types = ['clean', ...FLAG_ORDER].map((type) => ({ type, laps: model.laps.filter((l) => (type === 'clean' ? !l.flags.length : l.flags.includes(type))) }))
+      .filter((x) => x.laps.length);
+    const row = $('tick-by'), at = document.activeElement, focused = row.contains(at) && (at.getAttribute('data-type') || at.id);
+    row.hidden = !types.length;
+    $('tick-types').replaceChildren(...types.map(({ type, laps }) => {
+      const name = type === 'clean' ? 'Clean' : type, n = laps.filter((l) => l.selected).length;
+      const box = h('input', { type: 'checkbox', 'data-type': type, 'aria-label': name + ', ' + n + ' of ' + laps.length + ' ticked', onchange: (e) => tickLaps(laps, e.target.checked) });
+      box.checked = n === laps.length;
+      box.indeterminate = n > 0 && n < laps.length;
+      return h('label', {}, box, h('span', { class: type === 'clean' ? null : 'flag flag-' + type, text: name }), h('span', { text: String(laps.length) }));
+    }));
+    $('tick-defaults').disabled = !model.laps.some(byHand);
+    if (!focused) return;
+    const again = focused === 'tick-defaults' ? $(focused) : row.querySelector('[data-type="' + focused + '"]');
+    (again && !again.disabled ? again : row.querySelector('input')).focus({ preventScroll: true });
   }
   async function removeSession(id, byKey) {
     const s = sessions.get(id);
@@ -788,6 +893,7 @@
     await savePrefs();
     render();
     $('sessions-card').open = u.open;
+    fillLaps();
     const node = [...$('sessions').children].find((e) => e.getAttribute('data-session') === id);
     if (node) node.focus({ preventScroll: true });
   }
@@ -943,6 +1049,8 @@
     view.zoom = z; view.range = range || null; if (!view.locked) view.at = null;
     if (model.result) turnFor(z);
     saveView();
+    /* another corner or segment brings its own quickest laps */
+    if (z !== from && /^(turn:|seg:)/.test(z) && quickestHere(z)) return render();
     renderTraceControls();
     drawTraces();
     renderPair();
@@ -1077,9 +1185,12 @@
   const slots = () => (prefs.extras && prefs.extras[prefs.group]) || [null, null, null];
   /* guests: whether one is being admitted. With any, who is in the model can change, so all of it is built again */
   function setSlots(list, guests) {
+    keepSlots(list);
+    if (guests || model.guests.length) render(); else drawTraces();
+  }
+  function keepSlots(list) {
     prefs.extras = Object.assign({}, prefs.extras, { [prefs.group]: list });
     savePrefs();
-    if (guests || model.guests.length) render(); else drawTraces();
   }
   /* the laps on the traces as {l, k}: A, B, then whichever extras are on offer and not already A or B */
   function compared() {
@@ -1099,15 +1210,26 @@
   const taken = (id) => !!id && model.pool.some((l) => l.id === id);
   /* the quickest laps not on the traces, as many as there is room for: of the list of those quickest through the stretch
    * zoomed to, while there is one, else of the ticked laps */
-  function quickestLeft() {
-    const list = slots(), on = new Set([view.a, view.b, ...list.filter(taken)]);
-    const from = through ? through.rows.map((x) => x.l) : model.byTime || [];
+  function quickestLeft(from = through ? through.rows.map((x) => x.l) : model.byTime || [], list = slots()) {
+    const on = new Set([view.a, view.b, ...list.filter(taken)]);
     return from.filter((l) => !on.has(l.id)).slice(0, list.filter((id) => !taken(id)).length);
   }
   function addQuickest() {
     const add = quickestLeft(), guests = add.some((l) => !l.selected);
     add.forEach(admit);
     setSlots(slots().map((id) => (taken(id) ? id : add.length ? add.shift().id : null)), guests);
+  }
+  /* the extras become what Clear and then Add 3 quickest here would give at this zoom. Worked out afresh, as the traces and
+   * their list may be hidden and out of date. True if who is a guest changes, so that all of the model has to be built again */
+  function quickestHere(z) {
+    const st = stretchAt(z), all = st ? passes(st) : [];
+    if (!all.length) return false;
+    const add = quickestLeft(all.slice(0, LISTED).map((x) => x.l), [null, null, null]);
+    const on = new Set([view.a, view.b, ...add.map((l) => l.id)]);
+    const guests = add.some((l) => !l.selected && !l.guest) || model.guests.some((l) => !on.has(l.id));
+    add.forEach(admit);
+    keepSlots([0, 1, 2].map((j) => (add[j] ? add[j].id : null)));
+    return guests;
   }
   function renderExtras() {
     const list = slots(), onTraces = new Set([view.a, view.b, ...list]);
@@ -2771,6 +2893,8 @@
       chooseTab(next);
       $('tab-' + next).focus({ preventScroll: true });
     };
+    $('sessions-card').ontoggle = fillLaps;
+    $('tick-defaults').onclick = tickDefaults;
     /* by the click, as the toggle event also fires when the page opens the list */
     $('sessions-card').querySelector('summary').onclick = () => { prefs.lapsOpen = !$('sessions-card').open; savePrefs(); };
     $('usage-incidents').onclick = () => { prefs.incidents = !prefs.incidents; savePrefs(); render(); };

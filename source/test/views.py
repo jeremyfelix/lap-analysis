@@ -3,7 +3,7 @@
 usage: python3 test/views.py   (SHOTS overrides the screenshot folder, CHROMIUM the browser binary)"""
 import os, re, json, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show, in_settings, remove_all, pick_group, show_panels, open_details, lap_names, pick_lap
+from common import settle, show, in_settings, remove_all, pick_group, show_panels, open_details, lap_names, pick_lap, two_laps
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -87,7 +87,9 @@ with sync_playwright() as p:
     options = lambda sel: pg.eval_on_selector(sel, 'e => [...e.options].map(o => o.textContent)')
     chosen = lambda sel: pg.eval_on_selector(sel, 'e => e.options[e.selectedIndex].textContent')
     named = lambda sel: lap_names(pg, sel)[pg.eval_on_selector(sel, 'e => e.selectedIndex')]
-    pick = lambda sel, start: pg.select_option(sel, label=next(o for o in options(sel) if o.startswith(start)))
+    def pick(sel, start):
+        pg.select_option(sel, label=next(o for o in options(sel) if o.startswith(start)))
+        if sel == '#zoom': two_laps(pg)
     plot_text = lambda: pg.eval_on_selector('.sf-plot', 'e => e.textContent')
     paint = lambda: pg.eval_on_selector_all('.map-paint', 'e => e.map(x => x.style.stroke)')
     line_note = lambda: text('#line-note')
@@ -314,7 +316,7 @@ with sync_playwright() as p:
     pg.locator('#traces-card').screenshot(path=SHOTS / 'partial-light.png')
 
     # a range the incomplete lap never reached
-    pg.select_option('#zoom', 'turn:C1')
+    pg.select_option('#zoom', 'turn:C1'); two_laps(pg)
     check('Lap B has no data in this range' in line_note() and pg.locator('.sf-line .lap-line').count() == 2 and 'NaN' not in pg.inner_html('#traces'), line_note())
     hover('.sf-plot', .5)
     check(pg.locator('.sf-line .marker:visible').count() == 1, 'one marker')
@@ -389,11 +391,11 @@ with sync_playwright() as p:
 
     # the marker, the note and the tooltip
     show(pg, 'sessions'); pg.locator('.lap', has_text='lap 3').locator('input').check()
-    show(pg, 'traces'); pick_lap(pg, '#lapB', 'lap 3')  # one session, so no session name
+    show(pg, 'traces'); two_laps(pg); pick_lap(pg, '#lapB', 'lap 3')  # one session, so no session name
     check(pg.locator('.sf-plot .shift-mark').count() == 1 and 'turning and braking' in how(), 'marker and its note')
-    pg.select_option('#zoom', 'turn:C1')
+    pg.select_option('#zoom', 'turn:C1'); two_laps(pg)
     check(pg.locator('.sf-plot .shift-mark').count() == 0 and 'turning and braking' not in how(), 'no note with no marker in view')
-    pg.select_option('#zoom', 'turn:C5'); hover('.sf-plot', .45)
+    pg.select_option('#zoom', 'turn:C5'); two_laps(pg); hover('.sf-plot', .45)
     tip = text('.sf-tip')
     values = tip.split('Gear ')[1].split()[:2]
     check(all(v in ('1', '2', '3', '4', '5', '6', 'N') for v in values), f'tooltip gear {tip}')

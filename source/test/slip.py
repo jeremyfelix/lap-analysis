@@ -3,7 +3,7 @@
 usage: python3 test/slip.py   (CHROMIUM overrides the browser binary, SHOTS the screenshot folder; synthetic files only)"""
 import os, pathlib, tempfile, shutil, subprocess
 from playwright.sync_api import sync_playwright, expect
-from common import settle, show, show_panels, lap_names, open_details
+from common import settle, show, show_panels, lap_names, open_details, two_laps
 
 APP = pathlib.Path(__file__).resolve().parent.parent
 PAGE = (APP / 'dist' / 'lap-analysis.html').as_uri()
@@ -98,6 +98,7 @@ with sync_playwright() as p:
         before = lane('A')
         turns = pg.eval_on_selector_all('#zoom option', 'o => o.map(x => x.value).filter(v => v.startsWith("turn:"))')
         left = next(t for t in turns if pg.select_option('#zoom', t) and count('.sf-line .slip-run.front-lock') == 2)
+        two_laps(pg)
         after = lane('A')
         check(max(x[1] for x in after) > 2 * max(x[1] for x in before), 'bars zoom with the traces')
         check(count('.sf-line .slip-letter') >= 3 and count('.sf-mapcol .slip-legend') == 1, 'marks and a legend on the line map')
@@ -151,7 +152,7 @@ with sync_playwright() as p:
         # the box hides the panel and the marks, and is remembered
         show(pg, 'traces'); pg.uncheck('#show-slip')
         check('Locks and slides' not in titles() and count('.slip-lane') == 0, 'panel hidden')
-        pg.select_option('#zoom', left)
+        pg.select_option('#zoom', left); two_laps(pg)
         check(count('.sf-line .slip-run') == 0 and count('.sf-line .slip-letter') == 0 and count('.sf-mapcol .slip-legend') == 0, 'no marks on the line map')
         pg.click('.map-enlarge')
         check(count('.sf-big .slip-run') == 0 and pg.locator('#mv-slips').is_hidden(), 'nor on the enlarged one')

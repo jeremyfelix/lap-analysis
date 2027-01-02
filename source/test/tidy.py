@@ -162,6 +162,7 @@ def run(p, work, label, **context):
           return [c.measureText(t).width, s.clientWidth - parseFloat(st.paddingLeft) - 16]; }""")
         check(room[0] <= room[1], f'the number and time of the chosen lap are readable in the bar {room}')
     show(pg, 'traces')
+    pg.click('#clear-laps')  # the segment chosen above brought its own
     check(pg.locator('#quickest').inner_text() == 'Add 3 quickest', 'Add 3 quickest')
     press('#quickest')
     check(pg.locator('#lap-chips .chip').count() == 3, 'adds three')
