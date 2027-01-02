@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; media-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Lap analysis</title>
@@ -323,6 +323,28 @@ button.term.wet-badge{font-size:12px;font-weight:600;border:1px solid var(--s0);
 /* the narrowest phones: every tab in view, and room for a lap's number */
 @media(max-width:360px){.tabs button{padding:4px 3px;font-size:13px}.pick select{font-size:12px}}
 @media(max-width:480px){.slip-table{font-size:12px}.data.slip-table th,.data.slip-table td{padding-left:2px;padding-right:2px}.slip-table .slip-turn{min-width:36px;padding-left:4px;padding-right:4px}.slip-table .slip-item i{display:none}}
+/* laps beside their videos */
+.cross-b{stroke-width:1;pointer-events:none}
+.map-dot-b{stroke:var(--panel);stroke-width:1.5;pointer-events:none}
+#video-stage{display:flex;flex-direction:column;gap:8px;margin-top:8px}
+.video-panes{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px}
+.video-pane{display:flex;flex-direction:column;gap:6px;min-width:0}
+.video-pane p,.transport p{margin:0}
+.video-head{display:flex;gap:6px;align-items:baseline;min-width:0}.video-head b{white-space:nowrap}.video-name{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--muted);font-size:13px}
+.video-frame{background:#000;border-radius:6px;overflow:hidden;aspect-ratio:16/9}
+.video-frame video{display:block;width:100%;height:100%;object-fit:contain}
+.video-row{display:flex;flex-wrap:wrap;gap:6px 10px;align-items:center}
+.video-align{display:flex;flex-direction:column;gap:6px;border-top:1px solid var(--line);padding-top:6px}
+.video-row select{width:auto;max-width:100%}
+.transport label{display:inline-flex;gap:4px;align-items:center}
+.transport{display:flex;flex-direction:column;gap:6px}
+.video-scrubber input{flex:1;min-width:0;min-height:32px}
+#video-time,#video-status{font-variant-numeric:tabular-nums}
+#video-time{font-size:13px;color:var(--muted);min-width:9.5em;text-align:right}
+#video-play{min-width:5.5em}
+#video-stage:fullscreen{background:var(--bg);padding:12px;margin:0;overflow:auto;justify-content:center}
+#video-stage:fullscreen .video-frame{max-height:70vh}
+@media(max-width:560px){.video-panes{grid-template-columns:minmax(0,1fr)}}
 </style>
 </head>
 <body>
@@ -467,6 +489,27 @@ button.term.wet-badge{font-size:12px;font-weight:600;border:1px solid var(--s0);
           <p class="note"><button type="button" class="term" data-def="through" aria-expanded="false">How the list is made</button> <span id="through-note"></span></p>
         </details>
         <p class="note stale-why" id="stale-note" hidden></p>
+        <details class="more" id="videos">
+          <summary>Play laps and videos</summary>
+          <div id="video-stage">
+            <div class="video-panes" id="video-panes"></div>
+            <div class="transport">
+              <div class="video-row">
+                <button type="button" id="video-play">Play</button>
+                <button type="button" id="video-start">Back to start</button>
+                <label>Speed <select id="video-speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option></select></label>
+                <label><input type="checkbox" id="video-repeat"> Repeat</label>
+                <label>Sound <select id="video-sound"><option value="">Off</option><option value="A">Lap A</option><option value="B">Lap B</option></select></label>
+                <button type="button" id="video-full">Full screen</button>
+              </div>
+              <div class="video-row video-scrubber"><input type="range" id="video-scrub" min="0" max="0" step="0.01" value="0" aria-label="Time into the stretch"><span id="video-time"></span></div>
+              <div class="video-row">
+                <span><button type="button" class="term" data-def="video-compare" aria-expanded="false">Compare</button> <select id="video-mode" aria-label="Compare the laps"><option value="place">Level on track</option><option value="time">By time from the start of the stretch</option></select></span>
+              </div>
+              <p class="note" id="video-status"></p>
+            </div>
+          </div>
+        </details>
         <div class="traces" id="traces"></div>
         <p class="note" id="slip-why"></p>
         <p class="note" id="line-note"></p>
@@ -574,6 +617,8 @@ button.term.wet-badge{font-size:12px;font-weight:600;border:1px solid var(--s0);
         <dl>
           <dt id="d-chosen">How laps are chosen</dt><dd id="dd-chosen"><span class="short">Ticked laps are compared. Laps flagged pit, stop, reset, invalid, incident or slow (over 107% of the best) start unticked, as does a lap flagged wet or dry.</span> A wet or dry lap is one driven in the other condition from the rest of its group. With Include laps with incidents on (in Settings, or the button at the top), incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way. The boxes over the list of laps tick or untick every lap of a type at once, in all the sessions of the track and car, and Back to defaults drops the choices made by hand for them.</dd>
           <dt id="d-bests">Best times in the lap list</dt><dd id="dd-bests"><span class="short">For the lap and for each segment, the quickest of all ticked laps is purple, bold and marked best; the quickest ticked in its session is green and bold.</span> Unticked laps show their times but are never a best. Session best and Overall best put that lap on as A and this one as B, over the whole lap, and take off the other laps on the traces; an unticked lap stays unticked. A reference lap chosen in Settings stays.</dd>
+          <dt id="d-video-compare">Comparing laps as they play</dt><dd id="dd-video-compare"><span class="short">Level on track: lap A runs in real time and lap B is shown where it was at the same place. By time from the start of the stretch: both start together there and run in real time, so the gap that opens is the one you see.</span> The stretch is what is chosen under Corner or segment: a segment, a corner, a custom section or the whole lap. Level on track keeps both pictures at the same point of the circuit, by slowing or hurrying lap B’s video (between a quarter and four times), and plays until lap A reaches the end. By time plays until the slower lap does; the faster car carries on past the end meanwhile. The time gap is how much longer the car behind took from the start to where it is now than the other took to get to that same place. With an incomplete lap only the ground it covers is played, from the first place both laps cover.</dd>
+          <dt id="d-lineup">Lining up a video</dt><dd id="dd-lineup"><span class="short">Telling the app which moment of a video belongs to which place on the track, so it can show any other.</span> Find the frame where this lap crosses the start/finish line at its beginning and press Crosses the line here. Or hold a reading on the traces, find the frame where the car is at that place and press Is at the crosshair here. Nudge it afterwards if the picture is early or late. One alignment serves every lap of the same session that the video shows, and is kept for the next time the same file is chosen. The video itself is not kept and never leaves this computer.</dd>
           <dt id="d-reference">Reference lap</dt><dd id="dd-reference"><span class="short">The lap the others are measured against. It is lap A, unless another is chosen in Settings.</span> While lap A is incomplete, or an unticked lap from a list of the quickest through a stretch, it is the quickest ticked lap with no flag. A lap chosen in Settings stays the reference whatever lap A is, until Same as lap A is chosen again; while it is unticked, the reference is lap A.</dd>
           <dt id="d-section">Custom section</dt><dd id="dd-section"><span class="short">Any stretch of the lap of 30 m or more, picked on the traces; it can’t run across the start/finish line.</span> Drag across a trace with a mouse, or choose Custom section and move the ends of the strip (with the keyboard: arrows move 1 m, Shift or Page Up and Down 25 m; on a touch screen, buttons move each end 5 m). Section time is the time from its start to its end. Entry speed is the speed at the start and exit speed at the end. Brake point, peak brake and release belong to the heaviest braking, by pressure over time, among those starting in the section. A lap has figures only if it covers all of it.</dd>
           <dt id="d-through">Quickest through a stretch</dt><dd id="dd-through"><span class="short">While zoomed to a corner, segment or custom section, the five quickest laps through it, including unticked laps that were clean there.</span> A corner is timed between the two places under Corner time and gates. Every complete lap of the group can be listed: a ticked one always, an unticked one only if iRacing accepted it, no incident was within 50 m either side of the stretch, and it never went under 20 km/h in it. A lap with a pit visit or reset is listed only where its samples show that happened outside the stretch. Wet and dry laps are never mixed. The place after a lap time is among all those laps. An unticked lap used from the list stays on the traces, marked unticked, until it is taken off; it is not ticked, and changes no reference lap, segment, best or typical figure.</dd>
@@ -1162,8 +1207,9 @@ SOFTWARE.*/
    *   2: G-forces (LatAccel, LongAccel)
    *   3: wheel speeds and the car's velocity in its own frame, for locks and slides
    *   4: how wet the track was, the rain and the tyres, to keep wet and dry apart
-   *   5: laps iRacing did not accept (flags.invalid), and times by the sim's own tick count */
-  const DATA_VERSION = 5;
+   *   5: laps iRacing did not accept (flags.invalid), and times by the sim's own tick count
+   *   6: when each lap began (clock, sessionTime, sessionNum) and the session's subSession, to play videos beside the laps */
+  const DATA_VERSION = 6;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -1386,8 +1432,10 @@ SOFTWARE.*/
 
   const cms = (v) => Math.max(-32768, Math.min(32767, Math.round(v * 100)));
   const onPit = (ch, i) => (ch.OnPitRoad ? !!ch.OnPitRoad[i] : !!ch.PlayerTrackSurface && (ch.PlayerTrackSurface[i] === 1 || ch.PlayerTrackSurface[i] === 2));
-  function crossingTime(ch, i) {
-    const a = 1 - ch.LapDistPct[i], b = ch.LapDistPct[i + 1], T = ch.SessionTime;
+  /* when the time that reads 0 in a lap's samples was: on the steadied clock, and by the sim's own SessionTime */
+  const began = (ch, i, clock, sessionTime) => ({ clock, sessionTime, sessionNum: ch.SessionNum ? ch.SessionNum[i] : null });
+  function crossingTime(ch, i, T = ch.SessionTime) {
+    const a = 1 - ch.LapDistPct[i], b = ch.LapDistPct[i + 1];
     return T[i] + (a + b > 0 ? a / (a + b) : 0) * (T[i + 1] - T[i]);
   }
   /* running kept beside the line, for corners next to it */
@@ -1437,7 +1485,7 @@ SOFTWARE.*/
     return { flags, incidents, cond };
   }
 
-  function buildLap(ch, n, fs, L, link, lap, origin, tyres) {
+  function buildLap(ch, n, fs, L, link, lap, origin, tyres, raw) {
     const P = ch.LapDistPct, { i0, i1 } = lap;
     const t0 = crossingTime(ch, i0 - 1), t1 = crossingTime(ch, i1);
     const a = padBefore(ch, link, i0 - 1, L), b = padAfter(ch, n, link, i1 + 1, L);
@@ -1461,11 +1509,11 @@ SOFTWARE.*/
     const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : lap.seq;
     const sum = summarise(ch, L, i0, i1, lap.jump, tyres);
     sum.flags.invalid = invalid;
-    return Object.assign({ num, official, computed, timeSource }, sum, { n0, n1, s });
+    return Object.assign({ num, official, computed, timeSource }, began(ch, i0, t0, crossingTime(ch, i0 - 1, raw)), sum, { n0, n1, s });
   }
 
   /* Incomplete laps: unbroken running that belongs to no complete lap, covering a tenth of the track or more. */
-  function extractPieces(ch, n, L, link, laps, originAt, tyres) {
+  function extractPieces(ch, n, L, link, laps, originAt, tyres, raw) {
     const P = ch.LapDistPct, V = ch.Speed, surf = ch.PlayerTrackSurface;
     const used = new Uint8Array(n);
     for (const l of laps) used.fill(1, l.i0, l.i1 + 1);
@@ -1493,9 +1541,10 @@ SOFTWARE.*/
       const from = fromLine ? 0 : d[0], to = toLine ? L : max;
       if (to - from < 0.1 * L) continue;
       const a = fromLine ? padBefore(ch, link, i0 - 1, L) : i0, b = toLine ? padAfter(ch, n, link, i1 + 1, L) : i1;
-      const s = readSamples(ch, a, b, fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0], (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), originAt(i0));
+      const t0 = fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0];
+      const s = readSamples(ch, a, b, t0, (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), originAt(i0));
       const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : laps.filter((l) => l.i1 < i0).length + 1;
-      out.push(Object.assign({ num, partial: true, from, to, official: null }, summarise(ch, L, i0, i1, false, tyres), { n0: i0 - a, n1: i1 - a, s }));
+      out.push(Object.assign({ num, partial: true, from, to, official: null }, began(ch, i0, t0, fromLine ? crossingTime(ch, i0 - 1, raw) : raw[i0]), summarise(ch, L, i0, i1, false, tyres), { n0: i0 - a, n1: i1 - a, s }));
     }
     return out;
   }
@@ -1509,6 +1558,8 @@ SOFTWARE.*/
     const { ch, n } = await readChannels(blob, hd, onProgress);
     const info = sessionInfo(hd.yaml, ch.SessionNum ? ch.SessionNum[n - 1] : 0);
     const fs = hd.tickRate;
+    /* the sim's own times, kept as they were before the clock is steadied */
+    const raw = ch.SessionTime.slice();
     steadyClock(ch, n, fs);
     let L = info.track.lengthM;
     const stated = !!L;
@@ -1535,8 +1586,8 @@ SOFTWARE.*/
       return origin;
     };
     const tyres = tyreNames(hd.yaml);
-    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0), tyres));
-    const partials = extractPieces(ch, n, L, link, laps, originAt, tyres);
+    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0), tyres, raw));
+    const partials = extractPieces(ch, n, L, link, laps, originAt, tyres, raw);
     if (!out.length && !partials.length) refuse({ truncated: 'usable lap', whole: 'No usable laps' }, 'it never covers a tenth of the track in one unbroken run.');
     const seen = {};
     for (const l of [...out, ...partials]) { seen[l.num] = (seen[l.num] || 0) + 1; l.key = seen[l.num] > 1 ? l.num + '.' + seen[l.num] : String(l.num); }
@@ -1550,7 +1601,7 @@ SOFTWARE.*/
       Math.round(ch.SessionTime[0] * 10)].join('|');
     return {
       id, dataVersion: DATA_VERSION, fileName: name, start, startSource, fs, track: info.track, car: info.car, type: info.type, rubber: info.rubber,
-      setup: info.setup, hasLatLon: !!origin, origin, hasSteer: !!ch.SteeringWheelAngle, hasGear: !!ch.Gear, warnings, laps: out, partials
+      setup: info.setup, subSession: info.subSession, hasLatLon: !!origin, origin, hasSteer: !!ch.SteeringWheelAngle, hasGear: !!ch.Gear, warnings, laps: out, partials
     };
   }
 
@@ -3350,6 +3401,8 @@ SOFTWARE.*/
   /* what a stale session is without, in words */
   function missingData(s) {
     const laps = s.laps.concat(s.partials || []), out = [];
+    /* first, so that it only ever meets the "and" of locks and slides when the two are all that is missing */
+    if (laps.length && !laps.some((l) => l.clock !== undefined)) out.push('lap videos');
     if (laps.length && !laps.some((l) => l.s.mat)) out.push('track edges');
     if (s.hasLatLon && !s.origin) out.push('line comparison across sessions');
     if (!s.partials) out.push('incomplete laps');
@@ -3365,6 +3418,127 @@ SOFTWARE.*/
   const Analysis = { CLEAN_MARGIN, cleanThrough, cleanLaps, guestMetrics, UNDER, understeerCurve, understeerKnown, understeerLead, SLIP, SLIP_KINDS, slipEvents, slipCorners, slipOverview, slipLead, GRIP, gForces, gripSamples, gripLimits, limitAt, gripUse, gripLap, gripSummary, cornerGrip, gripShortfall, isStale, missingData, holds, replaces, cornerGates, cornerTime, lineFrame, locate, trackEdges, edgeCandidates, onLine, cleanGear, downshifts, corneringLimit, classifyShift, cornerAfter, TURNING_SHARE, partialMetrics, sectionMetrics, sectionGrip, sectionSlips, coversSection, sampleSd, lineOffset, originShift, brakeOnsets, gainRate, median, consistency, stints, fuelUse, fuelPlan, interp, runs, prepare, isSebring, sebringProfile, trackProfile, detectCorners, turnInfo, turnMetrics, brakeBoard, buildSegments, labelSegments, WET, isWetLap, isWetSession, wetnessName, flagLaps, analyze };
   root.Analysis = Analysis;
   if (typeof module !== 'undefined' && module.exports) module.exports = Analysis;
+})(typeof self !== 'undefined' ? self : globalThis);
+</script>
+<script>
+/* Laps and videos in step: which video shows a lap, where on the track each lap is at a moment, and how a stretch plays.
+ * No DOM. A lap is given as its prepared samples (Analysis.prepare), whose grid.t is its time at each place.
+ *
+ * A source is a saved alignment { key, file: 'name|size|lastModified', name, offset, duration }:
+ * video second = session clock + offset, and session clock = the lap's clock + time within the lap.
+ * The mode of playing two laps is 'place' (level on track) or 'time' (both from the start of the stretch). */
+(function (root) {
+  'use strict';
+  /* clocks of two session numbers in one recording are not comparable */
+  const keyOf = (sessionId, sessionNum) => sessionId + '#' + sessionNum;
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+
+  /* the first and last grid points with a time: an incomplete lap has them only over what it covers */
+  const ends = new WeakMap();
+  function finite(P) {
+    let e = ends.get(P);
+    if (!e) {
+      const t = P.grid.t;
+      let a = 0, b = t.length - 1;
+      while (a < b && Number.isNaN(t[a])) a++;
+      while (b > a && Number.isNaN(t[b])) b--;
+      ends.set(P, (e = [a, b]));
+    }
+    return e;
+  }
+  /* the places and the times a lap covers */
+  const placeSpan = (P) => finite(P).map((i) => P.D[i]);
+  const timeSpan = (P) => finite(P).map((i) => P.grid.t[i]);
+
+  /* the first index from lo to hi at which v is x or more, else hi */
+  function search(v, x, lo, hi) {
+    while (lo < hi) { const m = (lo + hi) >> 1; if (v[m] < x) lo = m + 1; else hi = m; }
+    return lo;
+  }
+  /* the lap's time at a place; NaN outside what it covers */
+  function timeAt(P, s) {
+    const [a, b] = finite(P), D = P.D, t = P.grid.t;
+    if (!(s >= D[a] && s <= D[b])) return NaN;
+    const i = search(D, s, a, b);
+    return D[i] <= s || i === a ? t[i] : t[i - 1] + (t[i] - t[i - 1]) * (s - D[i - 1]) / (D[i] - D[i - 1]);
+  }
+  /* the place at a time, held at the ends of what the lap covers */
+  function placeAt(P, x) {
+    const [a, b] = finite(P), D = P.D, t = P.grid.t;
+    if (!(x > t[a])) return D[a];
+    if (x >= t[b]) return D[b];
+    const i = search(t, x, a, b);
+    return D[i - 1] + (D[i] - D[i - 1]) * (x - t[i - 1]) / (t[i] - t[i - 1]);
+  }
+
+  /* the times within a lap that a source's video shows: its start, and its end, which is open while the length is unknown */
+  function shows(source, clock) {
+    const from = -source.offset - clock;
+    return [from, Number.isFinite(source.duration) ? from + source.duration : Infinity];
+  }
+  /* the source for a lap of this key, clock and [first, last] time: one that shows all of it if any does, else the one that
+   * shows most. Sources are in the order they were set and the latest wins a tie. Null if none shows any of it */
+  function chooseSource(sources, key, clock, [start, end]) {
+    let best = null, whole = false, most = 0;
+    for (const s of sources) {
+      if (s.key !== key || !Number.isFinite(s.offset)) continue;
+      const [a, b] = shows(s, clock), over = Math.min(end, b) - Math.max(start, a), all = a <= start && b >= end;
+      if (!(over > 0)) continue;
+      if (all || (!whole && over >= most)) { best = s; whole = all; most = over; }
+    }
+    return best;
+  }
+
+  /* How the stretch [s, e] plays: { from: the place both start at, toA, toB: where each stops counting, seconds }.
+   * It starts at the first place in the stretch that both laps cover. By time it lasts until the slower lap reaches the
+   * end of it; level on track, until A does, and only over ground both cover. Null if they share none of it */
+  function stretchPlay(A, B, s, e, mode) {
+    const [a0, a1] = placeSpan(A), [b0, b1] = placeSpan(B);
+    const from = Math.max(s, a0, b0);
+    let toA = Math.min(e, a1), toB = Math.min(e, b1);
+    if (!(Math.min(toA, toB) > from)) return null;
+    if (mode !== 'time') toA = toB = Math.min(toA, toB);
+    const lasts = (P, to) => timeAt(P, to) - timeAt(P, from);
+    return { from, toA, toB, mode, seconds: mode === 'time' ? Math.max(lasts(A, toA), lasts(B, toB)) : lasts(A, toA) };
+  }
+
+  /* level on track: how much of B's time passes in a second of A's, over about a second around A's time, within 0.25 to 4 */
+  function rateAt(A, B, tA) {
+    const [lo, hi] = timeSpan(A), t0 = clamp(tA - 0.5, lo, hi), t1 = clamp(tA + 0.5, lo, hi);
+    const rate = (timeAt(B, placeAt(A, t1)) - timeAt(B, placeAt(A, t0))) / (t1 - t0);
+    return Number.isFinite(rate) ? clamp(rate, 0.25, 4) : 1;
+  }
+
+  /* Where both laps are tau seconds into a stretch (play, from stretchPlay): each one's time within its lap, its place,
+   * and how fast B's time runs against the clock.
+   * By time both run in real time from the same place, past the ends of the stretch and of the lap as a video does; the
+   * place is held where the lap stops counting. Level on track A runs in real time and B is shown where it was when it
+   * was where A is now. */
+  function positions(A, B, play, tau) {
+    const tA = timeAt(A, play.from) + tau, pA = Math.min(placeAt(A, tA), play.toA);
+    if (play.mode === 'time') {
+      const tB = timeAt(B, play.from) + tau;
+      return { tA, tB, pA, pB: Math.min(placeAt(B, tB), play.toB), rateB: 1 };
+    }
+    const pB = clamp(pA, play.from, play.toB);
+    return { tA, tB: timeAt(B, pB), pA, pB, rateB: rateAt(A, B, tA) };
+  }
+  /* the time into the stretch at which A is at a place */
+  const tauAt = (A, play, s) => clamp(timeAt(A, clamp(s, play.from, play.toA)) - timeAt(A, play.from), 0, play.seconds);
+
+  /* The gap at a moment, from the positions. The lap behind is the one that has got less far; the time gap is how much
+   * longer it took from the common start to where it is now than the other lap took to get to that same place. So it is
+   * measured at the place of the one behind, and once both have finished it is the difference of their times for the
+   * stretch. metres is how far apart they are (0 level on track). time is B's minus A's: positive means B is behind */
+  function gapAt(A, B, play, at) {
+    const q = Math.min(at.pA, at.pB);
+    const time = (timeAt(B, q) - timeAt(B, play.from)) - (timeAt(A, q) - timeAt(A, play.from));
+    return { time, metres: at.pA - at.pB };
+  }
+
+  const Sync = { keyOf, placeSpan, timeSpan, timeAt, placeAt, shows, chooseSource, stretchPlay, rateAt, positions, tauAt, gapAt };
+  root.Sync = Sync;
+  if (typeof module !== 'undefined' && module.exports) module.exports = Sync;
 })(typeof self !== 'undefined' ? self : globalThis);
 </script>
 <script>
@@ -3795,6 +3969,418 @@ SOFTWARE.*/
 })();
 </script>
 <script>
+/* The laps played beside their videos, under the traces. A clock of its own runs through the chosen stretch; the videos
+ * follow it, and it moves the reading on the traces. Nothing about a video leaves the browser: a file is only ever read
+ * through a blob: address, and what is kept is its name, size and date, and where it lines up (see sync.js).
+ * The page hands over what is on the traces every time it draws them: see draw(). */
+(function () {
+  'use strict';
+  const NUDGES = [[-0.1, 'Earlier 0.1 s'], [-0.02, 'Earlier 0.02 s'], [0.02, 'Later 0.02 s'], [0.1, 'Later 0.1 s']];
+  const STEPS = [[-1, '−1 s'], [-1 / 30, '−1/30 s'], [1 / 30, '+1/30 s'], [1, '+1 s']];
+  const LETTER = ['A', 'B'];
+  const clamp = (v, lo, hi) => Math.max(lo, Math.min(hi, v));
+  const idOf = (f) => f.name + '|' + f.size + '|' + f.lastModified;
+
+  window.LapVideo = function ({ h, prefs, save, stale }) {
+    const S = window.Sync, $ = (id) => document.getElementById(id);
+    const box = $('videos'), stage = $('video-stage');
+    /* files opened since the page was loaded: id to {url, name} */
+    const files = new Map();
+    let ctx = null, sig = '', play = null, tau = 0, playing = false, frame = 0, last = 0;
+    /* whether the playback has a place of its own on the traces yet: not until it is played, moved or clicked to */
+    let engaged = false;
+    /* files of a removed session, kept open while it can still be brought back */
+    let kept = [];
+
+    const list = () => prefs.videos || [];
+    const entry = (key, file) => list().find((v) => v.key === key && v.file === file);
+    /* the latest set goes last */
+    function setSource(s) {
+      prefs.videos = list().filter((v) => v.key !== s.key || v.file !== s.file).concat({ key: s.key, file: s.file, name: s.name, offset: s.offset, duration: s.duration });
+      save();
+    }
+    const speed = () => prefs.videoSpeed || 1;
+    const mode = () => (prefs.videoMode === 'time' ? 'time' : 'place');
+    const lengthOf = (v) => (Number.isFinite(v.duration) ? v.duration : null);
+
+    /* ---------- the panes ---------- */
+    const panes = LETTER.map((letter, k) => {
+      const p = { k, pick: null, lining: false, src: null, loaded: '', bad: '', sought: null, said: '' };
+      const button = (text, act, attrs) => h('button', Object.assign({ type: 'button', text, onclick: act }, attrs));
+      p.name = h('span', { class: 'video-name' });
+      p.video = h('video', { playsinline: true, preload: 'auto', 'aria-label': 'Video for lap ' + letter, disablepictureinpicture: true });
+      p.video.muted = true;
+      p.frame = h('div', { class: 'video-frame' }, p.video);
+      p.note = h('p', { class: 'note video-note' });
+      p.input = h('input', { type: 'file', accept: 'video/*,.mkv', hidden: true, onchange: () => { const f = p.input.files[0]; p.input.value = ''; if (f) choose(p, f); } });
+      p.choose = button('Choose video…', () => p.input.click(), { 'aria-label': 'Choose video for lap ' + letter });
+      p.line = button('Line up', () => lineUp(p, !p.lining), { 'aria-expanded': 'false', 'aria-label': 'Line up the video for lap ' + letter });
+      p.atLine = button('Crosses the line here', () => fix(p, 0));
+      p.atCross = button('Is at the crosshair here', () => { const t = heldTime(p); if (Number.isFinite(t)) fix(p, t); });
+      p.fine = h('div', { class: 'video-row', role: 'group', 'aria-label': 'Fine adjustment, lap ' + letter },
+        ...NUDGES.map(([by, text]) => button(text, () => nudge(p, by))));
+      p.fineNote = h('p', { class: 'note', text: 'Fine adjustment: show an earlier or a later moment of the video for the same place on the track.' });
+      p.done = h('p', { class: 'note video-done' });
+      p.align = h('div', { class: 'video-align', hidden: true },
+        h('p', { class: 'note' }, 'Find the moment in the video, then say what it shows. ', h('button', { type: 'button', class: 'term', 'data-def': 'lineup', 'aria-expanded': 'false', text: 'Lining up' })),
+        h('div', { class: 'video-row', role: 'group', 'aria-label': 'Step through the video, lap ' + letter }, ...STEPS.map(([by, text]) => button(text, () => step(p, by)))),
+        h('div', { class: 'video-row' }, p.atLine, p.atCross),
+        p.done, p.fineNote, p.fine,
+        h('div', { class: 'video-row' }, button('Done', () => { lineUp(p, false); p.line.focus({ preventScroll: true }); })));
+      p.root = h('div', { class: 'video-pane', 'data-lap': letter },
+        h('div', { class: 'video-head' }, h('span', { class: 'key key' + k }), h('b', { text: 'Lap ' + letter }), p.name),
+        p.frame, p.note, h('div', { class: 'video-row' }, p.choose, p.line, p.input), p.align);
+      const v = p.video;
+      v.addEventListener('loadedmetadata', () => { if (!v.videoWidth) return failed(p); learn(p); apply(); });
+      v.addEventListener('durationchange', () => { learn(p); apply(); });
+      for (const type of ['seeked', 'canplay']) v.addEventListener(type, () => { if (!playing) apply(); });
+      v.addEventListener('error', () => { if (v.getAttribute('src')) failed(p); });
+      return p;
+    });
+    $('video-panes').replaceChildren(...panes.map((p) => p.root));
+
+    function failed(p) { p.bad = p.loaded; p.lining = false; p.sought = null; resolve(); apply(); }
+    /* the length, once the browser knows it, is kept with the file's alignments: it says which laps the video shows */
+    function learn(p) {
+      const length = lengthOf(p.video);
+      if (length === null || !list().some((v) => v.file === p.loaded && v.duration !== length)) return;
+      prefs.videos = list().map((v) => (v.file === p.loaded ? Object.assign({}, v, { duration: length }) : v));
+      save();
+      resolve();
+    }
+
+    function load(p, file) {
+      if (p.loaded === file) return;
+      p.loaded = file; p.sought = null;
+      p.video.pause();
+      if (file) p.video.src = files.get(file).url; else p.video.removeAttribute('src');
+      p.video.load();
+    }
+
+    /* closes the files nothing refers to any more */
+    function sweep(keep) {
+      if (keep !== undefined) kept = keep || [];
+      const used = new Set(list().concat(kept).map((v) => v.file).concat(panes.map((p) => p.pick && p.pick.file)));
+      for (const [id, f] of files) {
+        if (used.has(id)) continue;
+        for (const p of panes) if (p.loaded === id) load(p, '');
+        URL.revokeObjectURL(f.url);
+        files.delete(id);
+      }
+    }
+
+    const lapOf = (p) => ctx && ctx.laps[p.k];
+    const keyFor = (l) => S.keyOf(l.session.id, l.lap.sessionNum);
+
+    /* which source each pane shows, and what it says about it */
+    function resolve() {
+      if (!ctx || !box.open) return;
+      for (const p of panes) {
+        const l = lapOf(p), old = l.lap.clock === undefined;
+        const key = old ? '' : keyFor(l), all = list().filter((v) => v.key === key);
+        if (p.lining && p.lining !== key) p.lining = false;
+        const pick = p.pick && p.pick.key === key ? p.pick : null, known = pick && entry(key, pick.file);
+        let src = null, uncovered = false;
+        if (!old) {
+          if (pick && (p.lining || !known)) src = known || { key, file: pick.file, name: pick.name, offset: null };
+          else {
+            src = S.chooseSource(all, key, l.lap.clock, S.timeSpan(l.prep));
+            if (!src && all.length) { src = all[all.length - 1]; uncovered = true; }
+          }
+        }
+        p.src = src; p.uncovered = uncovered;
+        const open = !!src && files.has(src.file), bad = open && p.bad === src.file;
+        load(p, open && !bad ? src.file : '');
+        p.name.textContent = l.name;
+        p.frame.hidden = !open || bad;
+        p.say = old ? (stale(l.session) ? 'Import this session again to play a video with it.' : 'This lap has no time to line a video up with.')
+          : !src ? 'Choose a video of this session to see it beside the traces.'
+            : bad ? 'This browser can’t play ' + src.name + '. OBS’s File > Remux Recordings can turn it into an MP4.'
+              : uncovered ? (open ? 'This video doesn’t cover this lap.' : 'The videos lined up for this session don’t cover this lap.')
+                : !open ? 'Choose ' + src.name + ' again. It stays lined up.'
+                  : src.offset === null && !p.lining ? 'Not lined up yet: press Line up.' : '';
+        p.choose.disabled = old;
+        p.line.hidden = !open || bad;
+        if (p.line.hidden) p.lining = false;
+        p.line.setAttribute('aria-expanded', String(!!p.lining));
+        p.align.hidden = !p.lining;
+        p.video.controls = !!p.lining;
+        const fixed = !!src && src.offset !== null;
+        p.fine.hidden = p.fineNote.hidden = p.done.hidden = !fixed;
+        p.done.textContent = fixed ? 'Lined up. This also covers the other laps of this session that the video shows.' : '';
+        p.atLine.disabled = !!l.partial && l.lap.from !== 0;
+        p.atLine.title = p.atLine.disabled ? 'This lap doesn’t start at the line' : '';
+        note(p, p.say);
+      }
+      locked();
+    }
+    function note(p, text) {
+      if (p.said !== text) p.note.textContent = p.said = text;
+      p.note.hidden = !text;
+    }
+
+    function choose(p, f) {
+      const l = lapOf(p);
+      if (!l || l.lap.clock === undefined) return;
+      pause();
+      const id = idOf(f), key = keyFor(l);
+      if (!files.has(id)) files.set(id, { url: URL.createObjectURL(f), name: f.name });
+      /* chosen again after failing: try again */
+      for (const q of panes) if (q.bad === id) q.bad = '';
+      const known = entry(key, id);
+      p.pick = { key, file: id, name: f.name };
+      p.lining = known ? false : key;
+      /* the latest choice wins where two videos show as much of a lap */
+      if (known) setSource(known);
+      sweep();
+      resolve();
+      apply();
+    }
+
+    /* ---------- lining up ---------- */
+    function lineUp(p, on) {
+      pause();
+      if (on && p.src) { p.pick = { key: p.src.key, file: p.src.file, name: p.src.name }; p.lining = p.src.key; } else p.lining = false;
+      p.sought = null;
+      p.video.pause();
+      /* its own controls can have turned the sound on */
+      sound();
+      resolve();
+      apply();
+    }
+    function step(p, by) {
+      const v = p.video;
+      v.pause();
+      v.currentTime = clamp(v.currentTime + by, 0, lengthOf(v) ?? Infinity);
+    }
+    /* the video now shows the lap at time t */
+    function fix(p, t) {
+      const l = lapOf(p);
+      p.video.pause();
+      setSource(Object.assign({}, p.src, { offset: p.video.currentTime - l.lap.clock - t, duration: lengthOf(p.video) }));
+      resolve();
+      apply();
+    }
+    function nudge(p, by) {
+      if (!p.src || p.src.offset === null) return;
+      setSource(Object.assign({}, p.src, { offset: p.src.offset + by, duration: lengthOf(p.video) }));
+      p.video.pause();
+      p.video.currentTime = Math.max(0, p.video.currentTime + by);
+      resolve();
+      apply();
+    }
+    /* the time at which a pane's lap is at the held reading */
+    function heldTime(p) {
+      const i = ctx && ctx.held();
+      return i === null || i === undefined ? NaN : S.timeAt(lapOf(p).prep, lapOf(p).prep.D[i]);
+    }
+    function locked() {
+      if (!ctx || !box.open) return;
+      for (const p of panes) {
+        p.atCross.disabled = !Number.isFinite(heldTime(p));
+        p.atCross.title = p.atCross.disabled ? 'Hold a reading on the traces first: click one, or press Lock' : '';
+      }
+    }
+
+    /* ---------- the videos follow the clock ---------- */
+    /* where a pane's video should be, or null where it has no part in the playback */
+    function target(p, at) {
+      if (!at || !p.loaded || p.lining || !p.src || p.src.offset === null) return null;
+      return lapOf(p).lap.clock + p.src.offset + (p.k ? at.tB : at.tA);
+    }
+    const beyond = (v, want) => want < 0 || want > (lengthOf(v) ?? Infinity) - 0.1 || (v.ended && want >= v.currentTime - 0.1);
+    /* the clock stands while a video in use is not ready to go on */
+    const waiting = (at) => panes.some((p) => {
+      const want = target(p, at), v = p.video;
+      return want !== null && !beyond(v, want) && (v.seeking || (v.readyState < 3 && want < (lengthOf(v) ?? Infinity) - 0.5));
+    });
+    function follow(p, at, held) {
+      const v = p.video, want = target(p, at);
+      if (want === null) { if (!p.lining) v.pause(); return; }
+      const out = beyond(v, want);
+      note(p, out ? p.say || 'The video doesn’t show this moment of the lap.' : p.say);
+      if (out) { v.pause(); p.sought = null; return; }
+      if (!v.readyState) return;
+      if (!playing) {
+        v.pause();
+        /* exactly, once: the browser may round what it is asked for */
+        if (!v.seeking && p.sought !== want && Math.abs(v.currentTime - want) > 0.001) v.currentTime = p.sought = want;
+        return;
+      }
+      p.sought = null;
+      /* never a seek while one is pending */
+      if (v.seeking) return;
+      const rate = speed() * (p.k ? at.rateB : 1), off = v.currentTime - want;
+      if (Math.abs(off) > 0.15 * Math.max(1, rate)) { v.currentTime = want; return; }
+      if (held) { v.pause(); return; }
+      /* browsers refuse a rate under 1/16 or over 16 with an error, which would stop the clock */
+      v.playbackRate = clamp(rate * (1 - clamp(off * 0.5, -0.05, 0.05)), 0.0625, 16);
+      if (v.paused) v.play().catch((e) => { if (e.name === 'NotAllowedError') v.muted = true; });
+    }
+
+    const gapText = (gap) => {
+      const s = Math.abs(gap.time), m = Math.abs(gap.metres);
+      if (s < 0.005 && m < 0.5) return 'B is level with A';
+      const parts = [s >= 0.005 ? s.toFixed(2) + ' s' : null, m >= 0.5 ? Math.round(m) + ' m' : null].filter(Boolean).join(' and ');
+      return 'B is ' + parts + ((s >= 0.005 ? gap.time > 0 : gap.metres > 0) ? ' behind A' : ' ahead of A') + (mode() === 'place' ? ' here' : '');
+    };
+    const write = (el, text) => { if (el.textContent !== text) el.textContent = text; };
+    function showTransport(at) {
+      for (const id of ['video-play', 'video-start', 'video-scrub']) $(id).disabled = !play;
+      write($('video-play'), playing ? 'Pause' : 'Play');
+      const scrub = $('video-scrub');
+      scrub.max = play ? play.seconds : 0;
+      scrub.value = play ? tau : 0;
+      if (!play) {
+        write($('video-time'), '');
+        write($('video-status'), 'These two laps don’t cover any of the same ground here.');
+        return;
+      }
+      write($('video-time'), tau.toFixed(2) + ' of ' + play.seconds.toFixed(2) + ' s');
+      const [A, B] = ctx.laps.map((l) => l.prep);
+      const ran = (P, place) => S.timeAt(P, place) - S.timeAt(P, play.from);
+      const a = play.mode === 'time' ? Math.min(tau, ran(A, play.toA)) : ran(A, at.pA), b = play.mode === 'time' ? Math.min(tau, ran(B, play.toB)) : ran(B, at.pB);
+      /* not while playing, when a screen reader would be told every frame */
+      if (!playing) scrub.setAttribute('aria-valuetext', tau.toFixed(2) + ' s, lap A at ' + Math.round(at.pA) + ' m');
+      write($('video-status'), 'A ' + a.toFixed(2) + ' s · B ' + b.toFixed(2) + ' s · ' + gapText(S.gapAt(A, B, play, at)));
+    }
+
+    /* Puts videos, traces and transport where the clock is. The reading on the traces is only moved when the clock was (move):
+     * a video that has finished seeking, or a redraw, must not take it back from where it has been pointed since */
+    function apply(move) {
+      if (!ctx || !box.open) return;
+      const at = play && S.positions(ctx.laps[0].prep, ctx.laps[1].prep, play, tau);
+      const held = playing && waiting(at);
+      for (const p of panes) follow(p, at, held);
+      showTransport(at);
+      if (!at || !engaged) return ctx.trace.other(null);
+      if (move) ctx.trace.move(Math.round(at.pA), !playing);
+      ctx.trace.other(play.mode === 'time' ? Math.round(at.pB) : null, Math.round(at.pA));
+    }
+
+    /* ---------- the clock ---------- */
+    function tick(now) {
+      if (!playing) return;
+      const dt = clamp((now - last) / 1000, 0, 0.25);
+      last = now;
+      if (!waiting(S.positions(ctx.laps[0].prep, ctx.laps[1].prep, play, tau))) tau += dt * speed();
+      if (tau >= play.seconds) {
+        if (!prefs.videoRepeat) { tau = play.seconds; return pause(true); }
+        tau = 0;
+      }
+      apply(true);
+      frame = requestAnimationFrame(tick);
+    }
+    function start() {
+      if (!play || playing) return;
+      for (const p of panes) if (p.lining) { p.lining = false; p.sought = null; }
+      sound();
+      resolve();
+      if (tau >= play.seconds - 0.001) tau = 0;
+      engaged = playing = true;
+      last = performance.now();
+      ctx.trace.release();
+      apply(true);
+      frame = requestAnimationFrame(tick);
+    }
+    /* stops the clock and the videos, touching nothing on the traces: for when they are left or drawn anew */
+    function halt() {
+      if (!playing) return;
+      playing = false;
+      cancelAnimationFrame(frame);
+      for (const p of panes) p.video.pause();
+      write($('video-play'), 'Play');
+    }
+    /* hold: leaves the reading held on the traces, as a pause by hand or the end of the stretch does */
+    function pause(hold) {
+      if (!playing) return;
+      halt();
+      apply(true);
+      if (hold) ctx.trace.hold();
+    }
+    function moveTo(t, fromTrace) {
+      if (!play) return;
+      tau = clamp(t, 0, play.seconds);
+      engaged = true;
+      apply(!fromTrace);
+    }
+    const stretchNow = () => (ctx ? S.stretchPlay(ctx.laps[0].prep, ctx.laps[1].prep, ctx.range[0], ctx.range[1], mode()) : null);
+
+    /* ---------- the transport ---------- */
+    $('video-play').onclick = () => (playing ? pause(true) : start());
+    $('video-start').onclick = () => moveTo(0);
+    $('video-scrub').oninput = (e) => moveTo(+e.target.value);
+    $('video-speed').value = String(speed());
+    $('video-speed').onchange = (e) => { prefs.videoSpeed = +e.target.value; save(); };
+    $('video-repeat').checked = !!prefs.videoRepeat;
+    $('video-repeat').onchange = (e) => { prefs.videoRepeat = e.target.checked; save(); };
+    const sound = () => panes.forEach((p, k) => { p.video.muted = prefs.videoSound !== LETTER[k]; });
+    $('video-sound').value = prefs.videoSound || '';
+    $('video-sound').onchange = (e) => { prefs.videoSound = e.target.value; save(); sound(); };
+    sound();
+    $('video-mode').value = mode();
+    /* lap A stays where it is */
+    $('video-mode').onchange = (e) => {
+      const was = play && S.positions(ctx.laps[0].prep, ctx.laps[1].prep, play, tau).pA;
+      prefs.videoMode = e.target.value;
+      save();
+      play = stretchNow();
+      tau = play && was !== null ? S.tauAt(ctx.laps[0].prep, play, was) : 0;
+      apply();
+    };
+    const full = $('video-full');
+    full.hidden = !(document.fullscreenEnabled && stage.requestFullscreen);
+    full.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : stage.requestFullscreen()).catch(() => {});
+    document.addEventListener('fullscreenchange', () => { full.textContent = document.fullscreenElement ? 'Leave full screen' : 'Full screen'; });
+    document.addEventListener('visibilitychange', () => { if (document.hidden) pause(true); });
+
+    box.open = !!prefs.videoOpen;
+    box.querySelector('summary').onclick = () => { prefs.videoOpen = !box.open; save(); };
+    box.ontoggle = () => {
+      if (box.open) { resolve(); apply(); return; }
+      halt();
+      engaged = false;
+      for (const p of panes) { p.lining = false; p.video.pause(); }
+      if (ctx) ctx.trace.other(null);
+    };
+
+    return {
+      /* c: {laps: [A, B] with their samples prepared, range: the stretch chosen, group, held(): the place of a held reading,
+       * trace: {move(i, now), hold(), release(), other(i, a)}}; null when there are no traces. Called every time they are drawn */
+      draw(c) {
+        const now = c ? [c.group, c.laps[0].id, c.laps[1].id, ...c.range].join('|') : '';
+        /* other laps, another stretch or another model: to its start, paused */
+        const changed = now !== sig;
+        if (changed) { halt(); sig = now; tau = 0; engaged = false; for (const p of panes) p.sought = null; }
+        ctx = c;
+        if (!c) { play = null; return; }
+        play = stretchNow();
+        tau = play ? Math.min(tau, play.seconds) : 0;
+        resolve();
+        apply();
+      },
+      pause: halt,
+      playing: () => playing,
+      /* whether the playback has a place on the traces, so that the reading there is not to be let go */
+      holds: () => box.open && engaged,
+      open: () => box.open,
+      locked,
+      /* a click or an arrow key has moved the reading to a place */
+      seek(i) {
+        if (!box.open || !play) return;
+        moveTo(S.tauAt(ctx.laps[0].prep, play, ctx.laps[0].prep.D[i]), true);
+      },
+      /* a session has been removed, or with no id all of them; keep: the alignments that may come back */
+      forget(id, keep) {
+        for (const p of panes) if (p.pick && (!id || p.pick.key.startsWith(id + '#'))) { p.pick = null; p.lining = false; }
+        sweep(keep);
+      },
+      sweep
+    };
+  };
+})();
+</script>
+<script>
 /* Page behaviour. Everything that comes from a file is put on the page with textContent only. */
 (function () {
   'use strict';
@@ -3816,6 +4402,8 @@ SOFTWARE.*/
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null, consist: null, fuel: null };
   const preps = new WeakMap(), cache = {};
   let model = null;
+  /* the laps beside their videos: see video.js */
+  let videos = null;
 
   /* a word that explains itself: see tips.js. The name is that of its entry in the Definitions card */
   const term = (name, text) => (name ? h('button', { type: 'button', class: 'term', 'data-def': name, 'aria-expanded': 'false', text }) : text);
@@ -4220,6 +4808,7 @@ SOFTWARE.*/
     const open = offered();
     tab = open.includes(prefs.tab) ? prefs.tab : 'laps';
     /* a held reading belongs to the traces: leaving them lets go */
+    if (tab !== 'compare') videos.pause();
     if (tab !== 'compare' && view.locked) { if (dropHeld) dropHeld(); view.locked = false; }
     for (const t of TABS) {
       const button = $('tab-' + t);
@@ -4270,6 +4859,7 @@ SOFTWARE.*/
     $('loaded').hidden = !has;
     $('head-actions').hidden = !has;
     renderBatch();
+    if (!traces) videos.draw(null);
     if (!has) { openSettings(false); document.title = 'Lap analysis'; $('title').textContent = 'Lap analysis'; $('lead').textContent = ''; $('subnote').textContent = ''; $('usage').hidden = true; listFor = null; return; }
     const f = model.first;
     const title = (f.track.short || f.track.display) + ' ' + f.car.name + (model.wet ? ' wet' : '') + ' lap analysis';
@@ -4623,11 +5213,13 @@ SOFTWARE.*/
     if (!s) return;
     const g = groupKey(s);
     const snap = { s, overrides: prefs.overrides[id], ref: prefs.refs[g], extras: (prefs.extras || {})[g], saved: (prefs.views || {})[g],
-      guests: (prefs.guests || {})[g], group: prefs.group, view: Object.assign({}, view), open: $('sessions-card').open };
+      guests: (prefs.guests || {})[g], videos: (prefs.videos || []).filter((v) => v.key.startsWith(id + '#')), group: prefs.group, view: Object.assign({}, view), open: $('sessions-card').open };
     if (snap.guests) prefs.guests = Object.assign({}, prefs.guests, { [g]: snap.guests.filter((x) => !x.startsWith(id + '#')) });
     sessions.delete(id);
     dataRev++;
     delete prefs.overrides[id];
+    prefs.videos = (prefs.videos || []).filter((v) => !v.key.startsWith(id + '#'));
+    videos.forget(id, snap.videos);
     await store.removeSession(id);
     render();
     savePrefs();
@@ -4666,11 +5258,14 @@ SOFTWARE.*/
   }
   function clearUndo() {
     removed = null; toastTimer.stop();
+    videos.sweep(null);
     $('toast-box').hidden = true;
     $('toast-text').textContent = '';
   }
   async function undoRemove() {
     const u = removed;
+    /* its videos stay open for it */
+    if (u && !sessions.has(u.s.id)) prefs.videos = (prefs.videos || []).concat(u.videos);
     clearUndo();
     /* imported again meanwhile: the new copy stays */
     if (!u || sessions.has(u.s.id)) return;
@@ -5158,6 +5753,7 @@ SOFTWARE.*/
 
   /* ---------- the enlarged map ---------- */
   function enlarge(from) {
+    videos.pause();
     const all = compared(), A0 = all[0].l, B0 = all[1].l, P = A0.prep, Q = B0.prep, r = model.result, L = model.L;
     placeSets(all);
     if (!all[1].shift) return;
@@ -5300,7 +5896,11 @@ SOFTWARE.*/
     svg.append('text').attr('x', 14 + len * k).attr('y', H - 5).text(len + ' m');
     const marks = laps.map((q) => svg.append('circle').attr('class', 'marker').attr('r', 4.5).style('fill', COLORS[q.k]).style('display', 'none'));
     return {
-      show: (i) => laps.forEach((q, j) => (Number.isNaN(q.x(i)) ? marks[j].style('display', 'none') : marks[j].attr('cx', mx(q.x(i))).attr('cy', my(q.y(i))).style('display', null))),
+      /* j: where lap B is, when that isn't level with A */
+      show: (i, j = i) => laps.forEach((q, n) => {
+        const at = q.k === 1 ? j : i;
+        if (Number.isNaN(q.x(at))) marks[n].style('display', 'none'); else marks[n].attr('cx', mx(q.x(at))).attr('cy', my(q.y(at))).style('display', null);
+      }),
       hide: () => marks.forEach((m) => m.style('display', 'none'))
     };
   }
@@ -5424,6 +6024,8 @@ SOFTWARE.*/
       map.append('text').attr('x', mx(X[0]) + (sfRight ? 7 : -7)).attr('y', my(Y[0]) + 16).attr('text-anchor', sfRight ? 'start' : 'end').text('S/F');
     }
     const dot = map.append('circle').attr('r', 6).attr('class', 'map-dot').style('display', 'none');
+    /* lap B's own place, while both play from the start by time */
+    const dotB = map.append('circle').attr('r', 4).attr('class', 'map-dot-b').style('fill', COLORS[1]).style('display', 'none');
     if (legend.childNodes.length) column.node().append(legend);
 
     /* racing lines: GPS positions only, in lap A's frame */
@@ -5566,6 +6168,7 @@ SOFTWARE.*/
     /* shared crosshair, tooltip and drag-to-zoom */
     let gg = null;
     const brush = svg.append('rect').attr('class', 'brush').attr('y', head).attr('height', top - 8 - head).style('display', 'none');
+    const crossB = svg.append('line').attr('y1', head).attr('y2', top - 8).attr('class', 'cross-b').style('stroke', COLORS[1]).style('display', 'none');
     const cross = svg.append('line').attr('y1', head).attr('y2', top - 8).attr('class', 'cross').style('display', 'none');
     const pin = svg.append('path').attr('class', 'cross-pin').style('display', 'none');
     /* narrow screens: a strip of one height that stays above the traces; otherwise a box beside the crosshair */
@@ -5580,6 +6183,9 @@ SOFTWARE.*/
     idle();
     let current = null, tipY = head + 180;
     const hide = () => { current = null; view.at = null; setLock(false); cross.style('display', 'none'); idle(); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
+    /* lap B's place and the place of A that goes with it, while they differ */
+    let other = null;
+    const showLines = (i) => lines.show(i, other && other.a === i ? other.b : i);
     /* where the box of the reading goes. Wide: beside the crosshair and inside the part of the plot in the window; held, inside the
      * part of the whole card in the window, moving aside for the G-G diagram below. Narrow: held, at the top of the window */
     const spacer = h('div', { class: 'sf-spacer' });
@@ -5601,7 +6207,8 @@ SOFTWARE.*/
         /* its own place is the top of the plot's column. It stays there while that is in the window, or the card starts below the
          * top; otherwise it is pinned, for as long as the card is, and a space of its size keeps everything else where it was */
         const th = node.offsetHeight;
-        if (box.top >= stick && (box.top + th <= vh || card.top > stick)) return;
+        /* nor is it pinned over the videos above */
+        if (box.top >= stick && (box.top + th <= vh || card.top > stick || videos.open())) return;
         spacer.style.height = th + 'px'; spacer.style.display = 'block';
         node.classList.add('pinned');
         node.style.left = box.left + 'px'; node.style.width = box.width + 'px';
@@ -5619,7 +6226,7 @@ SOFTWARE.*/
       let y = tipY - th - 24;
       if (y < 0) y = tipY + 28;
       const from = view.locked ? card.top : box.top, to = view.locked ? card.bottom : box.top + H;
-      const low = Math.max(stick, from, view.locked ? -Infinity : box.top) - box.top, high = Math.min(vh, to) - box.top - th;
+      const low = Math.max(stick, from, view.locked && !videos.open() ? -Infinity : box.top) - box.top, high = Math.min(vh, to) - box.top - th;
       if (view.locked && (card.bottom <= stick || card.top >= vh || high < low)) node.style.visibility = 'hidden';
       y = Math.max(low, Math.min(Math.max(low, high), y));
       if (view.locked && y + th > H) left = W - w;
@@ -5635,15 +6242,20 @@ SOFTWARE.*/
       if (on) { const px = x(d[current]); pin.attr('d', 'M' + (px - 6) + ' ' + (head - 9) + 'h12l-6 9z'); }
       pin.style('display', on ? null : 'none');
       if (current !== null) { lockButton.hidden = !(narrow || on || touched); place(); } else unplace();
+      videos.locked();
     }
-    const show = (i, py) => {
-      i = Math.max(i0, Math.min(i1, i));
+    /* the crosshair and the marks that go with it, without the reading */
+    const mark = (i) => {
       current = i; view.at = i;
       const px = x(d[i]);
       cross.attr('x1', px).attr('x2', px).style('display', null);
       if (known(i)) dot.attr('cx', mx(X[i])).attr('cy', my(Y[i])).style('display', null); else dot.style('display', 'none');
-      if (lines) lines.show(i);
+      if (lines) showLines(i);
       if (gg) gg.show(i);
+    };
+    const show = (i, py) => {
+      i = Math.max(i0, Math.min(i1, i));
+      mark(i);
       tip.classed('idle', false).style('display', null);
       if (!body || body.parentNode !== tip.node()) { tip.text(''); body = h('div'); tip.node().append(body, lockButton); }
       body.textContent = '';
@@ -5674,7 +6286,7 @@ SOFTWARE.*/
     const nearest = (px) => Math.max(0, Math.min(d.length - 1, Math.round(x.invert(Math.max(m.l, Math.min(W - m.r, px))))));
     /* on a phone, lifting a finger, scrolling or tapping elsewhere keeps the reading; a swipe that scrolls the page puts back the one before it */
     let drag = null, before = null;
-    const leave = () => { if (!view.locked && !(narrow && touched)) hide(); };
+    const leave = () => { if (!view.locked && !(narrow && touched) && !videos.playing()) hide(); };
     const move = (ev) => {
       const [px, py] = d3.pointer(ev, svg.node());
       /* a finger that has gone sideways was reading, not scrolling (a cancelled touch carries no position of its own) */
@@ -5683,7 +6295,7 @@ SOFTWARE.*/
         const a = Math.max(m.l, Math.min(drag, px)), b = Math.min(W - m.r, Math.max(drag, px));
         brush.attr('x', a).attr('width', Math.max(0, b - a)).style('display', null);
       }
-      if (!view.locked) show(nearest(px), py);
+      if (!view.locked && !videos.playing()) show(nearest(px), py);
     };
     const zoomTo = (a, b) => {
       a = Math.max(0, Math.round(a)); b = Math.min(L, Math.round(b));
@@ -5697,9 +6309,12 @@ SOFTWARE.*/
       if (touched || inTerm(ev) || dragged || !pressed) return;
       pressed = false;
       const [px, py] = d3.pointer(ev, svg.node());
+      /* while the videos play, a click only takes them there */
+      if (videos.playing()) { show(nearest(px), py); return videos.seek(current); }
       if (ev.detail < 2) {
         found = { locked: view.locked, at: current };
         if (view.locked) { setLock(false); show(nearest(px), py); } else { show(nearest(px), py); setLock(true); }
+        videos.seek(current);
       } else if (found) {
         setLock(false);
         show(found.locked ? found.at : nearest(px), py);
@@ -5716,7 +6331,14 @@ SOFTWARE.*/
       if (ev.pointerType !== 'touch' && ev.button === 0) { drag = d3.pointer(ev, svg.node())[0]; svg.node().setPointerCapture(ev.pointerId); }
     }).on('pointermove', (ev) => { if (!inTerm(ev) || drag !== null) move(ev); })
       .on('pointerup', (ev) => {
-        if (drag === null) return;
+        if (drag === null) {
+          /* a finger that read the traces without scrolling the page takes the videos where it left off */
+          if (ev.pointerType === 'touch' && videos.open() && !view.locked && !inTerm(ev)) {
+            const [px, py] = d3.pointer(ev, svg.node());
+            show(nearest(px), py); videos.seek(current);
+          }
+          return;
+        }
         const px = d3.pointer(ev, svg.node())[0], a = drag;
         drag = null; brush.style('display', 'none');
         dragged = Math.abs(px - a) > 6;
@@ -5750,13 +6372,38 @@ SOFTWARE.*/
         ev.preventDefault();
         const by = (ev.shiftKey ? 10 : 1) * step * (ev.key === 'ArrowLeft' ? -1 : 1);
         show(current === null ? i0 : current + by, head + 120);
+        videos.seek(current);
       });
     hideCross = leave;
     dropHeld = hide;
-    gg = drawGG(sets, i0, i1, (i) => { if (!view.locked) show(i, head + 180); });
+    gg = drawGG(sets, i0, i1, (i) => { if (!view.locked && !videos.playing()) show(i, head + 180); });
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
     placeHeld = () => { if (view.locked && current !== null && tip.node().isConnected) place(); };
     placeHeld();
+    let readAt = 0;
+    videos.draw({ laps: [A0, B0], range: [x0, x1], group: prefs.group, held: () => (view.locked ? view.at : null), trace: {
+      /* the reading is rebuilt at most twenty times a second while playing */
+      move(i, now) {
+        i = Math.max(i0, Math.min(i1, i));
+        const t = performance.now();
+        if (!now && current !== null && t - readAt < 50) return mark(i);
+        readAt = t;
+        show(i, tipY);
+      },
+      /* on a phone the reading stays by itself, and locking it would stop a tap moving it */
+      hold() {
+        if (current === null || view.locked) return;
+        if (narrow && matchMedia('(pointer: coarse)').matches) { touched = true; show(current, tipY); } else setLock(true);
+      },
+      release() { if (view.locked) setLock(false); },
+      other(b, a) {
+        other = b === null ? null : { a, b: Math.max(i0, Math.min(i1, b)) };
+        crossB.style('display', other ? null : 'none');
+        if (other) crossB.attr('x1', x(d[other.b])).attr('x2', x(d[other.b]));
+        if (other && known(other.b)) dotB.attr('cx', mx(X[other.b])).attr('cy', my(Y[other.b])).style('display', null); else dotB.style('display', 'none');
+        if (lines && current !== null) showLines(current);
+      }
+    } });
     if (turnFocus) { const again = [...el.querySelectorAll('[data-go]')].find((e) => e.getAttribute('data-go') === turnFocus); if (again) again.focus({ preventScroll: true }); }
   }
 
@@ -6737,6 +7384,8 @@ SOFTWARE.*/
       clearUndo();
       dropSummary();
       peek.clear();
+      prefs.videos = [];
+      videos.forget(null, null);
       sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.extras = {}; prefs.views = {}; prefs.guests = {}; prefs.group = null; prefs.navClosed = {}; resetView();
       await store.clearSessions(); await savePrefs();
       $('jobs').replaceChildren(); tidyJobs();
@@ -6752,7 +7401,7 @@ SOFTWARE.*/
     });
     document.addEventListener('pointerdown', (ev) => {
       const inside = (sel) => ev.target.closest && ev.target.closest(sel);
-      if (hideCross && !inside('.sf-plot, .sf-tip, .pop')) hideCross();
+      if (hideCross && !inside('.sf-plot, .sf-tip, .pop, #videos')) hideCross();
       if (hideFuel && !inside('.sf-fuel')) hideFuel();
     });
     window.addEventListener('scroll', follow, { passive: true });
@@ -6790,6 +7439,7 @@ SOFTWARE.*/
     $('slip-details').open = !!prefs.slipOpen;
     $('shift-details').open = !!prefs.shiftOpen;
     for (const s of await store.sessions()) sessions.set(s.id, s);
+    videos = window.LapVideo({ h, prefs, save: savePrefs, stale });
     wire();
     restoreView();
     $('nav').open = wideNav.matches;

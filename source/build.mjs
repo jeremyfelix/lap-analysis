@@ -14,7 +14,7 @@ const parts = {
   D3_LICENSE: '/*! D3 v7.9.2\n' + src('vendor/d3.LICENSE').replace(/\*\//g, '* /') + '*/',
   D3: src('vendor/d3.min.js'),
   FZSTD_LICENSE: '/*! fzstd v0.1.1\n' + src('vendor/fzstd.LICENSE').replace(/\*\//g, '* /') + '*/',
-  FZSTD: src('vendor/fzstd.min.js'), UNPACK: src('unpack.js'), IBT: src('ibt.js'), ANALYSIS: src('analysis.js'), STORE: src('store.js'), UI: src('ui.js'), TIPS: src('tips.js'), MAPVIEW: src('mapview.js')
+  FZSTD: src('vendor/fzstd.min.js'), UNPACK: src('unpack.js'), IBT: src('ibt.js'), ANALYSIS: src('analysis.js'), SYNC: src('sync.js'), STORE: src('store.js'), VIDEO: src('video.js'), UI: src('ui.js'), TIPS: src('tips.js'), MAPVIEW: src('mapview.js')
 };
 const html = src('index.template.html').replace(/\/\*\{\{(\w+)\}\}\*\//g, (_, k) => {
   if (!(k in parts)) throw new Error('unknown placeholder ' + k);
