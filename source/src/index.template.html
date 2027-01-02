@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'unsafe-inline' blob:; worker-src blob:; media-src blob:; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <meta name="referrer" content="no-referrer">
 <title>Lap analysis</title>
@@ -152,6 +152,27 @@
           <p class="note"><button type="button" class="term" data-def="through" aria-expanded="false">How the list is made</button> <span id="through-note"></span></p>
         </details>
         <p class="note stale-why" id="stale-note" hidden></p>
+        <details class="more" id="videos">
+          <summary>Play laps and videos</summary>
+          <div id="video-stage">
+            <div class="video-panes" id="video-panes"></div>
+            <div class="transport">
+              <div class="video-row">
+                <button type="button" id="video-play">Play</button>
+                <button type="button" id="video-start">Back to start</button>
+                <label>Speed <select id="video-speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1">1×</option><option value="2">2×</option></select></label>
+                <label><input type="checkbox" id="video-repeat"> Repeat</label>
+                <label>Sound <select id="video-sound"><option value="">Off</option><option value="A">Lap A</option><option value="B">Lap B</option></select></label>
+                <button type="button" id="video-full">Full screen</button>
+              </div>
+              <div class="video-row video-scrubber"><input type="range" id="video-scrub" min="0" max="0" step="0.01" value="0" aria-label="Time into the stretch"><span id="video-time"></span></div>
+              <div class="video-row">
+                <span><button type="button" class="term" data-def="video-compare" aria-expanded="false">Compare</button> <select id="video-mode" aria-label="Compare the laps"><option value="place">Level on track</option><option value="time">By time from the start of the stretch</option></select></span>
+              </div>
+              <p class="note" id="video-status"></p>
+            </div>
+          </div>
+        </details>
         <div class="traces" id="traces"></div>
         <p class="note" id="slip-why"></p>
         <p class="note" id="line-note"></p>
@@ -259,6 +280,8 @@
         <dl>
           <dt id="d-chosen">How laps are chosen</dt><dd id="dd-chosen"><span class="short">Ticked laps are compared. Laps flagged pit, stop, reset, invalid, incident or slow (over 107% of the best) start unticked, as does a lap flagged wet or dry.</span> A wet or dry lap is one driven in the other condition from the rest of its group. With Include laps with incidents on (in Settings, or the button at the top), incident laps within 3% of the best and with no other flag start ticked too. Laps you tick or untick by hand stay that way. The boxes over the list of laps tick or untick every lap of a type at once, in all the sessions of the track and car, and Back to defaults drops the choices made by hand for them.</dd>
           <dt id="d-bests">Best times in the lap list</dt><dd id="dd-bests"><span class="short">For the lap and for each segment, the quickest of all ticked laps is purple, bold and marked best; the quickest ticked in its session is green and bold.</span> Unticked laps show their times but are never a best. Session best and Overall best put that lap on as A and this one as B, over the whole lap, and take off the other laps on the traces; an unticked lap stays unticked. A reference lap chosen in Settings stays.</dd>
+          <dt id="d-video-compare">Comparing laps as they play</dt><dd id="dd-video-compare"><span class="short">Level on track: lap A runs in real time and lap B is shown where it was at the same place. By time from the start of the stretch: both start together there and run in real time, so the gap that opens is the one you see.</span> The stretch is what is chosen under Corner or segment: a segment, a corner, a custom section or the whole lap. Level on track keeps both pictures at the same point of the circuit, by slowing or hurrying lap B’s video (between a quarter and four times), and plays until lap A reaches the end. By time plays until the slower lap does; the faster car carries on past the end meanwhile. The time gap is how much longer the car behind took from the start to where it is now than the other took to get to that same place. With an incomplete lap only the ground it covers is played, from the first place both laps cover.</dd>
+          <dt id="d-lineup">Lining up a video</dt><dd id="dd-lineup"><span class="short">Telling the app which moment of a video belongs to which place on the track, so it can show any other.</span> Find the frame where this lap crosses the start/finish line at its beginning and press Crosses the line here. Or hold a reading on the traces, find the frame where the car is at that place and press Is at the crosshair here. Nudge it afterwards if the picture is early or late. One alignment serves every lap of the same session that the video shows, and is kept for the next time the same file is chosen. The video itself is not kept and never leaves this computer.</dd>
           <dt id="d-reference">Reference lap</dt><dd id="dd-reference"><span class="short">The lap the others are measured against. It is lap A, unless another is chosen in Settings.</span> While lap A is incomplete, or an unticked lap from a list of the quickest through a stretch, it is the quickest ticked lap with no flag. A lap chosen in Settings stays the reference whatever lap A is, until Same as lap A is chosen again; while it is unticked, the reference is lap A.</dd>
           <dt id="d-section">Custom section</dt><dd id="dd-section"><span class="short">Any stretch of the lap of 30 m or more, picked on the traces; it can’t run across the start/finish line.</span> Drag across a trace with a mouse, or choose Custom section and move the ends of the strip (with the keyboard: arrows move 1 m, Shift or Page Up and Down 25 m; on a touch screen, buttons move each end 5 m). Section time is the time from its start to its end. Entry speed is the speed at the start and exit speed at the end. Brake point, peak brake and release belong to the heaviest braking, by pressure over time, among those starting in the section. A lap has figures only if it covers all of it.</dd>
           <dt id="d-through">Quickest through a stretch</dt><dd id="dd-through"><span class="short">While zoomed to a corner, segment or custom section, the five quickest laps through it, including unticked laps that were clean there.</span> A corner is timed between the two places under Corner time and gates. Every complete lap of the group can be listed: a ticked one always, an unticked one only if iRacing accepted it, no incident was within 50 m either side of the stretch, and it never went under 20 km/h in it. A lap with a pit visit or reset is listed only where its samples show that happened outside the stretch. Wet and dry laps are never mixed. The place after a lap time is among all those laps. An unticked lap used from the list stays on the traces, marked unticked, until it is taken off; it is not ticked, and changes no reference lap, segment, best or typical figure.</dd>
@@ -350,6 +373,9 @@
 /*{{ANALYSIS}}*/
 </script>
 <script>
+/*{{SYNC}}*/
+</script>
+<script>
 /*{{STORE}}*/
 </script>
 <script>
@@ -357,6 +383,9 @@
 </script>
 <script>
 /*{{TIPS}}*/
+</script>
+<script>
+/*{{VIDEO}}*/
 </script>
 <script>
 /*{{UI}}*/

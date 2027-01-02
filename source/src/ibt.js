@@ -19,8 +19,9 @@
    *   2: G-forces (LatAccel, LongAccel)
    *   3: wheel speeds and the car's velocity in its own frame, for locks and slides
    *   4: how wet the track was, the rain and the tyres, to keep wet and dry apart
-   *   5: laps iRacing did not accept (flags.invalid), and times by the sim's own tick count */
-  const DATA_VERSION = 5;
+   *   5: laps iRacing did not accept (flags.invalid), and times by the sim's own tick count
+   *   6: when each lap began (clock, sessionTime, sessionNum) and the session's subSession, to play videos beside the laps */
+  const DATA_VERSION = 6;
   class IbtError extends Error {
     constructor(message, code) { super(message); this.name = 'IbtError'; this.code = code; }
   }
@@ -243,8 +244,10 @@
 
   const cms = (v) => Math.max(-32768, Math.min(32767, Math.round(v * 100)));
   const onPit = (ch, i) => (ch.OnPitRoad ? !!ch.OnPitRoad[i] : !!ch.PlayerTrackSurface && (ch.PlayerTrackSurface[i] === 1 || ch.PlayerTrackSurface[i] === 2));
-  function crossingTime(ch, i) {
-    const a = 1 - ch.LapDistPct[i], b = ch.LapDistPct[i + 1], T = ch.SessionTime;
+  /* when the time that reads 0 in a lap's samples was: on the steadied clock, and by the sim's own SessionTime */
+  const began = (ch, i, clock, sessionTime) => ({ clock, sessionTime, sessionNum: ch.SessionNum ? ch.SessionNum[i] : null });
+  function crossingTime(ch, i, T = ch.SessionTime) {
+    const a = 1 - ch.LapDistPct[i], b = ch.LapDistPct[i + 1];
     return T[i] + (a + b > 0 ? a / (a + b) : 0) * (T[i + 1] - T[i]);
   }
   /* running kept beside the line, for corners next to it */
@@ -294,7 +297,7 @@
     return { flags, incidents, cond };
   }
 
-  function buildLap(ch, n, fs, L, link, lap, origin, tyres) {
+  function buildLap(ch, n, fs, L, link, lap, origin, tyres, raw) {
     const P = ch.LapDistPct, { i0, i1 } = lap;
     const t0 = crossingTime(ch, i0 - 1), t1 = crossingTime(ch, i1);
     const a = padBefore(ch, link, i0 - 1, L), b = padAfter(ch, n, link, i1 + 1, L);
@@ -318,11 +321,11 @@
     const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : lap.seq;
     const sum = summarise(ch, L, i0, i1, lap.jump, tyres);
     sum.flags.invalid = invalid;
-    return Object.assign({ num, official, computed, timeSource }, sum, { n0, n1, s });
+    return Object.assign({ num, official, computed, timeSource }, began(ch, i0, t0, crossingTime(ch, i0 - 1, raw)), sum, { n0, n1, s });
   }
 
   /* Incomplete laps: unbroken running that belongs to no complete lap, covering a tenth of the track or more. */
-  function extractPieces(ch, n, L, link, laps, originAt, tyres) {
+  function extractPieces(ch, n, L, link, laps, originAt, tyres, raw) {
     const P = ch.LapDistPct, V = ch.Speed, surf = ch.PlayerTrackSurface;
     const used = new Uint8Array(n);
     for (const l of laps) used.fill(1, l.i0, l.i1 + 1);
@@ -350,9 +353,10 @@
       const from = fromLine ? 0 : d[0], to = toLine ? L : max;
       if (to - from < 0.1 * L) continue;
       const a = fromLine ? padBefore(ch, link, i0 - 1, L) : i0, b = toLine ? padAfter(ch, n, link, i1 + 1, L) : i1;
-      const s = readSamples(ch, a, b, fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0], (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), originAt(i0));
+      const t0 = fromLine ? crossingTime(ch, i0 - 1) : ch.SessionTime[i0];
+      const s = readSamples(ch, a, b, t0, (j) => (j < i0 ? (P[j] - 1) * L : j <= i1 ? d[j - i0] : (1 + P[j]) * L), originAt(i0));
       const num = ch.Lap ? ch.Lap[(i0 + i1) >> 1] : laps.filter((l) => l.i1 < i0).length + 1;
-      out.push(Object.assign({ num, partial: true, from, to, official: null }, summarise(ch, L, i0, i1, false, tyres), { n0: i0 - a, n1: i1 - a, s }));
+      out.push(Object.assign({ num, partial: true, from, to, official: null }, began(ch, i0, t0, fromLine ? crossingTime(ch, i0 - 1, raw) : raw[i0]), summarise(ch, L, i0, i1, false, tyres), { n0: i0 - a, n1: i1 - a, s }));
     }
     return out;
   }
@@ -366,6 +370,8 @@
     const { ch, n } = await readChannels(blob, hd, onProgress);
     const info = sessionInfo(hd.yaml, ch.SessionNum ? ch.SessionNum[n - 1] : 0);
     const fs = hd.tickRate;
+    /* the sim's own times, kept as they were before the clock is steadied */
+    const raw = ch.SessionTime.slice();
     steadyClock(ch, n, fs);
     let L = info.track.lengthM;
     const stated = !!L;
@@ -392,8 +398,8 @@
       return origin;
     };
     const tyres = tyreNames(hd.yaml);
-    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0), tyres));
-    const partials = extractPieces(ch, n, L, link, laps, originAt, tyres);
+    const out = laps.map((l) => buildLap(ch, n, fs, L, link, l, originAt(l.i0), tyres, raw));
+    const partials = extractPieces(ch, n, L, link, laps, originAt, tyres, raw);
     if (!out.length && !partials.length) refuse({ truncated: 'usable lap', whole: 'No usable laps' }, 'it never covers a tenth of the track in one unbroken run.');
     const seen = {};
     for (const l of [...out, ...partials]) { seen[l.num] = (seen[l.num] || 0) + 1; l.key = seen[l.num] > 1 ? l.num + '.' + seen[l.num] : String(l.num); }
@@ -407,7 +413,7 @@
       Math.round(ch.SessionTime[0] * 10)].join('|');
     return {
       id, dataVersion: DATA_VERSION, fileName: name, start, startSource, fs, track: info.track, car: info.car, type: info.type, rubber: info.rubber,
-      setup: info.setup, hasLatLon: !!origin, origin, hasSteer: !!ch.SteeringWheelAngle, hasGear: !!ch.Gear, warnings, laps: out, partials
+      setup: info.setup, subSession: info.subSession, hasLatLon: !!origin, origin, hasSteer: !!ch.SteeringWheelAngle, hasGear: !!ch.Gear, warnings, laps: out, partials
     };
   }
 

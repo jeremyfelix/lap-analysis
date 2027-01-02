@@ -1748,6 +1748,8 @@
   /* what a stale session is without, in words */
   function missingData(s) {
     const laps = s.laps.concat(s.partials || []), out = [];
+    /* first, so that it only ever meets the "and" of locks and slides when the two are all that is missing */
+    if (laps.length && !laps.some((l) => l.clock !== undefined)) out.push('lap videos');
     if (laps.length && !laps.some((l) => l.s.mat)) out.push('track edges');
     if (s.hasLatLon && !s.origin) out.push('line comparison across sessions');
     if (!s.partials) out.push('incomplete laps');

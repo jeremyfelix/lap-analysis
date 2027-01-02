@@ -11,7 +11,7 @@ const names = (flags) => flags.map((f) => f.flags.join());
 
 test('the parser stores wetness, rain and the tyre compound', async () => {
   const wet = await read({ wet: 5 });
-  assert.equal(wet.dataVersion, 5);
+  assert.equal(wet.dataVersion, 6);
   for (const l of [...wet.laps, ...wet.partials]) {
     assert.equal(l.cond.wetness, 5);
     assert.ok(Math.abs(l.cond.rain - 0.17) < 1e-6);

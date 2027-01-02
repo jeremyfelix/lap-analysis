@@ -46,6 +46,7 @@ function centreline(k) {
  * slip: adds wheel speeds and VelocityX/Y for a car that neither locks, spins nor slides; mutate can make it do so
  * tyre: in bends the steering goes up and down from 8 to 34 degrees and LatAccel follows it until 28, as a front tyre does,
  * so that the usual steering can be learned; with accel. mutate can steer past it
+ * subSession: SubSessionID in the header
  * wet: TrackWetness, a number or (lap) => number; from 3 up it rains and the car is on the Wet compound, else the Hard */
 function makeIbt(layout, opts = {}) {
   const hz = opts.hz || 60, laps = opts.laps || 3, decel = 18, accel = 7;
@@ -115,7 +116,7 @@ function makeIbt(layout, opts = {}) {
   const tr = opts.track || {};
   const yaml = Buffer.from(['---', 'WeekendInfo:', ` TrackName: ${tr.name || 'synthetic'}`, ' TrackID: 1', ` TrackLength: ${(L / 1000).toFixed(4)} km`,
     ` TrackDisplayName: "${tr.display || 'Synthetic Ring'}"`, ` TrackDisplayShortName: "${tr.short || 'Synth'}"`, ` TrackConfigName: "${tr.config === undefined ? 'Full' : tr.config}"`,
-    'SessionInfo:', ' Sessions:', ' - SessionNum: 0', '   SessionType: Practice', 'DriverInfo:', ' DriverCarIdx: 0',
+    ...(opts.subSession === undefined ? [] : [` SubSessionID: ${opts.subSession}`]), 'SessionInfo:', ' Sessions:', ' - SessionNum: 0', '   SessionType: Practice', 'DriverInfo:', ' DriverCarIdx: 0',
     ...(opts.wet === undefined ? [] : [' DriverTires:', ' - TireIndex: 0', '   TireCompoundType: "Hard"', ' - TireIndex: 1', '   TireCompoundType: "Wet"']), ' Drivers:', ' - CarIdx: 0',
     `   CarScreenName: "${opts.car || 'Test Car'}"`, `   CarPath: ${opts.carPath || 'testcar'}`, '...', ''].join('\n'));
   const varOff = 144, infoOff = varOff + vars.length * 144, bufOff = infoOff + yaml.length;

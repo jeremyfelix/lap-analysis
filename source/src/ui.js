@@ -19,6 +19,8 @@
   const view = { a: null, b: null, zoom: 'all', range: null, turn: null, at: null, consist: null, fuel: null };
   const preps = new WeakMap(), cache = {};
   let model = null;
+  /* the laps beside their videos: see video.js */
+  let videos = null;
 
   /* a word that explains itself: see tips.js. The name is that of its entry in the Definitions card */
   const term = (name, text) => (name ? h('button', { type: 'button', class: 'term', 'data-def': name, 'aria-expanded': 'false', text }) : text);
@@ -423,6 +425,7 @@
     const open = offered();
     tab = open.includes(prefs.tab) ? prefs.tab : 'laps';
     /* a held reading belongs to the traces: leaving them lets go */
+    if (tab !== 'compare') videos.pause();
     if (tab !== 'compare' && view.locked) { if (dropHeld) dropHeld(); view.locked = false; }
     for (const t of TABS) {
       const button = $('tab-' + t);
@@ -473,6 +476,7 @@
     $('loaded').hidden = !has;
     $('head-actions').hidden = !has;
     renderBatch();
+    if (!traces) videos.draw(null);
     if (!has) { openSettings(false); document.title = 'Lap analysis'; $('title').textContent = 'Lap analysis'; $('lead').textContent = ''; $('subnote').textContent = ''; $('usage').hidden = true; listFor = null; return; }
     const f = model.first;
     const title = (f.track.short || f.track.display) + ' ' + f.car.name + (model.wet ? ' wet' : '') + ' lap analysis';
@@ -826,11 +830,13 @@
     if (!s) return;
     const g = groupKey(s);
     const snap = { s, overrides: prefs.overrides[id], ref: prefs.refs[g], extras: (prefs.extras || {})[g], saved: (prefs.views || {})[g],
-      guests: (prefs.guests || {})[g], group: prefs.group, view: Object.assign({}, view), open: $('sessions-card').open };
+      guests: (prefs.guests || {})[g], videos: (prefs.videos || []).filter((v) => v.key.startsWith(id + '#')), group: prefs.group, view: Object.assign({}, view), open: $('sessions-card').open };
     if (snap.guests) prefs.guests = Object.assign({}, prefs.guests, { [g]: snap.guests.filter((x) => !x.startsWith(id + '#')) });
     sessions.delete(id);
     dataRev++;
     delete prefs.overrides[id];
+    prefs.videos = (prefs.videos || []).filter((v) => !v.key.startsWith(id + '#'));
+    videos.forget(id, snap.videos);
     await store.removeSession(id);
     render();
     savePrefs();
@@ -869,11 +875,14 @@
   }
   function clearUndo() {
     removed = null; toastTimer.stop();
+    videos.sweep(null);
     $('toast-box').hidden = true;
     $('toast-text').textContent = '';
   }
   async function undoRemove() {
     const u = removed;
+    /* its videos stay open for it */
+    if (u && !sessions.has(u.s.id)) prefs.videos = (prefs.videos || []).concat(u.videos);
     clearUndo();
     /* imported again meanwhile: the new copy stays */
     if (!u || sessions.has(u.s.id)) return;
@@ -1361,6 +1370,7 @@
 
   /* ---------- the enlarged map ---------- */
   function enlarge(from) {
+    videos.pause();
     const all = compared(), A0 = all[0].l, B0 = all[1].l, P = A0.prep, Q = B0.prep, r = model.result, L = model.L;
     placeSets(all);
     if (!all[1].shift) return;
@@ -1503,7 +1513,11 @@
     svg.append('text').attr('x', 14 + len * k).attr('y', H - 5).text(len + ' m');
     const marks = laps.map((q) => svg.append('circle').attr('class', 'marker').attr('r', 4.5).style('fill', COLORS[q.k]).style('display', 'none'));
     return {
-      show: (i) => laps.forEach((q, j) => (Number.isNaN(q.x(i)) ? marks[j].style('display', 'none') : marks[j].attr('cx', mx(q.x(i))).attr('cy', my(q.y(i))).style('display', null))),
+      /* j: where lap B is, when that isn't level with A */
+      show: (i, j = i) => laps.forEach((q, n) => {
+        const at = q.k === 1 ? j : i;
+        if (Number.isNaN(q.x(at))) marks[n].style('display', 'none'); else marks[n].attr('cx', mx(q.x(at))).attr('cy', my(q.y(at))).style('display', null);
+      }),
       hide: () => marks.forEach((m) => m.style('display', 'none'))
     };
   }
@@ -1627,6 +1641,8 @@
       map.append('text').attr('x', mx(X[0]) + (sfRight ? 7 : -7)).attr('y', my(Y[0]) + 16).attr('text-anchor', sfRight ? 'start' : 'end').text('S/F');
     }
     const dot = map.append('circle').attr('r', 6).attr('class', 'map-dot').style('display', 'none');
+    /* lap B's own place, while both play from the start by time */
+    const dotB = map.append('circle').attr('r', 4).attr('class', 'map-dot-b').style('fill', COLORS[1]).style('display', 'none');
     if (legend.childNodes.length) column.node().append(legend);
 
     /* racing lines: GPS positions only, in lap A's frame */
@@ -1769,6 +1785,7 @@
     /* shared crosshair, tooltip and drag-to-zoom */
     let gg = null;
     const brush = svg.append('rect').attr('class', 'brush').attr('y', head).attr('height', top - 8 - head).style('display', 'none');
+    const crossB = svg.append('line').attr('y1', head).attr('y2', top - 8).attr('class', 'cross-b').style('stroke', COLORS[1]).style('display', 'none');
     const cross = svg.append('line').attr('y1', head).attr('y2', top - 8).attr('class', 'cross').style('display', 'none');
     const pin = svg.append('path').attr('class', 'cross-pin').style('display', 'none');
     /* narrow screens: a strip of one height that stays above the traces; otherwise a box beside the crosshair */
@@ -1783,6 +1800,9 @@
     idle();
     let current = null, tipY = head + 180;
     const hide = () => { current = null; view.at = null; setLock(false); cross.style('display', 'none'); idle(); dot.style('display', 'none'); if (lines) lines.hide(); if (gg) gg.hide(); };
+    /* lap B's place and the place of A that goes with it, while they differ */
+    let other = null;
+    const showLines = (i) => lines.show(i, other && other.a === i ? other.b : i);
     /* where the box of the reading goes. Wide: beside the crosshair and inside the part of the plot in the window; held, inside the
      * part of the whole card in the window, moving aside for the G-G diagram below. Narrow: held, at the top of the window */
     const spacer = h('div', { class: 'sf-spacer' });
@@ -1804,7 +1824,8 @@
         /* its own place is the top of the plot's column. It stays there while that is in the window, or the card starts below the
          * top; otherwise it is pinned, for as long as the card is, and a space of its size keeps everything else where it was */
         const th = node.offsetHeight;
-        if (box.top >= stick && (box.top + th <= vh || card.top > stick)) return;
+        /* nor is it pinned over the videos above */
+        if (box.top >= stick && (box.top + th <= vh || card.top > stick || videos.open())) return;
         spacer.style.height = th + 'px'; spacer.style.display = 'block';
         node.classList.add('pinned');
         node.style.left = box.left + 'px'; node.style.width = box.width + 'px';
@@ -1822,7 +1843,7 @@
       let y = tipY - th - 24;
       if (y < 0) y = tipY + 28;
       const from = view.locked ? card.top : box.top, to = view.locked ? card.bottom : box.top + H;
-      const low = Math.max(stick, from, view.locked ? -Infinity : box.top) - box.top, high = Math.min(vh, to) - box.top - th;
+      const low = Math.max(stick, from, view.locked && !videos.open() ? -Infinity : box.top) - box.top, high = Math.min(vh, to) - box.top - th;
       if (view.locked && (card.bottom <= stick || card.top >= vh || high < low)) node.style.visibility = 'hidden';
       y = Math.max(low, Math.min(Math.max(low, high), y));
       if (view.locked && y + th > H) left = W - w;
@@ -1838,15 +1859,20 @@
       if (on) { const px = x(d[current]); pin.attr('d', 'M' + (px - 6) + ' ' + (head - 9) + 'h12l-6 9z'); }
       pin.style('display', on ? null : 'none');
       if (current !== null) { lockButton.hidden = !(narrow || on || touched); place(); } else unplace();
+      videos.locked();
     }
-    const show = (i, py) => {
-      i = Math.max(i0, Math.min(i1, i));
+    /* the crosshair and the marks that go with it, without the reading */
+    const mark = (i) => {
       current = i; view.at = i;
       const px = x(d[i]);
       cross.attr('x1', px).attr('x2', px).style('display', null);
       if (known(i)) dot.attr('cx', mx(X[i])).attr('cy', my(Y[i])).style('display', null); else dot.style('display', 'none');
-      if (lines) lines.show(i);
+      if (lines) showLines(i);
       if (gg) gg.show(i);
+    };
+    const show = (i, py) => {
+      i = Math.max(i0, Math.min(i1, i));
+      mark(i);
       tip.classed('idle', false).style('display', null);
       if (!body || body.parentNode !== tip.node()) { tip.text(''); body = h('div'); tip.node().append(body, lockButton); }
       body.textContent = '';
@@ -1877,7 +1903,7 @@
     const nearest = (px) => Math.max(0, Math.min(d.length - 1, Math.round(x.invert(Math.max(m.l, Math.min(W - m.r, px))))));
     /* on a phone, lifting a finger, scrolling or tapping elsewhere keeps the reading; a swipe that scrolls the page puts back the one before it */
     let drag = null, before = null;
-    const leave = () => { if (!view.locked && !(narrow && touched)) hide(); };
+    const leave = () => { if (!view.locked && !(narrow && touched) && !videos.playing()) hide(); };
     const move = (ev) => {
       const [px, py] = d3.pointer(ev, svg.node());
       /* a finger that has gone sideways was reading, not scrolling (a cancelled touch carries no position of its own) */
@@ -1886,7 +1912,7 @@
         const a = Math.max(m.l, Math.min(drag, px)), b = Math.min(W - m.r, Math.max(drag, px));
         brush.attr('x', a).attr('width', Math.max(0, b - a)).style('display', null);
       }
-      if (!view.locked) show(nearest(px), py);
+      if (!view.locked && !videos.playing()) show(nearest(px), py);
     };
     const zoomTo = (a, b) => {
       a = Math.max(0, Math.round(a)); b = Math.min(L, Math.round(b));
@@ -1900,9 +1926,12 @@
       if (touched || inTerm(ev) || dragged || !pressed) return;
       pressed = false;
       const [px, py] = d3.pointer(ev, svg.node());
+      /* while the videos play, a click only takes them there */
+      if (videos.playing()) { show(nearest(px), py); return videos.seek(current); }
       if (ev.detail < 2) {
         found = { locked: view.locked, at: current };
         if (view.locked) { setLock(false); show(nearest(px), py); } else { show(nearest(px), py); setLock(true); }
+        videos.seek(current);
       } else if (found) {
         setLock(false);
         show(found.locked ? found.at : nearest(px), py);
@@ -1919,7 +1948,14 @@
       if (ev.pointerType !== 'touch' && ev.button === 0) { drag = d3.pointer(ev, svg.node())[0]; svg.node().setPointerCapture(ev.pointerId); }
     }).on('pointermove', (ev) => { if (!inTerm(ev) || drag !== null) move(ev); })
       .on('pointerup', (ev) => {
-        if (drag === null) return;
+        if (drag === null) {
+          /* a finger that read the traces without scrolling the page takes the videos where it left off */
+          if (ev.pointerType === 'touch' && videos.open() && !view.locked && !inTerm(ev)) {
+            const [px, py] = d3.pointer(ev, svg.node());
+            show(nearest(px), py); videos.seek(current);
+          }
+          return;
+        }
         const px = d3.pointer(ev, svg.node())[0], a = drag;
         drag = null; brush.style('display', 'none');
         dragged = Math.abs(px - a) > 6;
@@ -1953,13 +1989,38 @@
         ev.preventDefault();
         const by = (ev.shiftKey ? 10 : 1) * step * (ev.key === 'ArrowLeft' ? -1 : 1);
         show(current === null ? i0 : current + by, head + 120);
+        videos.seek(current);
       });
     hideCross = leave;
     dropHeld = hide;
-    gg = drawGG(sets, i0, i1, (i) => { if (!view.locked) show(i, head + 180); });
+    gg = drawGG(sets, i0, i1, (i) => { if (!view.locked && !videos.playing()) show(i, head + 180); });
     if (view.at !== null && view.at >= i0 && view.at <= i1) show(view.at, head + 180);
     placeHeld = () => { if (view.locked && current !== null && tip.node().isConnected) place(); };
     placeHeld();
+    let readAt = 0;
+    videos.draw({ laps: [A0, B0], range: [x0, x1], group: prefs.group, held: () => (view.locked ? view.at : null), trace: {
+      /* the reading is rebuilt at most twenty times a second while playing */
+      move(i, now) {
+        i = Math.max(i0, Math.min(i1, i));
+        const t = performance.now();
+        if (!now && current !== null && t - readAt < 50) return mark(i);
+        readAt = t;
+        show(i, tipY);
+      },
+      /* on a phone the reading stays by itself, and locking it would stop a tap moving it */
+      hold() {
+        if (current === null || view.locked) return;
+        if (narrow && matchMedia('(pointer: coarse)').matches) { touched = true; show(current, tipY); } else setLock(true);
+      },
+      release() { if (view.locked) setLock(false); },
+      other(b, a) {
+        other = b === null ? null : { a, b: Math.max(i0, Math.min(i1, b)) };
+        crossB.style('display', other ? null : 'none');
+        if (other) crossB.attr('x1', x(d[other.b])).attr('x2', x(d[other.b]));
+        if (other && known(other.b)) dotB.attr('cx', mx(X[other.b])).attr('cy', my(Y[other.b])).style('display', null); else dotB.style('display', 'none');
+        if (lines && current !== null) showLines(current);
+      }
+    } });
     if (turnFocus) { const again = [...el.querySelectorAll('[data-go]')].find((e) => e.getAttribute('data-go') === turnFocus); if (again) again.focus({ preventScroll: true }); }
   }
 
@@ -2940,11 +3001,14 @@
       clearUndo();
       dropSummary();
       peek.clear();
+      prefs.videos = [];
+      videos.forget(null, null);
       sessions.clear(); dataRev++; edgeData = null; prefs.overrides = {}; prefs.refs = {}; prefs.extras = {}; prefs.views = {}; prefs.guests = {}; prefs.group = null; prefs.navClosed = {}; resetView();
-      await store.clearSessions(); await savePrefs();
+      /* before storage is waited for: nothing may be drawn meanwhile from laps that are gone */
       $('jobs').replaceChildren(); tidyJobs();
       render();
       $('title').setAttribute('tabindex', '-1'); $('title').focus({ preventScroll: true });
+      await store.clearSessions(); await savePrefs();
     };
 
     /* Escape lets go of a held reading wherever the focus is, on its own button say; an open definition or map takes it first */
@@ -2955,7 +3019,7 @@
     });
     document.addEventListener('pointerdown', (ev) => {
       const inside = (sel) => ev.target.closest && ev.target.closest(sel);
-      if (hideCross && !inside('.sf-plot, .sf-tip, .pop')) hideCross();
+      if (hideCross && !inside('.sf-plot, .sf-tip, .pop, #videos')) hideCross();
       if (hideFuel && !inside('.sf-fuel')) hideFuel();
     });
     window.addEventListener('scroll', follow, { passive: true });
@@ -2993,6 +3057,7 @@
     $('slip-details').open = !!prefs.slipOpen;
     $('shift-details').open = !!prefs.shiftOpen;
     for (const s of await store.sessions()) sessions.set(s.id, s);
+    videos = window.LapVideo({ h, prefs, save: savePrefs, stale });
     wire();
     restoreView();
     $('nav').open = wideNav.matches;

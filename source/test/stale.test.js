@@ -7,7 +7,11 @@ const { makeIbt, TRACKS } = require('./make-ibt.js');
 
 /* as versions before the number stored it */
 const without = (s, ...what) => {
-  const laps = (list) => list.map((l) => (what.includes('surface') ? Object.assign({}, l, { s: Object.assign({}, l.s, { mat: null, kerb: null }) }) : l));
+  const laps = (list) => list.map((l) => {
+    const lap = what.includes('surface') ? Object.assign({}, l, { s: Object.assign({}, l.s, { mat: null, kerb: null }) }) : Object.assign({}, l);
+    if (what.includes('clock')) { delete lap.clock; delete lap.sessionTime; delete lap.sessionNum; }
+    return lap;
+  });
   const out = Object.assign({}, s, { laps: laps(s.laps), partials: what.includes('partials') ? undefined : laps(s.partials) });
   delete out.dataVersion;
   if (what.includes('origin')) delete out.origin;
@@ -28,6 +32,8 @@ test('only what a session lacks is named', async () => {
   const full = await parse(new Blob([makeIbt(TRACKS.oval, { laps: 2, surface: {}, accel: true, slip: true }).buffer]));
   assert.ok(full.hasLatLon);
   assert.deepEqual(A.missingData(without(full)), []);
+  assert.deepEqual(A.missingData(without(full, 'clock')), ['lap videos']);
+  assert.deepEqual(A.missingData(without(full, 'clock', 'surface')), ['lap videos', 'track edges']);
   assert.deepEqual(A.missingData(without(full, 'surface')), ['track edges']);
   assert.deepEqual(A.missingData(without(full, 'surface', 'origin', 'partials')), ['track edges', 'line comparison across sessions', 'incomplete laps']);
   const old = without(full);
